@@ -17,7 +17,7 @@ verify that `/dev/lnet` exists, and check MGS connectivity from the host with
 `lctl ping <MGS-NID>`. The image supplies
 the Lustre client tools and shared libraries. When you add a cluster and leave
 the mount path blank, the daemon mounts it at `/mnt/<filesystem-id>` inside
-the container. Previously registered mount paths stay in use after an upgrade.
+the container.
 [Lustre client setup](https://wiki.lustre.org/Mounting_a_Lustre_File_System_on_Client_Nodes)
 
 1. Initialize a database as described in [Initialize MariaDB](#2-initialize-mariadb).

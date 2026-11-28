@@ -29,9 +29,6 @@ use crate::{
     state::{ScanRecord, ScanState},
 };
 
-const CONTAINER_MANAGED_ROOT: &str = "/mnt";
-const LEGACY_CONTAINER_MANAGED_ROOT: &str = "/mnt/rbh-lustre";
-
 /// Marks requests received through the dedicated console gateway socket.
 #[derive(Clone, Copy)]
 pub struct ConsoleGateway;
@@ -376,33 +373,12 @@ impl ResourceAdministration {
             .as_deref()
             .ok_or_else(|| bad("部署未配置 daemon 挂载目录"))?;
         let path = path.unwrap_or_else(|| root.join(id.as_str()));
-        if root == Path::new(CONTAINER_MANAGED_ROOT) && path == Path::new(LEGACY_CONTAINER_MANAGED_ROOT) {
-            return Err(bad("该挂载路径保留用于恢复旧版挂载"));
-        }
         validate_mount_path(root, id, &path)?;
         Ok(path)
     }
 
-    fn uses_legacy_mount_path(&self, path: &Path) -> bool {
-        self.managed_root.as_deref() == Some(Path::new(CONTAINER_MANAGED_ROOT))
-            && path.parent() == Some(Path::new(LEGACY_CONTAINER_MANAGED_ROOT))
-    }
-
-    fn registered_mount_path(&self, registration: &Registration) -> Result<PathBuf, ApiError> {
-        if self.uses_legacy_mount_path(&registration.path) {
-            let legacy_root = Path::new(LEGACY_CONTAINER_MANAGED_ROOT);
-            validate_managed_root(legacy_root).map_err(|error| {
-                tracing::warn!(%error, "could not use the previous container mount root");
-                bad("旧版挂载根目录不可用")
-            })?;
-            validate_mount_path(legacy_root, &registration.id, &registration.path)?;
-            return Ok(registration.path.clone());
-        }
-        self.mount_path(&registration.id, Some(registration.path.clone()))
-    }
-
     async fn mount(&self, registration: &Registration) -> Result<(), ApiError> {
-        let path = self.registered_mount_path(registration)?;
+        let path = self.mount_path(&registration.id, Some(registration.path.clone()))?;
         let mounts = read_mounts()?;
         if let Some(existing) = mounts.get(&path) {
             return if existing.as_deref() == Some(&registration.source) {
@@ -448,7 +424,7 @@ impl ResourceAdministration {
     }
 
     async fn finish_unmount(&self, resource: &mut Registration) -> Result<(), ApiError> {
-        let path = self.registered_mount_path(resource)?;
+        let path = self.mount_path(&resource.id, Some(resource.path.clone()))?;
         let mut tx = self.app.entry_store.pool().begin().await.map_err(database_error)?;
         let scans = self.require_idle(&resource.id, false, &mut tx).await?;
         let mounts = read_mounts()?;
@@ -865,31 +841,9 @@ async fn registration(
                 ));
             }
             let source = format!("{mgs_nids}:/{filesystem}");
-            let mut restore_legacy = false;
-            let path = match path {
-                Some(path) if admin.uses_legacy_mount_path(&path) => {
-                    let retired = admin
-                        .records()
-                        .await
-                        .map_err(database_error)?
-                        .into_iter()
-                        .find(|entry| {
-                            entry.removed
-                                && entry.owner == Owner::Daemon
-                                && entry.id == request.id
-                                && entry.source == source
-                                && entry.path == path
-                        })
-                        .ok_or_else(|| bad("旧版挂载路径仅用于恢复原有集群"))?;
-                    restore_legacy = true;
-                    admin.registered_mount_path(&retired)?
-                }
-                path => admin.mount_path(&request.id, path)?,
-            };
+            let path = admin.mount_path(&request.id, path)?;
             let mounts = read_mounts()?;
-            if let Some(existing) = mounts.get(&path)
-                && !(restore_legacy && existing.as_deref() == Some(source.as_str()))
-            {
+            if mounts.contains_key(&path) {
                 return Err(bad("挂载路径已占用，请从已有挂载接入"));
             }
             (path, source, Owner::Daemon, options, auto_mount, mount_now, mount_now)
