@@ -37,12 +37,10 @@ COPY src src
 RUN CARGO_NET_GIT_FETCH_WITH_CLI=true cargo build --locked --release -p robinhood-rs -p rbh-cli
 
 FROM debian:trixie-slim
-# Keep the previous mount directory available for saved cluster registrations.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates libkeyutils1 libssl3t64 libnl-genl-3-200 libreadline8t64 libyaml-0-2 mount \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /tmp/fake-mount \
-    && install -d -m 0700 /mnt/rbh-lustre
+    && mkdir -p /tmp/fake-mount
 COPY --from=build /src/target/release/robinhood /usr/sbin/robinhood
 COPY --from=build /src/target/release/rbh /usr/bin/rbh
 COPY --from=build /src/crates/rbh-entry-store/schema.sql /usr/share/robinhood/schema.sql

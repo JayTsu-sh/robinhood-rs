@@ -50,7 +50,7 @@ test('creates a Lustre mount even when a background read fails during editing', 
 test('shows a restored mount before collection and keeps the cluster after unmount', async ({ page }) => {
   const id = 'restored-fs';
   const name = '恢复的集群';
-  const path = '/mnt/rbh-lustre/restored-fs';
+  const path = '/mnt/restored-fs';
   const source = '192.0.2.1@tcp:/labfs';
   let mounted = true;
   const managementReady = Promise.withResolvers<void>();
