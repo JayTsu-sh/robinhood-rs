@@ -14,11 +14,11 @@
 #   1. Checkpoint .env, host.yml, deploy-compose, compose.yml, the previous
 #      release's packaging/docker files, and a catalog dump; tag the old image
 #      as robinhood-rs:live-rollback-<id>.
-#   2. Set RBH_LUSTRE_MANAGED_ROOT in host.yml to the managed root.
-#   3. Stop the daemon, rewrite stored mount paths from the old managed root
-#      to the new one, recreate daemon and console-gateway on the new image,
-#      and remount Lustre under the new root inside the new container.
-#   4. Verify health, gateway behaviour (verify-live.py), API mount state and
+#   2. Stop the daemon, rewrite stored mount paths from the old managed root
+#      to the release's root when they differ, recreate daemon and
+#      console-gateway on the new image, and remount Lustre under the new
+#      root inside the new container.
+#   3. Verify health, gateway behaviour (verify-live.py), API mount state and
 #      database rows; then point .env and deploy-compose at the new release.
 # Any failed verification rolls everything back (containers, paths, configs).
 set -euo pipefail
@@ -64,16 +64,17 @@ test "$(docker inspect "$database" --format '{{.State.Health.Status}}')" = healt
 repository=$deployment/releases/$previous_revision
 test -f "$repository/packaging/docker/compose.yml"
 
-# The managed root the running daemon uses, and the root the new deployment
-# will use: host.yml overrides the release's compose.yml, mirroring the
-# compose file order used below.
+# The managed root the running daemon uses, and the root the new release
+# defines. The release's packaging/docker/compose.yml is the single source;
+# a host.yml override is a configuration error.
 old_root=$(sed -n 's/^RBH_LUSTRE_MANAGED_ROOT=//p' <<<"$daemon_env")
-new_root=$(sed -n 's/^ *RBH_LUSTRE_MANAGED_ROOT: *//p' "$deployment/host.yml")
-if [[ -z $new_root ]]; then
-  new_root=$(sed -n 's/^ *- *RBH_LUSTRE_MANAGED_ROOT=//p' "$release/packaging/docker/compose.yml")
-fi
+new_root=$(sed -n 's/^ *- *RBH_LUSTRE_MANAGED_ROOT=//p' "$release/packaging/docker/compose.yml")
 test -n "$old_root"
 test -n "$new_root"
+if grep -q 'RBH_LUSTRE_MANAGED_ROOT' "$deployment/host.yml"; then
+  printf 'host.yml overrides RBH_LUSTRE_MANAGED_ROOT; remove it so the release compose file is the single source.\n' >&2
+  exit 1
+fi
 old_mount_path=$old_root/$filesystem
 new_mount_path=$new_root/$filesystem
 
@@ -116,32 +117,6 @@ docker exec "$database" sh -ec 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD"; export MYSQL
 gzip -t "$backup/catalog.sql.gz"
 test -s "$backup/catalog.sql.gz"
 
-set_host_root() {
-  python3 - "$deployment/host.yml" "$1" <<'PY'
-import os, sys, tempfile
-from pathlib import Path
-path, root = Path(sys.argv[1]), sys.argv[2]
-lines = path.read_text().splitlines(keepends=True)
-matches = [i for i, line in enumerate(lines) if line.strip().startswith('RBH_LUSTRE_MANAGED_ROOT:')]
-assert len(matches) <= 1, matches
-if matches:
-    i = matches[0]
-    indent = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
-    lines[i] = f'{indent}RBH_LUSTRE_MANAGED_ROOT: {root}\n'
-else:
-    # host.yml has no override yet; add one under rbh-daemon.environment so the
-    # new root survives future releases whose compose default may differ.
-    env = [i for i, line in enumerate(lines) if line.strip() == 'environment:']
-    assert env, 'host.yml has no environment block to add the managed root to'
-    i = env[0]
-    indent = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
-    lines.insert(i + 1, f'{indent}  RBH_LUSTRE_MANAGED_ROOT: {root}\n')
-with tempfile.NamedTemporaryFile('w', dir=path.parent, delete=False) as new:
-    os.fchmod(new.fileno(), path.stat().st_mode & 0o777)
-    new.write(''.join(lines))
-os.replace(new.name, path)
-PY
-}
 compose() {
   local basedir=$1 envfile=$2 override=$3 tag=$4
   shift 4
@@ -239,7 +214,6 @@ test "$(docker inspect "$daemon" --format '{{.Id}}')" = "$old_daemon_id"
 test "$(docker inspect "$gateway" --format '{{.Id}}')" = "$old_gateway_id"
 check_idle
 changed=1
-if [[ $old_root != "$new_root" ]]; then set_host_root "$new_root"; fi
 fresh stop rbh-daemon
 if [[ $old_root != "$new_root" ]]; then
   out=$(rewrite_paths "$old_root" "$new_root")

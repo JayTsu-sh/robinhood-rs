@@ -1,0 +1,63 @@
+name: Rust gate
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  rust-gate:
+    name: Check, format, lint, and unit-test the workspace
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      # Same client release as dev/compose/Dockerfile, but copy only the
+      # libraries and headers: extracting the full utils deb overwrites the
+      # runner's /usr/sbin/ldconfig diversion wrapper and breaks ldconfig.
+      - name: Install build dependencies and Lustre client userspace
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libclang-dev libssl-dev pkg-config libnl-genl-3-200 libreadline8t64 libyaml-0-2
+          base=https://downloads.whamcloud.com/public/lustre/lustre-2.16.1/ubuntu2404/client
+          curl -fsSLO "$base/lustre-client-utils_2.16.1-1_amd64.deb"
+          curl -fsSLO "$base/lustre-dev_2.16.1-1_amd64.deb"
+          curl -fsSLO "$base/lustre-client-modules-6.8.0-31-generic_2.16.1-1_amd64.deb"
+          echo "1c03caac981736f25440968269e7f324ab1851ac1fa910e3beb0df3ff38b790e  lustre-client-utils_2.16.1-1_amd64.deb" | sha256sum -c -
+          echo "aabbf9c9bfdc1505f3b630c10f565f8e35832cee95fba341330fc96bd01b286a  lustre-dev_2.16.1-1_amd64.deb" | sha256sum -c -
+          echo "2c851e0107d7e38f63dd0158d16a974e557959be77ed436e48af7589b497e5a9  lustre-client-modules-6.8.0-31-generic_2.16.1-1_amd64.deb" | sha256sum -c -
+          scratch=$(mktemp -d)
+          dpkg-deb -x lustre-client-utils_2.16.1-1_amd64.deb "$scratch"
+          dpkg-deb -x lustre-dev_2.16.1-1_amd64.deb "$scratch"
+          dpkg-deb --fsys-tarfile lustre-client-modules-6.8.0-31-generic_2.16.1-1_amd64.deb | tar -x -C "$scratch" ./usr/include
+          sudo cp -a "$scratch"/usr/lib/liblustreapi* "$scratch"/usr/lib/liblnetconfig* /usr/lib/
+          sudo cp -a "$scratch"/usr/include/lustre "$scratch"/usr/include/linux /usr/include/
+          rm -rf "$scratch"
+          sudo ldconfig
+          printf '#include <lustre/lustreapi.h>\n#include <lustre/lustre_user.h>\nint main(void){return 0;}' > /tmp/lustre-probe.c
+          cc /tmp/lustre-probe.c -llustreapi -o /tmp/lustre-probe
+      - name: Allow the pinned public git dependency over HTTPS
+        run: |
+          git config --global url."https://github.com/JayTsu-sh/scheduler-rs.git".insteadOf "ssh://git@github.com/JayTsu-sh/scheduler-rs.git"
+          git config --global http."https://github.com/JayTsu-sh/scheduler-rs.git".version HTTP/1.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch tip; rust-toolchain.toml selects the toolchain
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+      - name: Check
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+        run: cargo check --locked --workspace --all-targets
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Unit tests
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+        run: cargo test --locked --workspace --lib

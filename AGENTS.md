@@ -16,9 +16,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --lib
 ```
 
-CI only runs `tests/e2e-compose.sh` and `tests/e2e-console.sh` on PRs; the
-Rust gate above is local-only. Console changes also need
-`npm --prefix web run typecheck` and `npm --prefix web run build`.
+CI runs this gate plus `tests/e2e-compose.sh` and `tests/e2e-console.sh` on
+PRs. Enable the format hook once per clone: `git config core.hooksPath .githooks`.
+Console changes also need `npm --prefix web run typecheck` and
+`npm --prefix web run build`.
 Integration tests and e2e prerequisites: [tests/README.md](tests/README.md).
 Then run `/code-review` on the diff; no CRITICAL or HIGH findings before commit.
 
