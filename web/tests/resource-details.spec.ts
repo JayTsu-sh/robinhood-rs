@@ -30,8 +30,8 @@ test('creates a Lustre mount even when a background read fails during editing', 
     mount: { source: record.source, readOnly: false }, pools: null,
   }] : [] }));
   await page.goto('/console/#/resources');
-  await page.getByRole('button', { name: '添加集群' }).click();
-  const form = page.getByRole('dialog', { name: '添加集群' });
+  await page.getByRole('button', { name: '添加文件系统' }).click();
+  const form = page.getByRole('dialog', { name: '添加文件系统' });
   await form.getByLabel('文件系统 ID').fill(record.id);
   await form.getByLabel('集群名称').fill(record.name);
   await expect(form.getByLabel('接入方式')).toHaveCount(0);
@@ -118,7 +118,7 @@ test('lists an externally discovered mount without registering it', async ({ pag
   await expect(row.getByRole('cell').nth(2)).toHaveText(path);
   await expect(row).toContainText('已挂载');
   await expect(row.getByRole('link')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '添加集群' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '添加文件系统' })).toHaveCount(0);
 });
 
 test('updates the open resource on notification and follows an associated policy', async ({ page }) => {
@@ -230,7 +230,6 @@ test('updates the open resource on notification and follows an associated policy
   await expect(labRow).toContainText('1 KiB');
   await expect(page.getByRole('row').filter({ hasText: 'lab-b' })).toContainText('不可用');
   await expect(page.getByRole('combobox', { name: '分层可用性' })).toHaveCount(0);
-  await expect(page.getByText('共 2 / 2 个资源')).toBeVisible();
   await page.getByRole('row').filter({ hasText: 'lab-b' }).getByRole('link', { name: '详情' }).click();
   await expect(page.getByRole('heading', { name: 'lab-b', exact: true })).toBeVisible();
   removed = true;

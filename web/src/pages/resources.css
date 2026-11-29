@@ -8,11 +8,6 @@
   font-size: 26px;
 }
 
-.lustre-resources .console-title .ant-typography-secondary {
-  color: var(--lustre-muted);
-  font-size: 13px;
-}
-
 .lustre-resources .console-title .ant-btn {
   height: 38px;
   padding-inline: 14px;
@@ -59,7 +54,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: inherit;
+  color: var(--lustre-metric-accent);
   font: inherit;
   cursor: pointer;
 }
@@ -196,10 +191,11 @@ div.lustre-cell-note {
   color: var(--lustre-muted);
 }
 
-.lustre-table-footer {
-  padding: 12px 18px;
-  color: var(--lustre-muted);
-  font-size: 12px;
+.lustre-table-title {
+  margin: 0 0 10px;
+  color: #263a52;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 @media (max-width: 1100px) {
