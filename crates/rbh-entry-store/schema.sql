@@ -276,6 +276,24 @@ CREATE TABLE `console_lustre_resources` (
   PRIMARY KEY (`observer_id`, `filesystem_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
 
+CREATE TABLE `console_lustre_clusters` (
+  `observer_id` varbinary(255) NOT NULL,
+  `cluster_id` char(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `name` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  PRIMARY KEY (`observer_id`, `cluster_id`),
+  UNIQUE KEY `console_lustre_cluster_name` (`observer_id`, `name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
+
+CREATE TABLE `console_lustre_cluster_members` (
+  `observer_id` varbinary(255) NOT NULL,
+  `filesystem_id` varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `deployment` boolean NOT NULL,
+  `cluster_id` char(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  PRIMARY KEY (`observer_id`, `filesystem_id`, `deployment`),
+  CONSTRAINT `console_lustre_cluster_members_ibfk_1`
+    FOREIGN KEY (`observer_id`, `cluster_id`) REFERENCES `console_lustre_clusters` (`observer_id`, `cluster_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
+
 CREATE TABLE `policy_runs` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `policy_id` bigint unsigned NOT NULL,
@@ -369,4 +387,4 @@ CREATE TABLE rbh_schema (
   id tinyint unsigned NOT NULL PRIMARY KEY CHECK (id = 1),
   version int unsigned NOT NULL
 ) ENGINE=InnoDB;
-INSERT INTO rbh_schema (id, version) VALUES (1, 2);
+INSERT INTO rbh_schema (id, version) VALUES (1, 3);

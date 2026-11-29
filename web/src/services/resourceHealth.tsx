@@ -49,22 +49,23 @@ export function poolsAbnormal(resource: FilesystemResource): boolean {
 }
 
 export function failedPools(pools: PoolResource[] | null): PoolResource[] {
-  return pools?.filter((pool) =>
-    pool.ostIndices === null || pool.capacity?.status === 'error' || pool.capacity?.status === 'partial') ?? [];
+  return pools?.filter((pool) => pool.ostIndices === null || poolCapacityFailed(pool)) ?? [];
+}
+
+function poolCapacityFailed({ capacity, ostIndices }: PoolResource): boolean {
+  return capacity?.status === 'error' || capacity?.status === 'partial'
+    || (capacity?.status === 'missing' && (ostIndices?.length ?? 0) > 0 && capacity.attemptedAt != null);
 }
 
 export type ClusterHealth = 'normal' | 'abnormal' | 'pending';
 
-export function clusterHealth(
-  resource: FilesystemResource | undefined, mountStatus?: FilesystemResource['mountStatus'],
-): ClusterHealth {
-  // Discovered external mounts are never collected; judge them by mount status alone.
-  if (!resource) {
-    if (mountStatus === undefined) return 'pending';
-    return mountStatus === 'mounted' ? 'normal' : 'abnormal';
-  }
-  if (resource.collectionStatus === 'pending') return 'pending';
-  if (mountAbnormal(resource) || filesystemAbnormal(resource) || poolsAbnormal(resource)) return 'abnormal';
+export function memberHealth(resource: FilesystemResource): ClusterHealth {
+  if (
+    resource.mountStatus === 'unmounted' || resource.mount?.readOnly === true
+    || (resource.mountStatus === 'unknown' && resource.collectionStatus !== 'pending')
+    || filesystemAbnormal(resource) || poolsAbnormal(resource)
+  ) return 'abnormal';
+  if (resource.mountStatus === 'unknown' || resource.collectionStatus === 'pending') return 'pending';
   return 'normal';
 }
 
@@ -74,8 +75,7 @@ export function PoolFailureList({ pools }: { pools: PoolResource[] }) {
       {pools.map((pool) => {
         const reasons = [
           pool.ostIndices === null ? reasonText(pool.reason) : null,
-          pool.capacity?.status === 'error' || pool.capacity?.status === 'partial'
-            ? reasonText(pool.capacity.reason) : null,
+          poolCapacityFailed(pool) ? reasonText(pool.capacity?.reason ?? null) : null,
         ].filter((reason): reason is string => reason !== null);
         return <li key={pool.name}>{pool.name} · {reasons.join('；') || '采集失败'}</li>;
       })}
@@ -87,7 +87,7 @@ export function HealthWarning({ label, children }: { label: string; children: Re
   return (
     <Popover title={label} trigger="click" content={children}>
       <Button type="link" size="small" className="lustre-table-button lustre-health-warning" aria-label={label}>
-        <ExclamationCircleFilled />
+        <ExclamationCircleFilled /> {label}
       </Button>
     </Popover>
   );

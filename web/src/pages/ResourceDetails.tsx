@@ -1,74 +1,82 @@
 import { ArrowLeftOutlined } from '@ant-design/icons';
-import { ProTable, type ProColumns } from '@ant-design/pro-components';
-import { Link, useSearchParams } from '@umijs/max';
+import { Link, useNavigate, useSearchParams } from '@umijs/max';
 import { Alert, Button, Descriptions, Empty, Result, Space, Spin, Tabs, Tag, Typography } from 'antd';
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
+import FilesystemRemoval, { FilesystemRemovalButton } from '@/components/FilesystemRemoval';
 import InventoryPage from '@/components/InventoryPage';
 import ResourceManagement, { useResourceManagement } from '@/components/ResourceManagement';
 import {
-  Availability, CapacityStatus, CollectionStatus, MountStatus, formatBytes,
+  CapacityStatus, CollectionStatus, MountStatus, formatBytes,
   formatObservationTime, formatUsage, useObservationClock,
 } from '@/components/ResourceStatus';
-import { getFilesystem, listTieringPolicies, type FilesystemResource, type PoolResource } from '@/services/tiering';
+import { getFilesystem, listTieringPolicies, type FilesystemResource } from '@/services/tiering';
 import {
-  PoolFailureList, Reason, failedPools, filesystemAbnormal, mountAbnormal, mountIssueDetail, poolsAbnormal, reasonText,
+  PoolFailureList, failedPools, filesystemAbnormal, mountIssueDetail, reasonText,
 } from '@/services/resourceHealth';
 import { useInventory } from '@/services/useInventory';
 import { useResourceEvents } from '@/services/useResourceEvents';
-import { poolTiers, resourceOwnerLabels, withLiveMountStatus, type ResourceRegistration } from '@/services/resourceManagement';
+import { resourceOwnerLabels, withLiveMountStatus, type ResourceRegistration } from '@/services/resourceManagement';
+import ResourceStorage from './ResourceStorage';
 import './resource-details.css';
 
+const loadRelatedPolicies = (signal: AbortSignal) => listTieringPolicies(signal, { configuredOnly: false });
+
 function RelatedPolicies({ filesystem }: { filesystem: string }) {
-  const { state, refresh } = useInventory(listTieringPolicies);
+  const { state, refresh } = useInventory(loadRelatedPolicies);
   if (state.status === 'loading') return <Space role="status"><Spin size="small" />正在读取关联策略</Space>;
   if (state.status === 'error') {
     return <Alert type="error" showIcon message="读取关联策略失败" description={state.message}
       action={<Button onClick={refresh}>重试</Button>} />;
   }
   const related = state.data.filter((policy) => policy.filesystem === filesystem);
-  if (!related.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无关联分层策略" />;
+  const params = new URLSearchParams({ filesystem });
+  const allPath = `/policies?${params}`;
+  params.set('enabled', 'enabled');
   return (
-    <ul className="resource-policy-list">
-      {related.map(({ id, name, sourcePool, targetPool, enabled }) => (
-        <li key={id}>
-          <Space wrap>
-            <Link to={`/policies?policy=${id}`}>{name}</Link>
-            <Typography.Text type="secondary" className="console-mono">{sourcePool} → {targetPool}</Typography.Text>
-          </Space>
-          <Tag color={enabled ? 'success' : 'default'}>{enabled ? '已启用' : '已停用'}</Tag>
-        </li>
-      ))}
-    </ul>
+    <Space wrap size={16}>
+      <Link to={allPath}>全部关联 {related.length} 条</Link>
+      <Link to={`/policies?${params}`}>已启用 {related.filter(({ enabled }) => enabled).length} 条</Link>
+      {!related.length && <Typography.Text type="secondary">暂无关联分层策略</Typography.Text>}
+    </Space>
   );
 }
 
-function HealthSummary({ resource }: { resource: FilesystemResource }) {
+function HealthSummary({ resource, mountError }: { resource: FilesystemResource; mountError?: string }) {
   const pending = resource.collectionStatus === 'pending';
+  const poolFailures = failedPools(resource.pools);
+  const filesystemFailed = filesystemAbnormal(resource);
+  const readOnly = resource.mountStatus === 'mounted' && resource.mount?.readOnly === true;
+  const mountDetail = resource.mountStatus !== 'mounted' && mountError
+    ? mountError : mountIssueDetail(resource);
+  const uncollected = <Tag>{pending ? '等待采集' : '未取得'}</Tag>;
   const rows = [
     {
-      key: 'mount', label: '挂载点异常', abnormal: mountAbnormal(resource),
-      detail: mountIssueDetail(resource),
+      label: '挂载点',
+      status: <><MountStatus status={resource.mountStatus} />{readOnly && <Tag color="warning">异常</Tag>}</>,
+      detail: resource.mountStatus === 'unknown' && pending && !mountError ? null : mountDetail,
     },
     {
-      key: 'filesystem', label: '文件系统异常', abnormal: filesystemAbnormal(resource),
-      detail: reasonText(resource.reason) ?? '采集失败',
+      label: '文件系统',
+      status: filesystemFailed ? <Tag color="warning">异常</Tag>
+        : pending || resource.collectionStatus === 'unavailable' ? uncollected : <Tag color="success">正常</Tag>,
+      detail: filesystemFailed ? reasonText(resource.reason) ?? '采集失败' : null,
     },
     {
-      key: 'pools', label: '存储池异常', abnormal: poolsAbnormal(resource),
-      detail: <PoolFailureList pools={failedPools(resource.pools)} />,
+      label: '存储池',
+      status: poolFailures.length ? <Tag color="warning">异常</Tag>
+        : resource.pools === null ? uncollected : <Tag color="success">正常</Tag>,
+      detail: poolFailures.length ? <PoolFailureList pools={poolFailures} /> : null,
     },
   ];
   return (
     <div className="resource-health">
-      <Typography.Title level={2} className="resource-subheading">异常状态</Typography.Title>
+      <Typography.Title level={2} className="resource-subheading">健康状态</Typography.Title>
       <ul className="resource-health-list">
-        {rows.map(({ key, label, abnormal, detail }) => (
-          <li key={key}>
+        {rows.map(({ label, status, detail }) => (
+          <li key={label}>
             <span className="resource-health-label">{label}</span>
-            <Tag color={pending ? 'default' : abnormal ? 'warning' : 'success'}>
-              {pending ? '等待采集' : abnormal ? '异常' : '正常'}
-            </Tag>
-            {!pending && abnormal && detail && <span className="resource-health-detail">{detail}</span>}
+            {status}
+            {detail && <div className="resource-health-detail">{detail}</div>}
           </li>
         ))}
       </ul>
@@ -76,18 +84,18 @@ function HealthSummary({ resource }: { resource: FilesystemResource }) {
   );
 }
 
-function Overview({ resource, now }: { resource: FilesystemResource; now: number }) {
-  const { mountPath, mountStatus, collectionStatus, observedAt, capacity } = resource;
+function Overview({ resource, now, mountError }: { resource: FilesystemResource; now: number; mountError?: string }) {
+  const { collectionStatus, observedAt, capacity } = resource;
   return (
     <>
-      <HealthSummary resource={resource} />
-      <Descriptions column={{ xs: 1, sm: 2, lg: 3 }} items={[
-        { key: 'path', label: '挂载路径', children: <span className="console-mono">{mountPath}</span> },
-        { key: 'mount', label: '挂载状态', children: <MountStatus status={mountStatus} /> },
-        { key: 'collection', label: '资源采集', children: <Space wrap><CollectionStatus status={collectionStatus} observedAt={observedAt} now={now} />{formatObservationTime(observedAt)}</Space> },
-        { key: 'tiering', label: '分层可用性', children: <div><Availability resource={resource} /></div> },
-        { key: 'capacity', label: '容量采集', children: <div><CapacityStatus capacity={capacity} now={now} /></div> },
-      ]} />
+      <HealthSummary resource={resource} mountError={mountError} />
+      <Typography.Title level={2} className="resource-subheading">信息采集</Typography.Title>
+      <Space wrap>
+        <CollectionStatus status={collectionStatus} observedAt={observedAt} now={now} />
+        {observedAt !== null && <Typography.Text type="secondary">最近观测 {formatObservationTime(observedAt)}</Typography.Text>}
+      </Space>
+      <Typography.Title level={2} className="resource-subheading">容量摘要</Typography.Title>
+      <CapacityStatus capacity={capacity} now={now} />
       <dl className="resource-capacity">
         {[
           ['总容量', formatBytes(capacity.sample?.totalBytes)],
@@ -104,53 +112,8 @@ function Overview({ resource, now }: { resource: FilesystemResource; now: number
   );
 }
 
-function PoolMembers({ indices }: { indices: number[] | null }) {
-  if (!indices) return <Typography.Text type="secondary">未取得成员</Typography.Text>;
-  if (!indices.length) return <Typography.Text type="secondary">0 个</Typography.Text>;
-  const names = indices.map((index) => `OST${index.toString(16).padStart(4, '0')}`).join('、');
-  if (indices.length > 8) {
-    return <details><summary>{indices.length} 个 OST</summary><div className="console-mono">{names}</div></details>;
-  }
-  return <>{indices.length} 个 · <span className="console-mono">{names}</span></>;
-}
-
-function Storage({ resource, now, registration }: { resource: FilesystemResource; now: number; registration?: ResourceRegistration }) {
-  const { pools } = resource;
-  if (pools === null) {
-    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={<><div>未取得 OST 池信息</div><Reason reason={resource.reason} /></>} />;
-  }
-  const columns: ProColumns<PoolResource>[] = [
-    { title: '池名称', dataIndex: 'name', width: 140, renderText: (value) => <span className="console-mono">{value}</span> },
-    ...(registration ? [{
-      title: '应用侧层级', width: 110,
-      render: (_: unknown, { name }: PoolResource) => poolTiers[registration.tiers[name]] ?? '未分类',
-    }] : []),
-    { title: 'OST 成员', width: 235, render: (_, { ostIndices }) => <PoolMembers indices={ostIndices} /> },
-    { title: '总容量', width: 100, render: (_, { capacity }) => formatBytes(capacity?.sample?.totalBytes) },
-    { title: '已用容量', width: 100, render: (_, { capacity }) => formatBytes(capacity?.sample?.usedBytes) },
-    { title: '可用容量', width: 100, render: (_, { capacity }) => formatBytes(capacity?.sample?.availableBytes) },
-    { title: '使用率', width: 85, render: (_, { capacity }) => formatUsage(capacity?.sample?.usedRatio) },
-    { title: '容量采集', width: 195, render: (_, { capacity }) => capacity
-      ? <CapacityStatus capacity={capacity} now={now} />
-      : <Typography.Text type="secondary">未取得</Typography.Text> },
-  ];
-  return (
-    <>
-      <ProTable columns={columns} dataSource={pools} rowKey="name" search={false} toolBarRender={false}
-        scroll={{ x: 955 }} pagination={pools.length > 10 ? { defaultPageSize: 10 } : false}
-        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚未发现 OST 池" /> }} />
-      <Typography.Title level={2} className="resource-subheading">OST / MDT 发现信息</Typography.Title>
-      <Descriptions column={1} items={[
-        { key: 'ost', label: 'OST', children: <PoolMembers indices={resource.ostIndices ?? null} /> },
-        { key: 'mdt', label: 'MDT', children: resource.mdtNames?.length
-          ? <span className="console-mono">{resource.mdtNames.join('、')}</span> : '未取得 MDT 列表' },
-      ]} />
-    </>
-  );
-}
-
 function MountInformation({ resource, registration }: { resource: FilesystemResource; registration?: ResourceRegistration }) {
-  const { id, mountPath, mountStatus, mount } = resource;
+  const { id, mountStatus, mount } = resource;
   const source = mount?.source || (mountStatus === 'mounted' ? registration?.source : undefined);
   let autoMount = '由外部负责';
   if (registration?.owner === 'daemon') {
@@ -159,7 +122,6 @@ function MountInformation({ resource, registration }: { resource: FilesystemReso
   }
   return <Descriptions column={{ xs: 1, md: 2 }} items={[
     { key: 'id', label: '文件系统 ID', children: <span className="console-mono">{id}</span> },
-    { key: 'path', label: '注册挂载路径', children: <span className="console-mono">{mountPath}</span> },
     { key: 'state', label: '挂载状态', children: <MountStatus status={mountStatus} /> },
     { key: 'source', label: '挂载来源', children: <span className="console-mono">{source || '未取得'}</span> },
     { key: 'mode', label: '访问模式', children: mount === null ? '未取得' : mount.readOnly ? '只读挂载' : '读写挂载' },
@@ -177,8 +139,19 @@ function ResourceDetails({ id }: { id: string }) {
   const { management, error: managementError, refresh: reloadManagement } = useResourceManagement();
   useResourceEvents(refresh, reloadManagement, id);
   const registration = management?.resources.find((candidate) => candidate.id === id);
+  const [removalTarget, selectRemoval] = useState<ResourceRegistration>();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const requestedTab = params.get('tab');
+  const health = params.get('health');
+  const backPath = health ? `/resources?${new URLSearchParams({ health })}` : '/resources';
+
+  function changeTab(key: string) {
+    const next = new URLSearchParams(params);
+    if (key === 'overview') next.delete('tab');
+    else next.set('tab', key);
+    setParams(next);
+  }
   const tab = requestedTab === 'storage' || requestedTab === 'mount' ? requestedTab : 'overview';
   const now = useObservationClock();
   const resource = state.status === 'ready' && state.data ? withLiveMountStatus(state.data, registration) : null;
@@ -189,31 +162,40 @@ function ResourceDetails({ id }: { id: string }) {
   }
 
   return (
-    <>
-      <Link to="/resources" className="resource-back"><ArrowLeftOutlined /> 返回 Lustre 集群列表</Link>
+    <div className="resource-detail">
+      <Link to={backPath} className="resource-back"><ArrowLeftOutlined /> 返回 Lustre 集群列表</Link>
       <InventoryPage title={registration?.name || id} status={state.status}
         error={state.status === 'error' ? state.message : undefined}
         refreshError={state.status === 'ready' ? state.refreshError : undefined} retry={refreshResources}
-        action={registration && resource && <ResourceManagement resource={registration}
-          pools={resource?.pools?.map(({ name }) => name)}
-          mounted={resource.mountStatus === 'mounted'}
-          onRefresh={refreshResources} />}>
+        action={registration && <>
+          {resource && !registration.removePending && <ResourceManagement resource={registration}
+            mounted={resource.mountStatus === 'mounted'}
+            onRefresh={refreshResources} />}
+          {registration.owner === 'daemon' && <FilesystemRemovalButton onClick={() => selectRemoval(registration)} />}
+        </>}>
         {managementError && <Alert type="warning" showIcon message="集群挂载信息读取失败" description={managementError}
           action={<Button onClick={reloadManagement}>重试</Button>} />}
         {state.status === 'ready' && !resource && <Result status="404" title="Lustre 文件系统未注册" />}
         {resource && (
           <div className="resource-panel">
-            {resource.mountStatus !== 'mounted' && registration?.lastMountError && <Alert type="warning" showIcon message="最近挂载失败"
-              description={registration.lastMountError} />}
-            <Tabs activeKey={tab} onChange={(key) => setParams(key === 'overview' ? { filesystem: id } : { filesystem: id, tab: key })} items={[
-              { key: 'overview', label: '集群概览', children: <Overview resource={resource} now={now} /> },
-              { key: 'storage', label: '存储资源', children: <Storage resource={resource} now={now} registration={registration} /> },
+            <Descriptions className="resource-identity" column={1} size="small" items={[
+              { key: 'cluster', label: '所属集群', children: registration?.cluster?.name ?? (management ? '未归属' : '—') },
+              { key: 'path', label: '挂载路径', children: <Typography.Text className="console-mono"
+                copyable={{ text: resource.mountPath, tooltips: ['复制挂载路径', '已复制挂载路径'] }}>
+                {resource.mountPath}
+              </Typography.Text> },
+            ]} />
+            <Tabs activeKey={tab} onChange={changeTab} items={[
+              { key: 'overview', label: '概览', children: <Overview resource={resource} now={now} mountError={registration?.lastMountError} /> },
+              { key: 'storage', label: '存储池', children: <ResourceStorage resource={resource} now={now} /> },
               { key: 'mount', label: '挂载信息', children: <MountInformation resource={resource} registration={registration} /> },
             ]} />
           </div>
         )}
       </InventoryPage>
-    </>
+      <FilesystemRemoval resource={removalTarget} resources={management?.resources}
+        onClose={() => selectRemoval(undefined)} onRemoved={() => navigate(backPath, { replace: true })} />
+    </div>
   );
 }
 

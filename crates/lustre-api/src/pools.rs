@@ -7,11 +7,12 @@ use std::{
     mem::MaybeUninit,
     os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
     path::{Path, PathBuf},
+    time::Instant,
 };
 
 use crate::{
     LuFid, LustreApi, LustreApiError, Result,
-    mdt::{SpaceUsage, read_ost_usage},
+    mdt::{MdtUsage, SpaceUsage, read_ost_usage, visit_mdt_usage},
     mount::{LustreMount, client_instance, lustre_mount, open_directory},
     sys,
 };
@@ -106,6 +107,18 @@ impl PoolMount {
     pub fn active_mdt_names(&self) -> Result<Vec<String>> {
         let anchored = PathBuf::from(format!("/proc/self/fd/{}", self.descriptor.as_raw_fd()));
         crate::LustreApi.active_mdt_names(&anchored)
+    }
+
+    /// Report per-MDT inode counters from this pinned client as each query finishes.
+    /// The deadline prevents further queries after a slow ioctl returns.
+    pub fn visit_mdt_usage(&self, deadline: Instant, report: impl FnMut(MdtUsage)) -> Result<()> {
+        let directory = self.open_pinned_directory()?;
+        let filesystem = self
+            .source()
+            .rsplit_once(":/")
+            .and_then(|(_, path)| path.split('/').next())
+            .filter(|name| !name.is_empty());
+        visit_mdt_usage(directory.as_raw_fd(), filesystem, deadline, report)
     }
 
     /// Prefer the kernel's non-reusable mount ID. On older kernels also verify

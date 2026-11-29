@@ -8,12 +8,10 @@ const managementServers = mountSource?.slice(0, separator);
 const filesystem = mountSource?.slice(separator + 2);
 const id = 'qa-managed';
 const label = '容器验收集群';
-const renamed = '容器验收改名';
 const api = '/api/filesystems/management';
-const select = async (dialog: Locator, label: string, option: string | RegExp, page: Page) => {
-  await dialog.getByRole('combobox', { name: new RegExp(label + "$") }).press("ArrowDown");
-  await page.getByRole('option', { name: option, exact: true }).click();
-};
+const managedRow = (page: Page) => page.getByRole('row').filter({
+  has: page.getByRole('cell', { name: `/mnt/${id}`, exact: true }),
+});
 async function confirm(dialog: Locator, button: string, close = true) {
   await dialog.getByRole('button', { name: new RegExp(button + "$") }).click();
   await dialog.getByLabel('写入令牌').fill(token!);
@@ -36,76 +34,52 @@ test('creates and manages a real Lustre mount through the GUI', { tag: '@daemon'
   await confirm(add, '测试连接', false);
   await expect(add.getByText('MGS NID 可达。', { exact: false })).toBeVisible();
   await confirm(add, '添加');
-  const cluster = page.getByRole('link', { name: label, exact: true });
-  const row = page.getByRole('row').filter({ has: cluster });
-  await expect(row.getByRole('cell', { name: `/mnt/${id}`, exact: true })).toBeVisible();
-  await cluster.click();
-  await expect(page.getByRole('heading', { name: new RegExp(label + "$") })).toBeVisible();
-  await expect(page.getByRole('button', { name: '卸载', exact: true })).toBeVisible();
+  const row = managedRow(page);
+  await expect(row.getByRole('cell', { name: label, exact: true })).toBeVisible();
+  await row.getByRole('link', { name: filesystem, exact: true }).click();
+  await expect(page.getByRole('heading', { name: filesystem, exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '卸载并移除', exact: true })).toBeVisible();
   await expect.poll(async () => {
     const collections = await (await request.get('/api/filesystems')).json();
     return collections.find((item: { id: string }) => item.id === id)?.tieringAvailable;
   }).toBe(true);
-  await page.getByRole('button', { name: '编辑名称' }).click();
-  const rename = page.getByRole('dialog', { name: '编辑名称' });
-  await rename.getByLabel('集群名称').fill(renamed);
-  await confirm(rename, '确认');
-  await expect(page.getByRole('heading', { name: renamed, exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '编辑 Pool 层级' }).click();
-  const tier = page.getByRole('dialog', { name: '编辑 Pool 层级' });
-  await select(tier, 'Pool', 'cold', page);
-  await select(tier, '应用侧层级标签', '冷层', page);
-  await confirm(tier, '确认');
-  await page.getByRole('tab', { name: '存储资源' }).click();
-  await expect(page.getByRole('row').filter({ has: page.getByRole('cell', { name: 'cold', exact: true }) }))
-    .toContainText('冷层');
-  await page.getByRole('button', { name: '设置自动恢复' }).click();
-  const auto = page.getByRole('dialog', { name: '设置自动恢复' });
-  await auto.getByRole('checkbox').uncheck();
-  await confirm(auto, '确认');
-  await expect.poll(async () => (await (await request.get(api)).json()).resources[0]?.autoMount).toBe(false);
-  await page.getByRole('button', { name: '设置自动恢复' }).click();
-  await auto.getByRole('checkbox').check();
-  await confirm(auto, '确认');
-  await expect.poll(async () => (await (await request.get(api)).json()).resources[0]?.autoMount).toBe(true);
+  await expect.poll(async () => (await (await request.get(api)).json()).resources
+    .find((item: { id: string }) => item.id === id)).toMatchObject({ autoMount: true, desiredMounted: true });
+  await page.getByRole('tab', { name: '存储池', exact: true }).click();
+  const poolTable = page.getByRole('region', { name: '存储池容量' });
+  await expect(poolTable.getByRole('cell', { name: 'cold', exact: true })).toBeVisible();
   await page.getByRole('tab', { name: '挂载信息' }).click();
   await expect(page.getByText(mountSource!, { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('managed-mount.png'), fullPage: true });
 });
 
-test('restores after container restart and keeps the cluster after unmount', { tag: '@daemon' }, async ({ page, request }) => {
+test('restores after container restart and removes the last cluster mount', { tag: '@daemon' }, async ({ page, request }) => {
   test.skip(!mountSource || !token, 'requires the container Lustre fixture');
   test.setTimeout(120_000);
   await page.goto('/console/#/resources');
-  const row = page.getByRole('row').filter({ has: page.getByRole('link', { name: renamed, exact: true }) });
+  const row = managedRow(page);
   await expect(row).toContainText('已挂载');
-  await row.getByRole('link', { name: renamed, exact: true }).click();
-  await expect(page.getByRole('heading', { name: renamed, exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '卸载', exact: true })).toBeVisible();
-  await page.getByRole('tab', { name: '存储资源' }).click();
-  await expect(page.getByRole('row').filter({ has: page.getByRole('cell', { name: 'cold', exact: true }) }))
-    .toContainText('冷层');
-  await page.getByRole('button', { name: '卸载', exact: true }).click();
-  await confirm(page.getByRole('dialog', { name: '卸载' }), '确认');
-  await page.getByRole('button', { name: '挂载', exact: true }).click();
-  await confirm(page.getByRole('dialog', { name: '挂载' }), '确认');
-  await expect(page.getByRole('button', { name: '卸载', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '卸载', exact: true }).click();
-  await confirm(page.getByRole('dialog', { name: '卸载' }), '确认');
-  await expect(page.getByRole('button', { name: '移除接入' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '挂载', exact: true })).toBeVisible();
+  await expect(row.getByRole('cell', { name: label, exact: true })).toBeVisible();
+  await row.getByRole('link', { name: filesystem, exact: true }).click();
+  await page.getByRole('button', { name: '卸载并移除', exact: true }).click();
+  const removal = page.getByRole('dialog', { name: '卸载并移除' });
+  await expect(removal).toContainText(`/mnt/${id}`);
+  await expect(removal).toContainText(label);
+  await confirm(removal, '卸载并移除');
   await expect.poll(async () => (await (await request.get(api)).json()).resources
-    .find((item: { id: string }) => item.id === id)).toMatchObject({ mounted: false, desiredMounted: false, autoMount: true });
-  await page.getByRole('link', { name: '返回 Lustre 集群列表' }).click();
-  await expect(row).toContainText('未挂载');
+    .some((item: { id: string }) => item.id === id)).toBe(false);
+  await expect(page.getByRole('heading', { name: 'Lustre 集群', exact: true })).toBeVisible();
+  await expect(row).toHaveCount(0);
 });
 
 test('shows an actual external mount directly in the cluster list', { tag: '@daemon' }, async ({ page }) => {
   test.skip(!mountSource || !token, 'requires the container Lustre fixture');
   test.setTimeout(90_000);
   await page.goto('/console/#/resources');
+  await page.getByRole('button', { name: /未归属文件系统/ }).click();
   const row = page.getByRole('row').filter({ hasText: '/mnt/qa-existing' });
   await expect(row).toContainText(mountSource!);
+  await expect(row).toContainText('未归属');
   await expect(row).toContainText('已挂载');
   await expect(row.getByRole('link')).toHaveCount(0);
 });

@@ -10,6 +10,22 @@ jobs:
     name: Check, format, lint, and unit-test the workspace
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    services:
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_RANDOM_ROOT_PASSWORD: "yes"
+          MARIADB_DATABASE: rbh_console_test
+          MARIADB_USER: rbh_test
+          MARIADB_PASSWORD: rbh_test
+        ports:
+          - 127.0.0.1::3306/tcp
+        options: >-
+          --tmpfs /var/lib/mysql
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -61,3 +77,13 @@ jobs:
         env:
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"
         run: cargo test --locked --workspace --lib
+      - name: Console API integration tests on MariaDB
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+          RBH_TEST_MARIADB_ID: ${{ job.services.mariadb.id }}
+          RBH_TEST_DATABASE_URL: mysql://rbh_test:rbh_test@127.0.0.1:${{ job.services.mariadb.ports['3306'] }}/rbh_console_test
+        run: |
+          docker exec -i "$RBH_TEST_MARIADB_ID" sh -c \
+            'MYSQL_PWD="$MARIADB_PASSWORD" exec mariadb --user="$MARIADB_USER" "$MARIADB_DATABASE"' \
+            < crates/rbh-entry-store/schema.sql
+          cargo test --locked -p rbh-api --lib console_tests:: -- --ignored

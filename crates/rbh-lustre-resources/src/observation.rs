@@ -67,7 +67,13 @@ pub(crate) struct FilesystemInventory {
     #[serde(default)]
     pub(crate) ost_indices: Option<BTreeSet<u32>>,
     #[serde(default)]
+    pub(crate) osts: Option<Vec<OstResource>>,
+    #[serde(default)]
     pub(crate) mdt_names: Option<Vec<String>>,
+    #[serde(default)]
+    pub(crate) mdts: Option<Vec<MdtResource>>,
+    #[serde(default)]
+    pub(crate) mdt_reason: Option<String>,
     pub(crate) tiering_available: bool,
     pub(crate) reason: Option<String>,
 }
@@ -89,6 +95,39 @@ pub(crate) struct PoolResource {
     pub(crate) capacity: Capacity,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OstResource {
+    pub(crate) index: u32,
+    pub(crate) capacity: Capacity,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MdtResource {
+    pub(crate) name: String,
+    pub(crate) inodes: InodeObservation,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct InodeObservation {
+    pub(crate) status: CapacityStatus,
+    pub(crate) attempted_at: u64,
+    pub(crate) sample: Option<InodeSample>,
+    pub(crate) reason: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct InodeSample {
+    pub(crate) observed_at: u64,
+    pub(crate) total_inodes: u64,
+    pub(crate) used_inodes: u64,
+    pub(crate) available_inodes: u64,
+    pub(crate) used_ratio: f64,
+}
+
 impl ResourceSnapshot {
     pub(crate) fn pending(config: &FileSystemConfig) -> Self {
         Self {
@@ -102,7 +141,10 @@ impl ResourceSnapshot {
                 capacity: Capacity::pending(),
                 pools: None,
                 ost_indices: None,
+                osts: None,
                 mdt_names: None,
+                mdts: None,
+                mdt_reason: None,
                 tiering_available: false,
                 reason: Some("collection_pending".to_owned()),
             },
@@ -123,7 +165,10 @@ impl FilesystemInventory {
             capacity: Capacity::unavailable(capacity_status, reason.clone()),
             pools: None,
             ost_indices: None,
+            osts: None,
             mdt_names: None,
+            mdts: None,
+            mdt_reason: None,
             tiering_available: false,
             reason: Some(reason),
         }

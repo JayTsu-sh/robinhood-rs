@@ -12,6 +12,17 @@
   background: #fff;
 }
 
+.resource-detail .console-title h1,
+.resource-identity .ant-descriptions-item-content,
+.resource-health-detail {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.resource-identity {
+  padding-top: 16px;
+}
+
 .resource-capacity {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
@@ -50,7 +61,7 @@
   list-style: none;
 }
 
-.resource-health-list li {
+.resource-health-list > li {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
@@ -71,19 +82,4 @@
 .resource-health-detail .lustre-pool-list {
   margin: 0;
   padding-left: 18px;
-}
-
-.resource-policy-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.resource-policy-list li {
-  display: flex;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 0;
-  border-bottom: 1px solid #eaf0f6;
 }

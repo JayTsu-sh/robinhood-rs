@@ -969,7 +969,7 @@ pub(crate) async fn start_scan(
 
     let rec = ScanRecord {
         id: id.clone(),
-        filesystem: req.filesystem.clone(),
+        filesystem: config.id.clone(),
         root: root.clone(),
         since_mtime: req.since_mtime,
         ignore_globs: merged_globs,
@@ -982,6 +982,11 @@ pub(crate) async fn start_scan(
         error_message: None,
     };
     let mut scans = state.scans.lock().await;
+    if !state.policy_store.filesystem_is_configured(&config.id) {
+        return Err(ApiError::BadRequest(
+            "filesystem is unavailable in this deployment".into(),
+        ));
+    }
     if let Some(source) = state.policy_store.console_mount_source(&config.id)
         && !crate::resource_management::registered_mount_present(&config.mount_path, &source)?
     {
@@ -994,7 +999,7 @@ pub(crate) async fn start_scan(
     let scans = state.scans.clone();
     let entry_store = state.entry_store.clone();
     let scan_id = id.clone();
-    let filesystem = req.filesystem.clone();
+    let filesystem = config.id;
     tokio::spawn(async move {
         let cfg = rbh_fs_scan::ScanConfig {
             root: std::path::PathBuf::from(&root),

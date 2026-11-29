@@ -2,8 +2,9 @@ import { SearchOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useSearchParams } from '@umijs/max';
 import { Button, Empty, Flex, Input, Select, Tag } from 'antd';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { LatestRunLink, runStateOptions } from '@/components/ExecutionStatus';
+import FilesystemTiering from '@/components/FilesystemTiering';
 import InventoryPage from '@/components/InventoryPage';
 import InventoryStatistics from '@/components/InventoryStatistics';
 import PolicyExecutionActions from '@/components/PolicyExecutionActions';
@@ -45,8 +46,6 @@ const columns: ProColumns<TieringPolicy>[] = [
   },
 ];
 
-const loadPolicies = (signal: AbortSignal) => listTieringPolicies(signal, true);
-
 const draftColumns: ProColumns<PolicyDraft>[] = [
   { title: '草稿名称', render: (_, draft) => <Link to={draftPath(draft)}>{draft.values.name || '未命名草稿'}</Link> },
   { title: '文件系统', render: (_, { values }) => values.filesystem || '—' },
@@ -56,6 +55,11 @@ const draftColumns: ProColumns<PolicyDraft>[] = [
 ];
 
 export default function Policies() {
+  const [params, setParams] = useSearchParams();
+  const filesystem = params.get('filesystem');
+  const configuredOnly = !filesystem;
+  const loadPolicies = useCallback((signal: AbortSignal) =>
+    listTieringPolicies(signal, { includeLatestRun: true, configuredOnly }), [configuredOnly]);
   const { state, refresh } = useInventory(loadPolicies);
   const { state: statState, refresh: refreshStats } = useInventory(getRunStatistics);
   const stats = statState.status === 'ready' ? statState.data : undefined;
@@ -68,22 +72,33 @@ export default function Policies() {
     </Flex>,
   };
   const [search, setSearch] = useState('');
-  const [enabled, setEnabled] = useState('all');
   const [drafts] = useState(listPolicyDrafts);
   const [runState, setRunState] = useState('all');
-  const [params, setParams] = useSearchParams();
   const policyId = params.get('policy');
+  const requestedStatus = params.get('enabled');
+  const enabled = requestedStatus === 'enabled' || requestedStatus === 'disabled' || (!filesystem && requestedStatus === 'draft')
+    ? requestedStatus : 'all';
   const allRows = state.status === 'ready' ? state.data : [];
+  const scopedRows = filesystem ? allRows.filter((row) => row.filesystem === filesystem) : allRows;
   const query = search.trim().toLowerCase();
-  const rows = allRows.filter((row) =>
+  const rows = scopedRows.filter((row) =>
     (!policyId || String(row.id) === policyId) &&
     (enabled !== 'draft' && (enabled === 'all' || row.enabled === (enabled === 'enabled'))) &&
     (runState === 'all' || (row.latestRun?.state ?? 'never') === runState) &&
     [row.name, String(row.id), row.filesystem, row.sourcePool, row.targetPool]
       .some((value) => value.toLowerCase().includes(query)),
   );
-  const visibleDrafts = !policyId && runState === 'all' && ['all', 'draft'].includes(enabled) ? drafts.filter(({ values }) =>
+  const visibleDrafts = !filesystem && !policyId && runState === 'all' && ['all', 'draft'].includes(enabled) ? drafts.filter(({ values }) =>
     [values.name, values.filesystem, values.sourcePool, values.targetPool].some((value) => value.toLowerCase().includes(query))) : [];
+
+  function changeFilesystem(id: string | undefined) {
+    const next = new URLSearchParams(params);
+    if (id) next.set('filesystem', id);
+    else next.delete('filesystem');
+    next.delete('policy');
+    if (id && enabled === 'draft') next.delete('enabled');
+    setParams(next);
+  }
 
   return (
     <InventoryPage
@@ -91,15 +106,16 @@ export default function Policies() {
       status={state.status}
       error={state.status === 'error' ? state.message : undefined}
       refresh={() => { refresh(); refreshStats(); }}
+      headerContent={<FilesystemTiering filesystem={filesystem} onChange={changeFilesystem} />}
       action={<Flex gap={12} align="center">
         <Link to="/policies/preview">预览迁移</Link>
         <Link to="/policies/new" className="ant-btn ant-btn-primary">新建策略</Link>
       </Flex>}
     >
       <InventoryStatistics items={[
-        ['已保存策略', allRows.length],
-        ['已启用策略', allRows.filter(({ enabled }) => enabled).length],
-        ['本地草稿', drafts.length],
+        ['已保存策略', scopedRows.length],
+        ['已启用策略', scopedRows.filter(({ enabled }) => enabled).length],
+        ...(filesystem ? [] : [['本地草稿', drafts.length] satisfies [string, number]]),
         ['全局活动执行', stats ? stats.queued + stats.running + stats.paused + stats.awaitingApproval : '—'],
         ['近 24 小时全局完成对象', stats?.completedLastDay ?? '—'],
       ]} />
@@ -117,12 +133,17 @@ export default function Policies() {
           <Select
             aria-label="策略启用状态"
             value={enabled}
-            onChange={setEnabled}
+            onChange={(status) => {
+              const next = new URLSearchParams(params);
+              if (status === 'all') next.delete('enabled');
+              else next.set('enabled', status);
+              setParams(next);
+            }}
             options={[
               { value: 'all', label: '全部状态' },
               { value: 'enabled', label: '已启用' },
               { value: 'disabled', label: '已停用' },
-              { value: 'draft', label: '草稿' },
+              ...(filesystem ? [] : [{ value: 'draft', label: '草稿' }]),
             ]}
           />
           <Select aria-label="当前或最近运行状态" value={runState} onChange={setRunState} virtual={false} options={[
@@ -131,16 +152,15 @@ export default function Policies() {
             ...runStateOptions,
           ]} />
           <Button
-            disabled={!policyId && !search && enabled === 'all' && runState === 'all'}
+            disabled={!policyId && !filesystem && !search && enabled === 'all' && runState === 'all'}
             onClick={() => {
               setSearch('');
-              setEnabled('all');
               setRunState('all');
-              if (policyId) {
-                const next = new URLSearchParams(params);
-                next.delete('policy');
-                setParams(next);
-              }
+              const next = new URLSearchParams(params);
+              next.delete('policy');
+              next.delete('filesystem');
+              next.delete('enabled');
+              setParams(next);
             }}
           >
             重置筛选

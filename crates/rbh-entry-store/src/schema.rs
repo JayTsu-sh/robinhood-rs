@@ -2,7 +2,7 @@ use sqlx::{MySql, Pool};
 
 use crate::error::{Result, StoreError};
 
-const SCHEMA_VERSION: u32 = 2;
+const SCHEMA_VERSION: u32 = 3;
 
 const REQUIRED_TABLES: &[&str] = &[
     "changelog_cursor",

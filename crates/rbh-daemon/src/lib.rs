@@ -496,6 +496,13 @@ pub async fn run() -> anyhow::Result<()> {
         observer_id.to_owned(),
         std::env::var_os("RBH_LUSTRE_MANAGED_ROOT").map(std::path::PathBuf::from),
     )?;
+    let deployment_clusters = runtime_registry
+        .iter()
+        .filter_map(|runtime| Some((runtime.config.id.clone(), runtime.lustre_cluster_name.clone()?)))
+        .collect();
+    administration
+        .configure_deployment_clusters(&deployment_clusters)
+        .await?;
     administration.restore().await?;
     let app = rbh_api::router_with_console(
         state.clone(),

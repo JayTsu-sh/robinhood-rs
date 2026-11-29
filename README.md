@@ -46,11 +46,11 @@ curl -fsS --retry 10 --retry-connrefused http://10.0.0.10:8080/api/health
 ```
 
 4. Open `http://<console-host>:8080/console/`. Under **存储资源 → Lustre 集群**, choose
-   **添加集群**. Enter the Lustre filesystem name and MGS NIDs, test the connection,
-   and submit to mount it. Keep **daemon 重启后恢复挂载** enabled to restore the
-   mount after a restart. The restored mount appears under the same cluster entry.
-   Use **卸载** in the cluster details after associated scans and operations finish.
-   The cluster stays in the list and can be mounted again from its details.
+   **添加文件系统**. Enter a cluster name, the Lustre filesystem name and the MGS
+   NIDs. Test the connection and submit to mount it. The daemon restores managed
+   mounts under the same cluster after a restart. Use **卸载并移除** from the list
+   or the filesystem details to stop managing a filesystem. Remove associated
+   policy references and wait for scans and operations to finish first.
 
 The Compose service uses the host network and `/dev/lnet` and grants
 `SYS_ADMIN` for mounts, `NET_ADMIN` for LNet connectivity checks, and
@@ -174,19 +174,18 @@ To index a test subtree on demand, run
 Use a directory that exists under the registered mount.
 
 For daemon-managed mounts, set `RBH_LUSTRE_MANAGED_ROOT` and give the service
-mount privileges. The console can then create mounts, unmount them, and restore
-them after a restart when configured to do so.
+mount privileges. The console can then mount and remove filesystems, and the
+daemon can restore active registrations after a restart.
 [Managed mounts](packaging/README.md#daemon-managed-lustre-mounts)
 
 ## Run a tiering policy from the console
 
 1. Open `/console/` and go to **Lustre 集群**. Select a filesystem configured at
-   startup or use **添加集群** to create a new mount when the daemon manages mounts.
-   Check that the source and target OST pools are both eligible, and allow the
-   baseline scan to populate the catalog.
+   startup or use **添加文件系统** to create a new mount when the daemon manages
+   mounts. Allow the baseline scan to populate the catalog.
 2. In **分层策略**, create a same-filesystem tiering policy. Select the filesystem
-   and pool pair, choose a scan scope and file rules, and set the trigger and
-   per-run limits. For a first run, use a small test directory and a manual
+   and an eligible pool pair, choose a scan scope and file rules, and set the
+   trigger and per-run limits. For a first run, use a small test directory and a manual
    trigger. Directory scope selects candidate files. The directory's default
    Pool layout stays as it is.
 3. Keep **仅评估（Dry-run）** and select **计算预览**. Check the candidate counts and
@@ -700,8 +699,9 @@ variables, see [Lustre read heat](#lustre-read-heat). For test fixtures, see the
 [integration test guide](tests/README.md).
 
 For explicit runtimes, `RBH_FILESYSTEMS_JSON` contains filesystem configuration
-plus its change-source configuration. Capabilities are declared per filesystem, so a
-Lustre runtime with `"hsm": false` never starts the HSM poller even when
+plus its change-source configuration. Set `lustre_cluster_name` on a Lustre runtime
+to include it in that cluster's console health summary. Capabilities are declared
+per filesystem, so a Lustre runtime with `"hsm": false` never starts the HSM poller even when
 `RBH_HSM_POLL_SECS` is non-zero. Each Lustre runtime declares its own
 `lustre_changelog` array of `{ "mdt", "reader_id" }` objects; JuiceFS runtimes
 declare `changelog_agent`. A failed source is restarted independently.

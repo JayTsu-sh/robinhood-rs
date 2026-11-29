@@ -1,0 +1,81 @@
+.storage-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.storage-table-scroll:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.storage-pool-table .ant-table {
+  min-width: 720px;
+}
+
+.storage-ost-table .ant-table {
+  min-width: 920px;
+}
+
+.storage-mdt-table .ant-table {
+  min-width: 840px;
+}
+
+.resource-storage .ant-table-thead th.ant-table-column-has-sorters:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+.resource-storage .ant-table-cell {
+  overflow-wrap: anywhere;
+}
+
+.storage-capacity {
+  display: grid;
+  gap: 4px;
+  max-inline-size: 460px;
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-capacity-total,
+.storage-capacity-values,
+.storage-ost-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.storage-capacity-total {
+  justify-content: space-between;
+}
+
+.storage-capacity-track {
+  display: flex;
+  block-size: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+}
+
+.storage-capacity-values i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: 4px;
+  border-radius: 2px;
+}
+
+.storage-ost-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 16px;
+  margin: 20px 0 8px;
+}
+
+.storage-ost-heading h2.resource-subheading {
+  margin: 0;
+}
+
+.storage-ost-filter {
+  min-width: 0;
+}

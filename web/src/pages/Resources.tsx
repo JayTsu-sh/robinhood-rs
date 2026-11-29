@@ -1,14 +1,15 @@
-import { Link, history } from '@umijs/max';
-import { Alert, Button, Popover, Table, type TableColumnsType } from 'antd';
+import { Link, useSearchParams } from '@umijs/max';
+import { Alert, Button, Popover, Table, Tag, type TableColumnsType } from 'antd';
 import { useState } from 'react';
+import FilesystemRemoval, { FilesystemRemovalButton } from '@/components/FilesystemRemoval';
 import InventoryPage from '@/components/InventoryPage';
 import ResourceManagement, { useResourceManagement } from '@/components/ResourceManagement';
 import {
-  Availability, CapacityStatus, MountStatus, formatBytes,
+  CapacityStatus, MountStatus, formatBytes,
   formatUsage, useObservationClock,
 } from '@/components/ResourceStatus';
 import {
-  HealthWarning, PoolFailureList, clusterHealth, failedPools, filesystemAbnormal, reasonText,
+  HealthWarning, PoolFailureList, failedPools, filesystemAbnormal, memberHealth, mountIssueDetail, reasonText,
   type ClusterHealth,
 } from '@/services/resourceHealth';
 import { withLiveMountStatus, type ResourceRegistration } from '@/services/resourceManagement';
@@ -24,45 +25,47 @@ type ClusterRow = {
   source?: string;
   resource?: FilesystemResource;
   registration?: ResourceRegistration;
+  health: ClusterHealth;
 };
 
-function resourceColumns(now: number): TableColumnsType<ClusterRow> {
+type ResourceFilter = 'normal' | 'abnormal' | 'unassigned';
+
+function resourceColumns(
+  now: number, filter: ResourceFilter | null, refresh: () => void,
+  selectRemoval: (resource: ResourceRegistration) => void,
+): TableColumnsType<ClusterRow> {
   return [
     {
-      title: '集群名称',
-      width: 140,
-      render: (_, { resource, registration }) => {
-        if (!resource) return '—';
-        const { id } = resource;
-        return <Link to={filesystemDetailsPath(id)} className="lustre-table-link">{registration?.name || id}</Link>;
-      },
-    },
-    {
       title: '文件系统',
-      width: 125,
-      render: (_, { resource, source }) => {
-        const filesystem = source?.match(/:\/([^/]+)/)?.[1] ?? resource?.id;
-        return (
+      width: 180,
+      render: (_, { resource, registration, source }) => {
+        const name = registration?.name || source?.match(/:\/([^/]+)/)?.[1] || resource?.id || '—';
+        return resource ? (
+          <Link to={filesystemDetailsPath(resource.id, filter)} className="lustre-table-link lustre-long-value">{name}</Link>
+        ) : (
           <>
-            <span className="console-mono">{filesystem ?? '—'}</span>
-            {resource && filesystemAbnormal(resource) && (
-              <HealthWarning label="文件系统异常">
-                <div className="lustre-mount-error">{reasonText(resource.reason) ?? '采集失败'}</div>
-              </HealthWarning>
-            )}
-            {!resource && source && <div className="lustre-cell-note lustre-mount-source console-mono">{source}</div>}
+            <span className="lustre-long-value">{name}</span>
+            {source && <div className="lustre-cell-note lustre-long-value console-mono">{source}</div>}
           </>
         );
       },
     },
     {
+      title: '集群名称',
+      width: 140,
+      render: (_, { registration }) => registration?.cluster
+        ? <span className="lustre-long-value">{registration.cluster.name}</span>
+        : <span className="lustre-cell-note">未归属</span>,
+    },
+    {
       title: '挂载路径',
-      width: 148,
-      render: (_, { mountPath }) => <span className="console-mono">{mountPath}</span>,
+      width: 220,
+      render: (_, { mountPath }) => <span className="console-mono lustre-long-value">{mountPath}</span>,
     },
     {
       title: '挂载状态',
-      width: 92,
+      width: 100,
+      align: 'center',
       render: (_, { registration, mountStatus }) => {
         const error = registration?.lastMountError;
         return (
@@ -80,13 +83,32 @@ function resourceColumns(now: number): TableColumnsType<ClusterRow> {
       },
     },
     {
-      title: '状态',
-      width: 110,
-      render: (_, { resource }) => resource ? <Availability resource={resource} compact /> : '—',
+      title: '健康状态',
+      width: 145,
+      align: 'center',
+      render: (_, { resource, health }) => {
+        if (!resource) return <span className="lustre-cell-note">未采集</span>;
+        const labels = { normal: '正常', abnormal: '异常', pending: '待确认' };
+        return (
+          <>
+            <Tag color={health === 'normal' ? 'success' : health === 'abnormal' ? 'error' : 'default'}>{labels[health]}</Tag>
+            {resource.observedAt !== null && now - resource.observedAt >= 300 && <Tag color="warning">快照已过期</Tag>}
+            {health === 'pending' && <div className="lustre-cell-note">{reasonText(resource.reason) ?? '正在等待首次资源快照'}</div>}
+            {health === 'abnormal' && mountIssueDetail(resource) &&
+              <div className="lustre-cell-note lustre-long-value">{mountIssueDetail(resource)}</div>}
+            {filesystemAbnormal(resource) && (
+              <HealthWarning label="文件系统异常">
+                <div className="lustre-mount-error">{reasonText(resource.reason) ?? '采集失败'}</div>
+              </HealthWarning>
+            )}
+          </>
+        );
+      },
     },
     {
       title: '总容量 / 使用率',
-      width: 170,
+      width: 155,
+      align: 'right',
       render: (_, { resource }) => {
         if (!resource) return '—';
         const { capacity } = resource;
@@ -102,6 +124,7 @@ function resourceColumns(now: number): TableColumnsType<ClusterRow> {
     {
       title: '存储池数',
       width: 90,
+      align: 'center',
       render: (_, { resource }) => {
         const pools = resource?.pools;
         if (!pools?.length) return pools?.length ?? '—';
@@ -111,8 +134,8 @@ function resourceColumns(now: number): TableColumnsType<ClusterRow> {
             <Popover
               title="已发现的存储池"
               trigger="click"
-              content={<ul className="lustre-pool-list">{pools.map(({ name, eligible }) => (
-                <li key={name}>{name}{!eligible && <span className="lustre-cell-note"> · 不可用于分层</span>}</li>
+              content={<ul className="lustre-pool-list">{pools.map(({ name }) => (
+                <li key={name}>{name}</li>
               ))}</ul>}
             >
               <Button type="link" size="small" className="lustre-table-button" aria-label={`查看 ${pools.length} 个存储池`}>
@@ -130,8 +153,17 @@ function resourceColumns(now: number): TableColumnsType<ClusterRow> {
     },
     {
       title: '操作',
-      width: 65,
-      render: (_, { resource }) => resource && <Link to={filesystemDetailsPath(resource.id)} className="lustre-table-link">详情</Link>,
+      width: 120,
+      render: (_, { resource, registration, mountStatus }) => resource && (
+        <div className="lustre-row-actions">
+          <Link to={filesystemDetailsPath(resource.id, filter)} className="lustre-table-link">详情</Link>
+          {registration?.owner === 'daemon' && <>
+            {mountStatus !== 'mounted' && registration.lastMountError && !registration.removePending &&
+              <ResourceManagement resource={registration} retryOnly onRefresh={refresh} />}
+            <FilesystemRemovalButton compact onClick={() => selectRemoval(registration)} />
+          </>}
+        </div>
+      ),
     },
   ];
 }
@@ -139,43 +171,56 @@ function resourceColumns(now: number): TableColumnsType<ClusterRow> {
 export default function Resources() {
   const { state, refresh } = useInventory(listFilesystems, listFilesystems, { keepPrevious: true, queueRefresh: true });
   const { management, error: managementError, refresh: reloadManagement } = useResourceManagement();
+  const [removalTarget, selectRemoval] = useState<ResourceRegistration>();
   useResourceEvents(refresh, reloadManagement);
   const status = state.status === 'ready' && !management && !managementError ? 'loading' : state.status;
   const registrations = new Map(management?.resources.map((resource) => [resource.id, resource]));
   const now = useObservationClock();
-  const [healthFilter, setHealthFilter] = useState<ClusterHealth | null>(null);
+  const [params, setParams] = useSearchParams();
+  const filter = params.get('health');
+  const healthFilter = filter === 'normal' || filter === 'abnormal' || filter === 'unassigned' ? filter : null;
 
   const allRows: ClusterRow[] = (state.status === 'ready' ? state.data : []).map((snapshot) => {
     const registration = registrations.get(snapshot.id);
     const resource = withLiveMountStatus(snapshot, registration);
     return {
       key: resource.id, resource, registration, mountPath: resource.mountPath, mountStatus: resource.mountStatus,
-      source: resource.mount?.source || registration?.source,
+      source: resource.mount?.source || registration?.source, health: memberHealth(resource),
     };
   });
   const registeredPaths = new Set(allRows.map(({ mountPath }) => mountPath));
   for (const { path, source } of management?.availableMounts ?? []) {
-    if (!registeredPaths.has(path)) allRows.push({ key: `mount:${path}`, mountPath: path, mountStatus: 'mounted', source });
+    if (!registeredPaths.has(path)) allRows.push({ key: `mount:${path}`, mountPath: path, mountStatus: 'mounted', source, health: 'normal' });
+  }
+  const clusters = new Map<string, ClusterHealth>();
+  let unassigned = 0;
+  for (const { registration, health } of allRows) {
+    const id = registration?.cluster?.id;
+    if (!id) {
+      unassigned += 1;
+      continue;
+    }
+    const previous = clusters.get(id);
+    if (!previous || health === 'abnormal' || (previous === 'normal' && health === 'pending')) {
+      clusters.set(id, health);
+    }
   }
   const healthCounts = { normal: 0, abnormal: 0 };
-  for (const { resource, mountStatus } of allRows) {
-    const health = clusterHealth(resource, mountStatus);
+  for (const health of clusters.values()) {
     if (health !== 'pending') healthCounts[health] += 1;
   }
-  const rows = healthFilter === null
-    ? allRows
-    : allRows.filter(({ resource, mountStatus }) => clusterHealth(resource, mountStatus) === healthFilter);
+  const rows = allRows.filter(({ registration }) => {
+    const id = registration?.cluster?.id;
+    if (healthFilter === null) return true;
+    if (healthFilter === 'unassigned') return !id;
+    return !!id && clusters.get(id) === healthFilter;
+  });
+  const clusterNames = [...new Set(management?.resources.flatMap(({ cluster }) => cluster ? [cluster.name] : []))]
+    .sort((a, b) => a.localeCompare(b, 'zh-CN'));
   const metrics = [
-    { label: '正常集群', value: healthCounts.normal, color: 'green', filter: 'normal' as const },
-    { label: '异常集群', value: healthCounts.abnormal, color: 'amber', filter: 'abnormal' as const },
-    { label: '文件系统', value: allRows.length, color: 'blue', filter: null },
-    {
-      label: '存储池',
-      value: allRows.reduce((sum, { resource }) =>
-        sum + (resource?.tieringAvailable ? resource.pools?.filter(({ eligible }) => eligible).length ?? 0 : 0), 0),
-      color: 'green',
-      filter: null,
-    },
+    { label: '正常集群', value: healthCounts.normal, unit: '个集群', color: 'green', filter: 'normal' as const },
+    { label: '异常集群', value: healthCounts.abnormal, unit: '个集群', color: 'amber', filter: 'abnormal' as const },
+    { label: '未归属文件系统', value: unassigned, unit: '个文件系统', color: 'blue', filter: 'unassigned' as const },
   ];
 
   function refreshResources() {
@@ -192,58 +237,50 @@ export default function Resources() {
         refreshError={state.status === 'ready' ? state.refreshError : undefined}
         retry={refreshResources}
         primaryAction={management?.canCreateMount && (
-          <ResourceManagement onRefresh={refreshResources} />
+          <ResourceManagement clusterNames={clusterNames} onRefresh={refreshResources} />
         )}
       >
         {managementError && (
           <Alert type="warning" showIcon message="集群挂载信息读取失败" description={managementError}
             action={<Button onClick={reloadManagement}>重试</Button>} />
         )}
-        <dl className="lustre-metrics">
-          {metrics.map(({ label, value, color, filter }) => (
-            <div className={`lustre-metric lustre-metric-${color}${filter && healthFilter === filter ? ' lustre-metric-active' : ''}`} key={label}>
-              <dt>{label}</dt>
-              <dd>
-                {filter ? (
-                  <button
-                    type="button"
-                    className="lustre-metric-toggle"
-                    aria-pressed={healthFilter === filter}
-                    aria-label={`筛选${label}`}
-                    onClick={() => setHealthFilter(healthFilter === filter ? null : filter)}
-                  >
-                    {value}
-                  </button>
-                ) : value}
-              </dd>
-            </div>
+        <div className="lustre-metrics">
+          {metrics.map(({ label, value, unit, color, filter }) => (
+            <button type="button" key={filter}
+              className={`lustre-metric lustre-metric-${color}${healthFilter === filter ? ' lustre-metric-active' : ''}`}
+              aria-pressed={healthFilter === filter}
+              aria-label={`筛选${label}`}
+              aria-describedby={`lustre-metric-${filter}`}
+              onClick={() => setParams(healthFilter === filter ? {} : { health: filter })}
+            >
+              <span className="lustre-metric-label">{label}{healthFilter === filter && ' · 已筛选'}</span>
+              <span className="lustre-metric-value" id={`lustre-metric-${filter}`}>
+                <strong>{value}</strong> {unit}
+              </span>
+            </button>
           ))}
-        </dl>
-        <h2 className="lustre-table-title">Lustre 文件系统</h2>
+        </div>
+        <div className="lustre-table-heading">
+          <h2 className="lustre-table-title">Lustre 文件系统</h2>
+          {healthFilter && <Button type="link" onClick={() => setParams({})}>清除筛选</Button>}
+        </div>
         <div className="console-table">
           <Table
-            columns={resourceColumns(now)}
+            columns={resourceColumns(now, healthFilter, refreshResources, selectRemoval)}
             dataSource={rows}
             rowKey="key"
-            onRow={({ resource }) => resource ? ({
-              onClick: ({ target, currentTarget }) => {
-                if (target instanceof Element && currentTarget.contains(target) &&
-                  !target.closest('a, button') && window.getSelection()?.isCollapsed !== false) {
-                  history.push(filesystemDetailsPath(resource.id));
-                }
-              },
-              className: 'lustre-resource-row',
-            }) : {}}
             pagination={false}
-            scroll={{ x: 940 }}
+            scroll={{ x: 1150 }}
             locale={{
               emptyText: <div className="lustre-empty">
-                {allRows.length ? '没有符合筛选条件的集群' : '暂无 Lustre 资源'}
+                {allRows.length ? '没有符合筛选条件的文件系统' : '暂无 Lustre 资源'}
               </div>,
             }}
           />
         </div>
       </InventoryPage>
+      <FilesystemRemoval resource={removalTarget} resources={management?.resources}
+        onClose={() => selectRemoval(undefined)} onRemoved={refreshResources} />
     </div>
   );
 }

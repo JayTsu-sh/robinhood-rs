@@ -111,11 +111,11 @@ children of that directory. Enable resource management writes through the
 trusted HTTP gateway or a configured writer token. Install the Lustre mount
 helpers and their shared libraries from the same client release.
 
-Unmounting an application-managed mount keeps the filesystem ID, catalog, policy
-references, and run history. The daemon blocks unmounting while a scan or operation
-is active or a referencing policy is enabled. A manually unmounted mount stays
-unmounted across restarts until mounted again. To restore mounts after replacing
-a Pod, reuse the same MariaDB database and `RBH_CONSOLE_OBSERVER_ID`.
+**卸载并移除** unmounts an application-managed mount and removes its active
+registration. The daemon blocks removal while a policy references the filesystem,
+a scan runs, or a filesystem operation is pending reconciliation. Catalog data and
+run history remain. To restore active managed mounts after replacing a Pod, reuse
+the same MariaDB database and `RBH_CONSOLE_OBSERVER_ID`.
 
 ## Enable pool migration under systemd
 

@@ -194,6 +194,114 @@ async fn console_registration_is_authorized_and_restored_without_mounting() {
 }
 
 #[tokio::test]
+#[ignore = "requires isolated MariaDB"]
+async fn cluster_membership_groups_distinct_sources_and_survives_restart() {
+    use axum::http::{StatusCode, header::AUTHORIZATION};
+    use sha2::{Digest, Sha256};
+
+    let entries = EntryStore::connect(&std::env::var("RBH_TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let mut app = state_without_database_connection();
+    app.entry_store = entries.clone();
+    app.policy_store = rbh_policy::PolicyStore::new(entries.pool().clone()).with_configured_filesystems([]);
+    let observer = uuid::Uuid::new_v4().simple().to_string();
+    let deployment_id = FileSystemId::new(format!("deployment-{}", &observer[..12])).unwrap();
+    let deployment = FileSystemConfig {
+        id: deployment_id.clone(),
+        mount_path: root.join("deployment"),
+        backend: BackendKind::Lustre,
+        capabilities: BackendCapabilities::default(),
+    };
+    entries.register_filesystem(&deployment).await.unwrap();
+    let admin = |observer: &str, deployment| {
+        let observations = ResourceObservations::new(entries.pool().clone(), observer.to_owned(), deployment);
+        crate::ResourceAdministration::new(app.clone(), observations, observer.to_owned(), Some(root.clone())).unwrap()
+    };
+    let writer = PolicyWriters::from_digest_json(
+        &json!({"mount-operator": hex::encode(Sha256::digest("cluster-rest-test"))}).to_string(),
+    )
+    .unwrap();
+    let mut server = TestServer::new(admin(&observer, Vec::new()).routes(writer)).unwrap();
+    server.add_header(AUTHORIZATION, "Bearer cluster-rest-test");
+    let endpoint = "/api/filesystems/management";
+    let mut cluster_ids = Vec::new();
+    for (index, name) in ["  集群 A  ", "集群 A", "集群 B"].into_iter().enumerate() {
+        let id = format!("member-{index}-{}", &observer[..12]);
+        // A nonempty directory rejects mounting before any Lustre host command runs.
+        let path = root.join(&id);
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("occupied"), "fixture").unwrap();
+        let mut request = json!({
+            "id": id,
+            "mount": { "type": "managed", "filesystem": "testfs", "mgsNids": format!("192.0.2.{}@tcp", index + 1),
+                "autoMount": true, "mountNow": true }
+        });
+        server
+            .post(endpoint)
+            .json(&request)
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        request["clusterName"] = json!(" ");
+        server.post(endpoint).json(&request).await.assert_status_bad_request();
+        request["clusterName"] = json!(name);
+        let result = server.post(endpoint).json(&request).await;
+        result.assert_status(StatusCode::CREATED);
+        let view = result.json::<Value>();
+        assert_eq!(view["cluster"]["name"], name.trim());
+        assert_eq!(view["autoMount"], true);
+        assert_eq!(view["desiredMounted"], true);
+        assert_eq!(view["lastMountError"], "挂载目录必须为空");
+        cluster_ids.push(view["cluster"]["id"].as_str().unwrap().to_owned());
+    }
+    assert_eq!(cluster_ids[0], cluster_ids[1]);
+    assert_ne!(cluster_ids[0], cluster_ids[2]);
+
+    let restarted = admin(&observer, vec![deployment]);
+    restarted
+        .configure_deployment_clusters(&[(deployment_id.clone(), "集群 A".to_owned())].into())
+        .await
+        .unwrap();
+    restarted.restore().await.unwrap();
+    let server = TestServer::new(restarted.clone().routes(PolicyWriters::default())).unwrap();
+    let view = server.get(endpoint).await.json::<Value>();
+    let resources = view["resources"].as_array().unwrap();
+    assert_eq!(resources.len(), 4);
+    for (resource, id) in resources
+        .iter()
+        .filter(|resource| resource["owner"] == "daemon")
+        .zip(&cluster_ids)
+    {
+        assert_eq!(resource["cluster"]["id"], id.as_str());
+        assert_eq!(resource["mounted"], false);
+        assert_eq!(resource["lastMountError"], "挂载目录必须为空");
+    }
+    let deployment = resources
+        .iter()
+        .find(|resource| resource["id"] == deployment_id.as_str())
+        .unwrap();
+    assert_eq!(deployment["cluster"]["id"], cluster_ids[0]);
+
+    restarted
+        .configure_deployment_clusters(&Default::default())
+        .await
+        .unwrap();
+    let view = server.get(endpoint).await.json::<Value>();
+    let deployment = view["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|resource| resource["id"] == deployment_id.as_str())
+        .unwrap();
+    assert!(deployment["cluster"].is_null());
+
+    let other = TestServer::new(admin("other-observer", Vec::new()).routes(PolicyWriters::default())).unwrap();
+    assert_eq!(other.get(endpoint).await.json::<Value>()["resources"], json!([]));
+}
+
+#[tokio::test]
 async fn console_resource_stream_publishes_mount_updates_without_registrations_and_closes_on_shutdown() {
     let assets = tempfile::tempdir().unwrap();
     let state = state_without_database_connection();
@@ -351,4 +459,138 @@ async fn resource_inventory_reads_saved_snapshots_and_refreshes_only_the_selecte
             .json::<Value>()["id"],
         ".."
     );
+}
+
+#[tokio::test]
+async fn managed_removal_requires_an_authorized_writer() {
+    use axum::http::StatusCode;
+
+    let app = state_without_database_connection();
+    let observer = "removal-auth";
+    let resources = ResourceObservations::new(app.entry_store.pool().clone(), observer.into(), Vec::new());
+    let admin = crate::ResourceAdministration::new(app, resources, observer.into(), None).unwrap();
+    let server = TestServer::new(admin.routes(PolicyWriters::default())).unwrap();
+
+    server
+        .post("/api/filesystems/management/managed")
+        .json(&json!({"action":"unmount_and_remove"}))
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+#[ignore = "requires isolated MariaDB"]
+async fn managed_removal_blocks_disabled_policy_and_recovers_last_member_on_restart() {
+    use axum::{Extension, http::StatusCode};
+
+    let entries = EntryStore::connect(&std::env::var("RBH_TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let observer = uuid::Uuid::new_v4().simple().to_string();
+    let mut app = state_without_database_connection();
+    app.entry_store = entries.clone();
+    let make_admin = || {
+        let mut state = app.clone();
+        state.policy_store = rbh_policy::PolicyStore::new(entries.pool().clone()).with_configured_filesystems([]);
+        let observations = ResourceObservations::new(entries.pool().clone(), observer.clone(), Vec::new());
+        crate::ResourceAdministration::new(state, observations, observer.clone(), Some(root.clone())).unwrap()
+    };
+    let gateway = |admin: crate::ResourceAdministration| {
+        TestServer::new(
+            admin
+                .routes(PolicyWriters::trusted_gateway())
+                .layer(Extension(crate::ConsoleGateway)),
+        )
+        .unwrap()
+    };
+    let server = gateway(make_admin());
+    let endpoint = "/api/filesystems/management";
+    let id = format!("remove-{}", &observer[..12]);
+    let other = format!("other-{}", &observer[..12]);
+    let request = |id: &str, nids: &str| {
+        json!({
+            "id": id, "clusterName": "移除测试",
+            "mount": { "type": "managed", "filesystem": "testfs", "mgsNids": nids, "mountNow": false }
+        })
+    };
+    let original = server.post(endpoint).json(&request(&id, "192.0.2.1@tcp")).await;
+    original.assert_status(StatusCode::CREATED);
+    let cluster = original.json::<Value>()["cluster"]["id"].clone();
+    server
+        .post(endpoint)
+        .json(&request(&other, "192.0.2.2@tcp"))
+        .await
+        .assert_status(StatusCode::CREATED);
+
+    let policy_name = format!("disabled-{id}");
+    sqlx::query("INSERT INTO policies (name, definition, enabled, revision) VALUES (?, ?, FALSE, 1)")
+        .bind(&policy_name)
+        .bind(sqlx::types::Json(json!({
+            "spec": {
+                "target": {"filesystem": id},
+                "rules": {"onMatch": [{"action": {"params": {"sourcePool": "hot", "targetPool": "cold"}}}]}
+            }
+        })))
+        .execute(entries.pool())
+        .await
+        .unwrap();
+
+    let removal = json!({"action":"unmount_and_remove"});
+    let route = format!("{endpoint}/{id}");
+    server
+        .post(&route)
+        .json(&removal)
+        .add_header("sec-fetch-site", "cross-site")
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    let preflight = server.get(&route).await.json::<Value>();
+    assert!(preflight["reasons"][0].as_str().unwrap().contains(&policy_name));
+    let blocked = server.post(&route).json(&removal).await;
+    blocked.assert_status_bad_request();
+    assert!(
+        blocked.json::<Value>()["error"]
+            .as_str()
+            .unwrap()
+            .contains(&policy_name)
+    );
+    let view = server.get(endpoint).await.json::<Value>();
+    assert_eq!(view["resources"].as_array().unwrap().len(), 2);
+    sqlx::query("DELETE FROM policies WHERE name = ?")
+        .bind(policy_name)
+        .execute(entries.pool())
+        .await
+        .unwrap();
+
+    server
+        .post(&route)
+        .json(&removal)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let view = server.get(endpoint).await.json::<Value>();
+    assert_eq!(view["resources"].as_array().unwrap().len(), 1);
+    assert_eq!(view["resources"][0]["cluster"]["id"], cluster);
+    std::fs::create_dir(root.join(&other)).unwrap();
+
+    // Simulate losing the process after the durable intent and kernel unmount.
+    sqlx::query(
+        "UPDATE console_lustre_resources SET metadata = JSON_SET(metadata, '$.removePending', JSON_EXTRACT('true', '$'))
+         WHERE observer_id = ? AND filesystem_id = ?",
+    )
+    .bind(observer.as_bytes())
+    .bind(&other)
+    .execute(entries.pool())
+    .await
+    .unwrap();
+
+    let restarted = make_admin();
+    restarted.restore().await.unwrap();
+    let server = gateway(restarted);
+    let view = server.get(endpoint).await.json::<Value>();
+    assert_eq!(view["resources"], json!([]));
+    assert!(root.join(&other).is_dir());
+    let added = server.post(endpoint).json(&request(&other, "192.0.2.2@tcp")).await;
+    added.assert_status(StatusCode::CREATED);
+    assert_ne!(added.json::<Value>()["cluster"]["id"], cluster);
 }
