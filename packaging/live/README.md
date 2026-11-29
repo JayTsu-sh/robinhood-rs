@@ -1,0 +1,96 @@
+# Live Compose deployment
+
+Release scripts for a rootful Docker Compose deployment on a Lustre client
+node, as described in the root README's "Deploy a container that mounts
+Lustre". The deployment directory (default `/opt/robinhood-rs-live`) holds the
+state; this directory holds the procedure.
+
+```
+<deployment>/
+├── .env                  # image tag, database URL, observer ID, console address
+├── host.yml              # deployment overrides (MariaDB, daemon init)
+├── deploy-compose        # docker compose wrapper pinned to the active release
+├── compose.yml           # optional legacy override file (not used by deploy-compose)
+├── releases/<full-sha>/  # one exported git revision per release
+│   ├── REVISION, preflight-image-id
+│   ├── console-build.log, rust-build.log, runtime-build.log, preflight.log
+│   ├── cutover.sh, verify-image.sh, verify-live.py
+│   └── cached-runtime/   # binaries + Dockerfile that assembled the image
+└── checkpoint-<sha>.<rand>/  # configs + catalog dump taken before each cutover
+```
+
+Images are tagged `robinhood-rs:live-main-<sha12>` and labelled with
+`org.opencontainers.image.revision=<full-sha>`. The previous image is kept as
+`robinhood-rs:live-rollback-<image-id12>`.
+
+## Managed root precedence
+
+The daemon's mount root is `RBH_LUSTRE_MANAGED_ROOT`. Compose applies files in
+order, so the effective value is: the release's `packaging/docker/compose.yml`
+(the repo default), overridden by `host.yml` if it sets the variable. Keep the
+root in **one** place. A stale override in `host.yml` is what once kept the
+deployment on `/mnt/rbh-lustre` after the repo default moved to `/mnt`.
+
+`cutover.sh` reads the old root from the running daemon's environment and the
+new root from `host.yml` (falling back to the release compose file), rewrites
+stored paths when they differ, and updates `host.yml`.
+
+## Release flow
+
+Run from a checkout of the revision to release. Requires rootful Docker,
+cargo/rustc, node (for the console build inside Docker), `jq`, `python3`,
+`curl`, `flock`, and the Lustre client libraries on the host for the Rust
+build.
+
+```bash
+# 1. Build and preflight. Does not touch running containers.
+packaging/live/build-release.sh --repository "$PWD" [revision]
+#    revision defaults to origin/main. Stages releases/<full-sha>, builds
+#    robinhood-rs:console-main-<sha12> and robinhood-rs:live-main-<sha12>,
+#    runs verify-image.sh (packaged UI, tokenless writes, request controls, SSE).
+#    The Rust build uses -p robinhood-rs -p rbh-cli: rbh is the binary name,
+#    rbh-cli is the package that builds it.
+
+# 2. Cut over. Aborts unless the deployment is idle and the mount is present.
+cd <deployment>/releases/<full-sha>
+./cutover.sh robinhood-rs:live-main-<sha12> [--deployment DIR] [--filesystem ID]
+```
+
+`cutover.sh` checkpoints configs and dumps the catalog, tags the rollback
+image, stops the daemon, rewrites stored mount paths if the root changed,
+recreates daemon and console-gateway on the new image, remounts Lustre under
+the new root, and verifies health, gateway behaviour, API mount state and
+database rows. Any failed verification rolls back containers, paths and
+configs automatically. MariaDB is never recreated.
+
+Stored paths live in `console_lustre_resources.metadata.path`,
+`filesystems.mount_path`, and `filesystem_resource_snapshots.observation`;
+the rewrite covers all three.
+
+## Rollback
+
+The checkpoint directory holds the previous `.env`, `host.yml`,
+`deploy-compose`, optional `compose.yml`, the previous release's
+`packaging/docker` files, and `catalog.sql.gz`. A failed cutover rolls back
+automatically. To roll back manually after a successful cutover:
+
+```bash
+cd <deployment>
+cp -p checkpoint-<sha7>.<rand>/{.env,host.yml,deploy-compose} .
+./deploy-compose up -d --force-recreate --no-deps rbh-daemon console-gateway
+# remount Lustre at the old path inside the daemon container if needed
+```
+
+If the cutover changed the managed root, the stored paths were rewritten to
+the new root. Restore them by loading the checkpoint's catalog dump into
+MariaDB (it predates the rewrite), or by reversing the path prefix in
+`console_lustre_resources.metadata.path`, `filesystems.mount_path` and
+`filesystem_resource_snapshots.observation`.
+
+## External mounts are not auto-restored
+
+A cluster registered as `external` (发现的外部挂载) is mounted by the
+operator, not by the daemon. The cutover script remounts the filesystem
+inside the new container regardless of owner, but a plain container restart
+or host reboot loses an external mount; remount it manually or register the
+cluster as daemon-managed (应用管理挂载) so startup restores it.

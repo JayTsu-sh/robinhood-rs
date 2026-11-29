@@ -106,3 +106,7 @@ When a skill names a triage role, use the mapping in [Triage labels](docs/agents
 ### Domain docs
 
 For domain terms and architecture decisions, use the single-context layout in [Domain docs](docs/agents/domain.md).
+
+### Live deployment
+
+For building, cutting over, and rolling back the live Compose deployment, see [Live deployment](packaging/live/README.md).
