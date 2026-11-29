@@ -30,7 +30,12 @@ function resourceColumns(now: number): TableColumnsType<ClusterRow> {
       render: (_, { resource, registration }) => {
         if (!resource) return '—';
         const { id } = resource;
-        return <Link to={filesystemDetailsPath(id)} className="lustre-table-link">{registration?.name || id}</Link>;
+        return (
+          <>
+            <Link to={filesystemDetailsPath(id)} className="lustre-table-link">{registration?.name || id}</Link>
+            <div><Availability resource={resource} compact /></div>
+          </>
+        );
       },
     },
     {
@@ -96,27 +101,6 @@ function resourceColumns(now: number): TableColumnsType<ClusterRow> {
       },
     },
     {
-      title: 'Pool 数',
-      width: 74,
-      render: (_, { resource }) => {
-        const pools = resource?.pools;
-        if (!pools?.length) return pools?.length ?? '—';
-        return (
-          <Popover
-            title="已发现的 Pool"
-            trigger="click"
-            content={<ul className="lustre-pool-list">{pools.map(({ name, eligible }) => (
-              <li key={name}>{name}{!eligible && <span className="lustre-cell-note"> · 不可用于分层</span>}</li>
-            ))}</ul>}
-          >
-            <Button type="link" size="small" className="lustre-table-button" aria-label={`查看 ${pools.length} 个 Pool`}>
-              {pools.length}
-            </Button>
-          </Popover>
-        );
-      },
-    },
-    {
       title: '总容量 / 使用率',
       width: 130,
       render: (_, { resource }) => {
@@ -130,9 +114,25 @@ function resourceColumns(now: number): TableColumnsType<ClusterRow> {
       },
     },
     {
-      title: '分层状态',
-      width: 125,
-      render: (_, { resource }) => resource ? <Availability resource={resource} compact /> : '—',
+      title: '存储池数',
+      width: 90,
+      render: (_, { resource }) => {
+        const pools = resource?.pools;
+        if (!pools?.length) return pools?.length ?? '—';
+        return (
+          <Popover
+            title="已发现的存储池"
+            trigger="click"
+            content={<ul className="lustre-pool-list">{pools.map(({ name, eligible }) => (
+              <li key={name}>{name}{!eligible && <span className="lustre-cell-note"> · 不可用于分层</span>}</li>
+            ))}</ul>}
+          >
+            <Button type="link" size="small" className="lustre-table-button" aria-label={`查看 ${pools.length} 个存储池`}>
+              {pools.length}
+            </Button>
+          </Popover>
+        );
+      },
     },
     {
       title: '操作',
@@ -237,7 +237,7 @@ export default function Resources() {
               className: 'lustre-resource-row',
             }) : {}}
             pagination={false}
-            scroll={{ x: 1020 }}
+            scroll={{ x: 920 }}
             locale={{
               emptyText: <div className="lustre-empty">
                 {allRows.length ? '没有符合筛选条件的文件系统' : '暂无 Lustre 资源'}
