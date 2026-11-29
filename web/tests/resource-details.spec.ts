@@ -87,9 +87,9 @@ test('shows a restored mount before collection and keeps the cluster after unmou
     managementReady.resolve();
   }
   await expect(row).toContainText('已挂载');
-  await expect(row).toContainText('等待采集');
+  await expect(row).toContainText('正在等待首次资源快照');
   const metrics = page.locator('.lustre-metrics').locator('dd');
-  await expect(metrics).toHaveText(['1', '0', '1', '0']);
+  await expect(metrics).toHaveText(['0', '0', '1', '0']);
   await row.getByRole('link', { name }).click();
   await expect(page.getByRole('heading', { name })).toBeVisible();
   await expect(page.getByRole('button', { name: '移除接入' })).toHaveCount(0);
@@ -215,6 +215,12 @@ test('updates the open resource on notification and follows an associated policy
   await expect(page.getByText('10.1.2.3@tcp:/lustre')).toBeVisible();
   await expect(page.getByText('读写挂载')).toBeVisible();
   await page.getByRole('tab', { name: '集群概览' }).click();
+  const healthRow = (label: string) => page.locator('.resource-health-list li').filter({ hasText: label });
+  await expect(healthRow('挂载点异常')).toContainText('正常');
+  await expect(healthRow('文件系统异常')).toContainText('正常');
+  await expect(healthRow('存储池异常')).toContainText('异常');
+  await expect(healthRow('存储池异常')).toContainText('incomplete · 仅取得 1/2 个 OST 的容量');
+  await expect(healthRow('存储池异常')).toContainText('cold · OST 查询失败');
   await page.getByRole('link', { name: '数据降温 lab-a' }).click();
   await expect(page.getByRole('row').filter({ hasText: '数据降温 lab-a' })).toBeVisible();
   await expect(page.getByRole('row').filter({ hasText: '数据降温 lab-b' })).toHaveCount(0);
@@ -222,10 +228,9 @@ test('updates the open resource on notification and follows an associated policy
   await page.getByRole('link', { name: 'Lustre 集群' }).click();
   const labRow = page.getByRole('row').filter({ hasText: 'lab-a' });
   await expect(labRow).toContainText('1 KiB');
-  await page.getByRole('combobox', { name: '分层可用性' }).press('Enter');
-  await page.getByRole('option', { name: '分层不可用', exact: true }).click();
-  await expect(labRow).toHaveCount(0);
-  await expect(page.getByText('共 1 / 2 个资源')).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: 'lab-b' })).toContainText('不可用');
+  await expect(page.getByRole('combobox', { name: '分层可用性' })).toHaveCount(0);
+  await expect(page.getByText('共 2 / 2 个资源')).toBeVisible();
   await page.getByRole('row').filter({ hasText: 'lab-b' }).getByRole('link', { name: '详情' }).click();
   await expect(page.getByRole('heading', { name: 'lab-b', exact: true })).toBeVisible();
   removed = true;

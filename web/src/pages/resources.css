@@ -13,12 +13,8 @@
   font-size: 13px;
 }
 
-.lustre-resources .console-title .ant-btn,
-.lustre-toolbar .ant-select {
-  height: 38px;
-}
-
 .lustre-resources .console-title .ant-btn {
+  height: 38px;
   padding-inline: 14px;
   border-radius: 6px;
   font-size: 13px;
@@ -59,21 +55,27 @@
   line-height: 1.35;
 }
 
+.lustre-metric-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.lustre-metric-toggle:hover {
+  text-decoration: underline;
+}
+
+.lustre-metric-active {
+  border-color: var(--lustre-metric-accent);
+  box-shadow: 0 0 0 1px var(--lustre-metric-accent);
+}
+
 .lustre-resources .console-table {
   border-radius: 10px;
   box-shadow: 0 2px 5px #22354f06;
-}
-
-.lustre-resources .lustre-toolbar {
-  justify-content: space-between;
-  padding: 15px 18px;
-  border-color: var(--lustre-line);
-  color: var(--lustre-muted);
-  font-size: 13px;
-}
-
-.lustre-toolbar .ant-select {
-  min-width: 116px;
 }
 
 .lustre-resources .ant-table-thead > tr > th,
@@ -168,6 +170,12 @@ div.lustre-cell-note {
 .lustre-resources .lustre-table-link:hover,
 .lustre-resources .lustre-table-button:hover {
   text-decoration: underline;
+}
+
+.lustre-resources .lustre-health-warning {
+  margin-left: 4px;
+  color: #d99a2b;
+  font-size: 12px;
 }
 
 .lustre-pool-list,

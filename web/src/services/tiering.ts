@@ -21,7 +21,7 @@ export interface PoolResource {
   ostIndices: number[] | null;
   eligible: boolean;
   reason: string | null;
-  capacity: Capacity;
+  capacity?: Capacity;
 }
 
 export interface Capacity {

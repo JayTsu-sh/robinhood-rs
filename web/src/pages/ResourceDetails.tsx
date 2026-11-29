@@ -6,10 +6,13 @@ import { useCallback } from 'react';
 import InventoryPage from '@/components/InventoryPage';
 import ResourceManagement, { useResourceManagement } from '@/components/ResourceManagement';
 import {
-  Availability, CapacityStatus, CollectionStatus, MountStatus, Reason, formatBytes,
+  Availability, CapacityStatus, CollectionStatus, MountStatus, formatBytes,
   formatObservationTime, formatUsage, useObservationClock,
 } from '@/components/ResourceStatus';
 import { getFilesystem, listTieringPolicies, type FilesystemResource, type PoolResource } from '@/services/tiering';
+import {
+  PoolFailureList, Reason, failedPools, filesystemAbnormal, mountAbnormal, mountIssueDetail, poolsAbnormal, reasonText,
+} from '@/services/resourceHealth';
 import { useInventory } from '@/services/useInventory';
 import { useResourceEvents } from '@/services/useResourceEvents';
 import { poolTiers, resourceOwnerLabels, withLiveMountStatus, type ResourceRegistration } from '@/services/resourceManagement';
@@ -39,10 +42,45 @@ function RelatedPolicies({ filesystem }: { filesystem: string }) {
   );
 }
 
+function HealthSummary({ resource }: { resource: FilesystemResource }) {
+  const pending = resource.collectionStatus === 'pending';
+  const rows = [
+    {
+      key: 'mount', label: '挂载点异常', abnormal: mountAbnormal(resource),
+      detail: mountIssueDetail(resource),
+    },
+    {
+      key: 'filesystem', label: '文件系统异常', abnormal: filesystemAbnormal(resource),
+      detail: reasonText(resource.reason) ?? '采集失败',
+    },
+    {
+      key: 'pools', label: '存储池异常', abnormal: poolsAbnormal(resource),
+      detail: <PoolFailureList pools={failedPools(resource.pools)} />,
+    },
+  ];
+  return (
+    <div className="resource-health">
+      <Typography.Title level={2} className="resource-subheading">异常状态</Typography.Title>
+      <ul className="resource-health-list">
+        {rows.map(({ key, label, abnormal, detail }) => (
+          <li key={key}>
+            <span className="resource-health-label">{label}</span>
+            <Tag color={pending ? 'default' : abnormal ? 'warning' : 'success'}>
+              {pending ? '等待采集' : abnormal ? '异常' : '正常'}
+            </Tag>
+            {!pending && abnormal && detail && <span className="resource-health-detail">{detail}</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function Overview({ resource, now }: { resource: FilesystemResource; now: number }) {
   const { mountPath, mountStatus, collectionStatus, observedAt, capacity } = resource;
   return (
     <>
+      <HealthSummary resource={resource} />
       <Descriptions column={{ xs: 1, sm: 2, lg: 3 }} items={[
         { key: 'path', label: '挂载路径', children: <span className="console-mono">{mountPath}</span> },
         { key: 'mount', label: '挂载状态', children: <MountStatus status={mountStatus} /> },
@@ -88,11 +126,13 @@ function Storage({ resource, now, registration }: { resource: FilesystemResource
       render: (_: unknown, { name }: PoolResource) => poolTiers[registration.tiers[name]] ?? '未分类',
     }] : []),
     { title: 'OST 成员', width: 235, render: (_, { ostIndices }) => <PoolMembers indices={ostIndices} /> },
-    { title: '总容量', width: 100, render: (_, { capacity }) => formatBytes(capacity.sample?.totalBytes) },
-    { title: '已用容量', width: 100, render: (_, { capacity }) => formatBytes(capacity.sample?.usedBytes) },
-    { title: '可用容量', width: 100, render: (_, { capacity }) => formatBytes(capacity.sample?.availableBytes) },
-    { title: '使用率', width: 85, render: (_, { capacity }) => formatUsage(capacity.sample?.usedRatio) },
-    { title: '容量采集', width: 195, render: (_, { capacity }) => <CapacityStatus capacity={capacity} now={now} /> },
+    { title: '总容量', width: 100, render: (_, { capacity }) => formatBytes(capacity?.sample?.totalBytes) },
+    { title: '已用容量', width: 100, render: (_, { capacity }) => formatBytes(capacity?.sample?.usedBytes) },
+    { title: '可用容量', width: 100, render: (_, { capacity }) => formatBytes(capacity?.sample?.availableBytes) },
+    { title: '使用率', width: 85, render: (_, { capacity }) => formatUsage(capacity?.sample?.usedRatio) },
+    { title: '容量采集', width: 195, render: (_, { capacity }) => capacity
+      ? <CapacityStatus capacity={capacity} now={now} />
+      : <Typography.Text type="secondary">未取得</Typography.Text> },
   ];
   return (
     <>
