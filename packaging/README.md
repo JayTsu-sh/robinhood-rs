@@ -15,6 +15,10 @@ tmpfiles.d/
 └── robinhood.conf          → /usr/lib/tmpfiles.d/robinhood.conf
 logrotate/
 └── rbh-daemon              → /etc/logrotate.d/rbh-daemon
+live/
+└── README.md               → release, cutover and rollback procedure for the
+                               live Compose deployment (build-release.sh,
+                               cutover.sh, verify-image.sh, verify-live.py)
 ```
 
 ## First-time install
