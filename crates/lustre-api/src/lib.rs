@@ -8,22 +8,21 @@
 //!
 //! Targets Lustre **2.12 or later**. Runtime feature detection for LU-543, LU-1331,
 //! and flex-format changelog records is NOT performed; those features are assumed
-//! present. See `.claude/memory/phase1a_decisions.md` for the full scope.
+//! present.
 //!
 //! # Module layout
 //!
 //! * [`error`] — `LustreApiError`, `HsmOp`, and the `Result` alias.
 //! * [`fid`] — `LuFid` with `Display` / `FromStr` / serde support.
-//! * `rec`, `changelog`, `mdt`, `path`, `stripe`, `hsm` — to be filled in during
-//!   Phase 1a stages B–D.
+//! * [`rec`] — [`RecView`] safe borrow over a raw changelog record.
+//! * [`heat`] — read-heat mount identity and decay types.
+//! * `changelog`, `mdt`, `path`, `stripe`, `hsm`, `migration`, `pools` —
+//!   functional areas exposed as methods on [`LustreApi`].
 //!
 //! The public entry point is the zero-sized [`LustreApi`] struct; each functional
 //! area exposes methods on it from a dedicated module.
 
-// Phase 1a is implemented in stages; the helpers in `sys`, `error`, and `fid`
-// that aren't wired up yet (HSM constants, `check_rc_hsm`, `LuFid::{from_raw,
-// into_raw}`, etc.) are consumed by the functional modules added in Stages B–D.
-// Remove this allow once Stage D lands and the whole crate is in use.
+// Some raw FFI declarations in `sys` are not yet consumed by the safe wrapper.
 #![allow(dead_code)]
 
 mod mount;

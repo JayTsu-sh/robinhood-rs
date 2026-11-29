@@ -7,7 +7,7 @@
 //!     --test-threads=1 --nocapture
 //! ```
 //!
-//! ## Scope of Phase 1a integration tests
+//! ## Scope
 //!
 //! These tests exercise the FFI paths that work from a **Lustre client**:
 //! MDT enumeration (`llapi_get_obd_count` + `llapi_obd_statfs`), FID/path

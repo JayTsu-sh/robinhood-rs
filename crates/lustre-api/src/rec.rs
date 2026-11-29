@@ -28,8 +28,8 @@
 //! ```
 //!
 //! This module exposes a safe [`RecView`] borrow that hides the pointer math
-//! behind typed accessors. Phase 1b (`lustre-changelog`) consumes `RecView` to
-//! build its `ChangelogEvent` domain enum.
+//! behind typed accessors. `lustre-changelog` consumes `RecView` to build its
+//! `ChangelogEvent` domain enum.
 
 use core::mem::size_of;
 use core::ptr::{addr_of, read_unaligned};
@@ -168,9 +168,9 @@ impl core::fmt::Display for ChangelogEventType {
 ///
 /// The `'a` lifetime parameter is tied to the underlying record buffer: the
 /// caller must guarantee that `llapi_changelog_free` is NOT called until every
-/// `RecView` borrow is dropped. In practice Phase 1b's listener holds a
-/// [`crate::changelog::RecvBuf`] which owns the allocation, then constructs a
-/// short-lived `RecView` for field extraction before dropping both.
+/// `RecView` borrow is dropped. In practice the `lustre-changelog` listener
+/// holds a [`crate::changelog::RecvBuf`] which owns the allocation, then
+/// constructs a short-lived `RecView` for field extraction before dropping both.
 pub struct RecView<'a> {
     rec: *const sys::changelog_rec,
     _marker: core::marker::PhantomData<&'a sys::changelog_rec>,

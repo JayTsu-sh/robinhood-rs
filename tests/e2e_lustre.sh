@@ -14,7 +14,8 @@
 #
 # Prerequisites on the test host:
 #   * A writable Lustre mount at $LUSTRE_MOUNT (default /lustre)
-#   * A pre-registered changelog user (see memory/lustre_operator_setup.md);
+#   * A pre-registered changelog user (register on the MDS with
+#     `lctl --device <mdt-name> changelog_register`);
 #     pass its id via RBH_CHANGELOG_USER (e.g. cl7)
 #   * MariaDB reachable as root
 #   * target/release/{robinhood,rbh} built (make with `cargo build --release`)

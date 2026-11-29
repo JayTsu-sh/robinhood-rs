@@ -164,8 +164,8 @@ impl LustreApi {
     /// * `Ok(None)` — EOF (only possible in non-follow mode).
     /// * `Err(LustreApiError::Ffi { .. })` — a fatal error.
     ///
-    /// `-EINTR` is transparently retried by the caller (Phase 1b's listener
-    /// loop handles signal interruption).
+    /// `-EINTR` is transparently retried by the caller (the `lustre-changelog`
+    /// listener loop handles signal interruption).
     #[tracing::instrument(name = "lustre.recv_changelog", skip(self, handle), fields(mdt = %handle.mdt))]
     pub fn recv_changelog(&self, handle: &ChangelogHandle) -> Result<Option<RecvBuf>> {
         let mut rec: *mut sys::changelog_rec = ptr::null_mut();

@@ -42,7 +42,7 @@ impl LustreApi {
     ///
     /// Hardlinks: `llapi_fid2path` iterates all names via the `linkno` parameter
     /// when called repeatedly; this wrapper returns only the first link
-    /// (linkno = 0). Phase 2's `rbh-entry-store::names` table tracks the full
+    /// (linkno = 0). `rbh-entry-store`'s `names` table tracks the full
     /// hardlink set from changelog updates.
     #[tracing::instrument(name = "lustre.fid_to_path", skip(self), fields(fid = %fid))]
     pub fn fid_to_path(&self, device: &str, fid: &LuFid) -> Result<PathBuf> {

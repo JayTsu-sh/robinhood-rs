@@ -1,6 +1,6 @@
 //! Async Lustre changelog listener built on top of `lustre-api`.
 //!
-//! Phase 1b produces the domain layer above the raw FFI in `lustre-api`:
+//! Domain layer above the raw FFI:
 //!
 //! * [`event::ChangelogEvent`] — `#[serde(tag = "kind")]` enum, one variant per
 //!   record kind, with fully-expanded per-variant fields.
@@ -15,20 +15,13 @@
 //!   triggers and a global pending soft cap.
 //! * [`cursor::CursorStore`] — trait for persisting the last-committed record
 //!   index per MDT. A [`cursor::MemoryCursorStore`] is provided for tests;
-//!   `rbh-entry-store` implements a MariaDB-backed variant in Phase 2.
+//!   `rbh-entry-store` implements the MariaDB-backed `MariaDbCursorStore`
+//!   writing to `rbh_entries.changelog_cursor`.
 //! * [`listener::ChangelogListener`] — ties it all together: runs the sync
 //!   `llapi_changelog_recv` loop on a [`tokio::task::spawn_blocking`] thread,
 //!   emits [`listener::EventBatch`]es through a bounded mpsc channel, and
 //!   advances the Lustre-side clear watermark in response to
 //!   [`listener::EventAck`]s sent back by the consumer.
-//!
-//! See `.claude/memory/phase1b_decisions.md` for the full scope and rationale.
-
-// Phase 1b lands in stages (see phase1b_decisions.md). Private helpers and
-// types added early for later stages' consumption generate dead-code warnings
-// until Stage F wires everything together. Remove this allow once the
-// listener module is complete.
-#![allow(dead_code)]
 
 pub mod batcher;
 pub mod cursor;

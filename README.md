@@ -769,6 +769,7 @@ bash tests/e2e.sh
 cargo check --workspace --all-targets
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --lib
 
 # Local catalog and API stack without a Lustre mount
 cd dev/compose && docker compose up -d --build
@@ -788,10 +789,10 @@ See [`packaging/README.md`](packaging/README.md) for install steps.
 
 ## Related projects
 
-| Path | Role |
-|------|------|
-| `/root/lustre/robinhood` | C reference being rewritten |
-| `/root/rust/scheduler-rs` | Policy scheduling backbone (git dep) |
+| Project | Role |
+|---------|------|
+| [cea-hpc/robinhood](https://github.com/cea-hpc/robinhood) | C reference being rewritten |
+| [JayTsu-sh/scheduler-rs](https://github.com/JayTsu-sh/scheduler-rs) | Policy scheduling backbone (git dep, pinned in `Cargo.lock`) |
 
 ## License
 

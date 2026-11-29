@@ -2,7 +2,7 @@
 //!
 //! Types, constants, and struct layouts come from bindgen (generated at build time from
 //! `/usr/include/lustre/*`). Function declarations are hand-written for clarity and
-//! stable error messages per phase1a_decisions.
+//! stable error messages.
 //!
 //! Do NOT use this module from outside the crate. The public API lives in
 //! `lustre_api::{LustreApi, fid, ...}`.

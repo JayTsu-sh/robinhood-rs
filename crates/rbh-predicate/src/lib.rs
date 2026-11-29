@@ -6,8 +6,8 @@
 //! * Evaluated in-memory via [`Predicate::matches`] against an [`EntryRow`]
 //!   (used for fileclass classification at changelog-ingest time).
 //!
-//! See `.claude/memory/rust_design_style.md` rule 14: typed predicate fields,
-//! not strings.
+//! Typed predicate fields, not strings: each comparison carries a [`Field`]
+//! enum, a [`CmpOp`], and a typed [`Value`].
 
 mod eval;
 mod sql;

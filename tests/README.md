@@ -90,9 +90,8 @@ Prerequisites:
 
 * Writable Lustre mount (default `/lustre`; override with `LUSTRE_MOUNT`)
 * Pre-registered changelog user id on the MDS, passed via
-  `RBH_CHANGELOG_USER` (e.g. `cl7`). See
-  `.claude/memory/lustre_operator_setup.md` for the registration
-  command on the MDS host.
+  `RBH_CHANGELOG_USER` (e.g. `cl7`). Register on the MDS host with
+  `lctl --device <mdt-name> changelog_register`.
 * `lfs` on `PATH` (for `path2fid` inside assertions)
 
 ```sh
