@@ -229,25 +229,27 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
     }],
   }));
   await page.goto('/console/#/resources');
+  await expect(page.getByText('管理已接入的 Lustre 集群、文件系统和存储池。')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Lustre 文件系统' })).toBeVisible();
   await expect(page.getByRole('columnheader')).toHaveText([
-    '集群名称', '文件系统', '挂载路径', '挂载状态',
+    '集群名称', '文件系统', '挂载路径', '挂载状态', '状态',
     '总容量 / 使用率', '存储池数', '操作',
   ]);
   const metrics = page.locator('.lustre-metrics');
   await expect(metrics.locator('dt')).toHaveText(['正常集群', '异常集群', '文件系统', '存储池']);
   await expect(metrics.locator('dd')).toHaveText(['0', '1', '1', '2']);
+  await expect(page.getByRole('button', { name: '筛选正常集群' })).toHaveCSS('color', 'rgb(36, 160, 130)');
+  await expect(page.getByRole('button', { name: '筛选异常集群' })).toHaveCSS('color', 'rgb(217, 154, 43)');
   await page.getByRole('button', { name: '筛选正常集群' }).click();
   await expect(page.getByText('没有符合筛选条件的集群')).toBeVisible();
-  await expect(page.getByText('共 0 / 1 个资源（以文件系统为单位）', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '筛选正常集群' }).click();
   await expect(page.getByText('本机 Lustre Client · 当前节点', { exact: true })).toHaveCount(0);
-  await expect(page.getByText('共 1 / 1 个资源（以文件系统为单位）', { exact: true })).toBeVisible();
   const row = page.getByRole('row').filter({ hasText: '测试集群' });
   const cells = row.getByRole('cell');
-  await expect(cells.nth(0)).toContainText('测试集群');
-  await expect(cells.nth(0).getByText('可用', { exact: true })).toBeVisible();
+  await expect(cells.nth(0)).toHaveText('测试集群');
   await expect(cells.nth(1)).toHaveText('lab');
   await expect(cells.nth(2)).toHaveText('/mnt/lab');
+  await expect(cells.nth(4).getByText('可用', { exact: true })).toBeVisible();
   await expect(row.getByRole('link', { name: '详情' })).toHaveAttribute('href', '#/resources/detail?filesystem=lab-a');
   const pools = row.getByRole('button', { name: '查看 4 个存储池' });
   await pools.click();
@@ -263,17 +265,18 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   observedAt -= 301;
   await send('snapshot', 'lab-a');
   await expect(cells.nth(3)).toHaveText('已挂载');
-  await expect(cells.nth(0).getByText('不可用', { exact: true })).toBeVisible();
-  await expect(cells.nth(0)).toContainText('挂载为只读');
+  await expect(cells.nth(4).getByText('不可用', { exact: true })).toBeVisible();
+  await expect(cells.nth(4)).toContainText('挂载为只读');
   await expect(metrics.locator('dd')).toHaveText(['0', '1', '1', '0']);
 
   mountMissing = true;
   await send('snapshot', 'lab-a');
   await expect(row).toContainText('未挂载');
   await expect(metrics.locator('dd')).toHaveText(['0', '1', '1', '0']);
-  await expect(cells.nth(0)).toContainText('测试集群');
+  await expect(cells.nth(0)).toHaveText('测试集群');
   await expect(cells.nth(1)).toHaveText('oldlab');
-  await expect(cells.nth(5)).toHaveText('—');
+  await expect(cells.nth(5)).toContainText('—');
+  await expect(cells.nth(6)).toHaveText('—');
   await expect(row.getByRole('button', { name: '存储池异常' })).toHaveCount(0);
   await expect(row).toContainText('配置路径未挂载 Lustre');
   await row.getByRole('button', { name: '挂载异常' }).press('Enter');
@@ -283,7 +286,7 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   await send('management', '*');
   await expect(page.getByRole('alert')).toContainText('无法读取注册信息');
   await expect(cells.nth(0)).toContainText('测试集群');
-  await expect(page.getByRole('button', { name: '添加集群' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '添加文件系统' })).toHaveCount(0);
   managementFails = false;
   externalMount = true;
   mountMissing = false;
@@ -301,12 +304,13 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   await expect(page.getByRole('button', { name: '筛选存储池' })).toHaveCount(0);
   await expect(page.getByRole('row').filter({ hasText: '测试集群' })).toBeVisible();
   await expect(page.getByText('/mnt/external', { exact: true })).toHaveCount(0);
-  await expect(page.getByText('共 1 / 2 个资源（以文件系统为单位）', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '筛选正常集群' }).click();
   await expect(page.getByText('/mnt/external', { exact: true })).toBeVisible();
   await expect(page.getByRole('row').filter({ hasText: '测试集群' })).toHaveCount(0);
   await page.getByRole('button', { name: '筛选正常集群' }).click();
-  await expect(page.getByText('共 2 / 2 个资源（以文件系统为单位）', { exact: true })).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: '测试集群' })).toBeVisible();
+  await expect(page.getByText('/mnt/external', { exact: true })).toBeVisible();
+  await expect(page.getByText(/个资源（以文件系统为单位）/)).toHaveCount(0);
 
   mountMissing = false;
   readOnly = false;

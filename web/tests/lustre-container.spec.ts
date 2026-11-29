@@ -26,8 +26,8 @@ test('creates and manages a real Lustre mount through the GUI', { tag: '@daemon'
   expect(separator).toBeGreaterThan(0);
   test.setTimeout(120_000);
   await page.goto('/console/#/resources');
-  await page.getByRole('button', { name: '添加集群' }).click();
-  const add = page.getByRole('dialog', { name: '添加集群' });
+  await page.getByRole('button', { name: '添加文件系统' }).click();
+  const add = page.getByRole('dialog', { name: '添加文件系统' });
   await expect(add.getByLabel('接入方式')).toHaveCount(0);
   await add.getByLabel('文件系统 ID').fill(id);
   await add.getByLabel('集群名称').fill(label);
@@ -46,8 +46,8 @@ test('creates and manages a real Lustre mount through the GUI', { tag: '@daemon'
     const collections = await (await request.get('/api/filesystems')).json();
     return collections.find((item: { id: string }) => item.id === id)?.tieringAvailable;
   }).toBe(true);
-  await page.getByRole('button', { name: '编辑集群名称' }).click();
-  const rename = page.getByRole('dialog', { name: '编辑集群名称' });
+  await page.getByRole('button', { name: '编辑名称' }).click();
+  const rename = page.getByRole('dialog', { name: '编辑名称' });
   await rename.getByLabel('集群名称').fill(renamed);
   await confirm(rename, '确认');
   await expect(page.getByRole('heading', { name: renamed, exact: true })).toBeVisible();

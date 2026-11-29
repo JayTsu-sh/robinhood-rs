@@ -34,12 +34,7 @@ function resourceColumns(now: number): TableColumnsType<ClusterRow> {
       render: (_, { resource, registration }) => {
         if (!resource) return '—';
         const { id } = resource;
-        return (
-          <>
-            <Link to={filesystemDetailsPath(id)} className="lustre-table-link">{registration?.name || id}</Link>
-            <div><Availability resource={resource} compact /></div>
-          </>
-        );
+        return <Link to={filesystemDetailsPath(id)} className="lustre-table-link">{registration?.name || id}</Link>;
       },
     },
     {
@@ -85,14 +80,21 @@ function resourceColumns(now: number): TableColumnsType<ClusterRow> {
       },
     },
     {
+      title: '状态',
+      width: 110,
+      render: (_, { resource }) => resource ? <Availability resource={resource} compact /> : '—',
+    },
+    {
       title: '总容量 / 使用率',
-      width: 130,
+      width: 170,
       render: (_, { resource }) => {
         if (!resource) return '—';
         const { capacity } = resource;
         return <>
-          <div>{formatBytes(capacity.sample?.totalBytes)}</div>
-          {capacity.sample && <div className="lustre-cell-note">{formatUsage(capacity.sample.usedRatio)}</div>}
+          <div>
+            {formatBytes(capacity.sample?.totalBytes)}
+            {capacity.sample && <span className="lustre-cell-note"> · {formatUsage(capacity.sample.usedRatio)}</span>}
+          </div>
           <CapacityStatus capacity={capacity} now={now} hideFresh />
         </>;
       },
@@ -185,7 +187,6 @@ export default function Resources() {
     <div className="lustre-resources">
       <InventoryPage
         title="Lustre 集群"
-        description="管理已接入的 Lustre 集群、文件系统和存储池。"
         status={status}
         error={state.status === 'error' ? state.message : undefined}
         refreshError={state.status === 'ready' ? state.refreshError : undefined}
@@ -218,6 +219,7 @@ export default function Resources() {
             </div>
           ))}
         </dl>
+        <h2 className="lustre-table-title">Lustre 文件系统</h2>
         <div className="console-table">
           <Table
             columns={resourceColumns(now)}
@@ -233,14 +235,13 @@ export default function Resources() {
               className: 'lustre-resource-row',
             }) : {}}
             pagination={false}
-            scroll={{ x: 810 }}
+            scroll={{ x: 940 }}
             locale={{
               emptyText: <div className="lustre-empty">
                 {allRows.length ? '没有符合筛选条件的集群' : '暂无 Lustre 资源'}
               </div>,
             }}
           />
-          <div className="lustre-table-footer">共 {rows.length} / {allRows.length} 个资源（以文件系统为单位）</div>
         </div>
       </InventoryPage>
     </div>

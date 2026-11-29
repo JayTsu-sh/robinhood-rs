@@ -20,7 +20,7 @@ export function useResourceManagement() {
 
 type Action = 'add' | 'rename' | 'set_tier' | 'set_auto_mount' | 'mount' | 'unmount';
 const labels: Record<Action, string> = {
-  add: '添加集群', rename: '编辑集群名称', set_tier: '编辑 Pool 层级', set_auto_mount: '设置自动恢复',
+  add: '添加文件系统', rename: '编辑名称', set_tier: '编辑 Pool 层级', set_auto_mount: '设置自动恢复',
   mount: '挂载', unmount: '卸载',
 };
 
@@ -131,7 +131,7 @@ export default function ResourceManagement({ resource, pools = [], mounted, onRe
           <Button onClick={() => open('set_auto_mount')}>{labels.set_auto_mount}</Button>
           <Button onClick={() => open(mounted ? 'unmount' : 'mount')}>{mounted ? labels.unmount : labels.mount}</Button>
         </>}
-      </Space> : <Button type="primary" icon={<PlusOutlined aria-hidden />} onClick={() => open('add')}>添加集群</Button>}
+      </Space> : <Button type="primary" icon={<PlusOutlined aria-hidden />} onClick={() => open('add')}>{labels.add}</Button>}
       <Modal title={action && labels[action]} open={action !== undefined} onCancel={close}
         closable={!operation} maskClosable={false} keyboard={!operation} destroyOnHidden
         footer={<Flex align="center" gap={8} justify="end">
