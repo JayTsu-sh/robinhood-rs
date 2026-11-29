@@ -120,6 +120,20 @@ impl EntryStore {
     /// Register or update one filesystem and its advertised capabilities.
     #[tracing::instrument(name = "store.register_filesystem", skip(self, config), fields(filesystem = %config.id, backend = ?config.backend))]
     pub async fn register_filesystem(&self, config: &FileSystemConfig) -> Result<()> {
+        Self::write_filesystem(config, &self.pool).await
+    }
+
+    /// Register a filesystem atomically with the caller's durable registration.
+    #[tracing::instrument(name = "store.register_filesystem_in_transaction", skip(config, tx), fields(filesystem = %config.id))]
+    pub async fn register_filesystem_in_transaction(
+        config: &FileSystemConfig, tx: &mut sqlx::MySqlTransaction<'_>,
+    ) -> Result<()> {
+        Self::write_filesystem(config, &mut **tx).await
+    }
+
+    async fn write_filesystem<'e>(
+        config: &FileSystemConfig, executor: impl sqlx::Executor<'e, Database = MySql>,
+    ) -> Result<()> {
         let capabilities = serde_json::to_string(&config.capabilities)?;
 
         sqlx::query(
@@ -134,7 +148,7 @@ impl EntryStore {
         .bind(config.backend.as_str())
         .bind(config.mount_path.as_os_str().as_bytes())
         .bind(capabilities)
-        .execute(&self.pool)
+        .execute(executor)
         .await?;
         Ok(())
     }

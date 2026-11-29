@@ -17,13 +17,6 @@ const collectionLabels = {
   error: ['error', '采集失败'],
 } as const;
 
-const capacityLabels = {
-  collected: ['success', '已采集'],
-  partial: ['warning', '部分缺失'],
-  missing: ['default', '未取得容量'],
-  error: ['error', '容量采集失败'],
-} as const;
-
 const observationTime = new Intl.DateTimeFormat('zh-CN', {
   dateStyle: 'medium',
   timeStyle: 'medium',
@@ -86,16 +79,28 @@ export function Availability({ resource, compact = false }: { resource: Filesyst
   );
 }
 
-export function CapacityStatus({ capacity, now, hideFresh = false }: { capacity: Capacity; now: number; hideFresh?: boolean }) {
+type SampleStatus = Omit<Capacity, 'sample'> & { sample: { observedAt: number } | null };
+
+export function CapacityStatus({ capacity, now, hideFresh = false, metric = '容量', sampleTimeFirst = false }: {
+  capacity: SampleStatus; now: number; hideFresh?: boolean; metric?: '容量' | 'inode 用量'; sampleTimeFirst?: boolean;
+}) {
+  const labels = {
+    collected: ['success', '已采集'],
+    partial: ['warning', '部分缺失'],
+    missing: ['default', `未取得${metric}`],
+    error: ['error', `${metric}采集失败`],
+  } as const;
   const { status, attemptedAt, sample, reason } = capacity;
-  const [color, label] = capacityLabels[status];
+  const [color, label] = labels[status];
   const stale = sample && (status !== 'collected' || now - sample.observedAt >= 300);
   if (hideFresh && sample && !stale) return null;
+  const timestamp = sample && <Reason reason={formatObservationTime(sample.observedAt)} />;
   return (
     <>
-      {stale && <Tag color="warning">容量已过期</Tag>}
+      {sampleTimeFirst && timestamp}
+      {stale && <Tag color="warning">{metric}已过期</Tag>}
       {(!stale || status !== 'collected') && <Tag color={color}>{label}</Tag>}
-      {sample && <Reason reason={formatObservationTime(sample.observedAt)} />}
+      {!sampleTimeFirst && timestamp}
       {status !== 'collected' && attemptedAt != null && (
         <Reason reason={`最近尝试 ${formatObservationTime(attemptedAt)}`} />
       )}

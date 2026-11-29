@@ -4,9 +4,15 @@ import type { FilesystemResource } from './tiering';
 
 export type PoolTier = 'hot' | 'warm' | 'cold';
 
+export interface LustreCluster {
+  id: string;
+  name: string;
+}
+
 export interface ResourceRegistration {
   id: string;
   name: string;
+  cluster?: LustreCluster | null;
   owner: 'deployment' | 'external' | 'daemon';
   path: string;
   source: string;
@@ -15,6 +21,7 @@ export interface ResourceRegistration {
   desiredMounted: boolean;
   mounted?: boolean;
   lastMountError?: string;
+  removePending?: boolean;
   tiers: Record<string, PoolTier>;
 }
 
@@ -46,7 +53,10 @@ export function withLiveMountStatus(resource: FilesystemResource, registration?:
     capacity: { status: 'missing', attemptedAt: null, sample: null, reason: null },
     pools: null,
     ostIndices: null,
+    osts: null,
     mdtNames: null,
+    mdts: null,
+    mdtReason: null,
     tieringAvailable: false,
     previewAvailable: false,
     reason,
@@ -57,6 +67,17 @@ const endpoint = '/api/filesystems/management';
 
 export function listResourceManagement(signal: AbortSignal) {
   return request<ResourceManagement>(endpoint, { signal, timeout: 15_000, skipErrorHandler: true });
+}
+
+export interface ResourceRemovalCheck {
+  reasons: string[];
+  hasAssociatedPolicies: boolean;
+}
+
+export function checkResourceRemoval(id: string, signal: AbortSignal) {
+  return request<ResourceRemovalCheck>(`${endpoint}/${encodeURIComponent(id)}`, {
+    signal, timeout: 15_000, skipErrorHandler: true,
+  });
 }
 
 export function writeResource(

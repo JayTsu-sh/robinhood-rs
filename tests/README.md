@@ -71,7 +71,8 @@ to reuse it. The runner uses the schema and Lustre client from that image
 and the Playwright version pinned in `web/package-lock.json`. It runs
 the policy wizard, manual and periodic migration, concurrent migration,
 run history and controls, and managed and existing mount lifecycles. It also
-checks that a busy unmount preserves automatic restoration and that a policy
+checks that removal of a busy managed mount preserves automatic restoration,
+that successful removal persists across a restart, and that a policy
 save queued behind removal rejects the removed registration.
 
 Each invocation creates an isolated MariaDB and a unique scratch subdirectory.

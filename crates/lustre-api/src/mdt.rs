@@ -19,6 +19,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::Command;
+use std::time::Instant;
 
 use core::ffi::{c_char, c_int};
 
@@ -134,6 +135,91 @@ pub(crate) fn read_ost_usage(fd: c_int, flags: u32, index: u32) -> Result<Option
         free_bytes: usage.total_bytes - usage.used_bytes,
         avail_bytes: usage.available_bytes,
     }))
+}
+
+/// Inode counters for a single metadata target.
+#[derive(Debug)]
+pub struct InodeUsage {
+    pub total_inodes: u64,
+    pub available_inodes: u64,
+}
+
+/// A discovered MDT may be present even when its counters are unavailable.
+#[derive(Debug)]
+pub struct MdtUsage {
+    pub name: String,
+    pub inodes: Result<InodeUsage>,
+}
+
+pub(crate) fn visit_mdt_usage(
+    fd: c_int, filesystem: Option<&str>, deadline: Instant, mut report: impl FnMut(MdtUsage),
+) -> Result<()> {
+    if Instant::now() >= deadline {
+        return Ok(());
+    }
+    let mut path = CString::new(format!("/proc/self/fd/{fd}"))?.into_bytes_with_nul();
+    let mut count = 0;
+    // SAFETY: the descriptor is held by the caller and both outliving buffers are local.
+    let rc = unsafe { sys::llapi_get_obd_count(path.as_mut_ptr().cast(), &mut count, 1) };
+    check_rc(rc, "llapi_get_obd_count(MDT)")?;
+    let count = u32::try_from(count).map_err(|_| LustreApiError::IntegerOverflow("MDT slot count"))?;
+    let mut first_error = None;
+    for index in 0..count {
+        if Instant::now() >= deadline {
+            break;
+        }
+        match read_mdt_usage(fd, index, filesystem) {
+            Ok(Some(target)) => report(target),
+            Ok(None) => {}
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    first_error.map_or(Ok(()), Err)
+}
+
+fn read_mdt_usage(fd: c_int, index: u32, filesystem: Option<&str>) -> Result<Option<MdtUsage>> {
+    let mut stat = MaybeUninit::<sys::obd_statfs>::uninit();
+    let mut uuid = sys::obd_uuid {
+        uuid: [0; sys::UUID_MAX],
+    };
+    // SAFETY: the pinned descriptor is live and the ioctl may write into both buffers.
+    let rc = unsafe {
+        sys::llapi_obd_fstatfs(
+            fd,
+            sys::LL_STATFS_LMV | sys::LL_STATFS_NODELAY,
+            index,
+            stat.as_mut_ptr(),
+            &mut uuid,
+        )
+    };
+    let result = check_rc(rc, "llapi_obd_fstatfs(MDT)");
+    let uuid_bytes = uuid.uuid.map(|byte| byte as u8);
+    let uuid = CStr::from_bytes_until_nul(&uuid_bytes)
+        .ok()
+        .filter(|name| !name.is_empty())
+        .map(CStr::to_string_lossy);
+    let name = match uuid {
+        Some(full) => full.strip_suffix("_UUID").unwrap_or(&full).to_owned(),
+        // LMV returns these before writing a UUID for an unpopulated slot.
+        None if rc == -libc::ENODEV || rc == -libc::EAGAIN => return Ok(None),
+        // An inactive MDT can return ENODATA before LMV writes its UUID.
+        None if rc == -libc::ENODATA || result.is_ok() => match filesystem {
+            Some(filesystem) => format!("{filesystem}-MDT{index:04X}"),
+            None => format!("MDT{index:04X}"),
+        },
+        None => return result.map(|()| None),
+    };
+    let inodes = result.map(|()| {
+        // SAFETY: the ioctl initializes the counters on success.
+        let stat = unsafe { stat.assume_init() };
+        InodeUsage {
+            total_inodes: stat.os_files,
+            available_inodes: stat.os_ffree,
+        }
+    });
+    Ok(Some(MdtUsage { name, inodes }))
 }
 
 impl LustreApi {

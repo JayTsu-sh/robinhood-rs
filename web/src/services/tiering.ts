@@ -37,6 +37,24 @@ export interface Capacity {
   reason: string | null;
 }
 
+export interface OstResource {
+  index: number;
+  capacity: Capacity;
+}
+
+export interface MdtResource {
+  name: string;
+  inodes: Omit<Capacity, 'sample'> & {
+    sample: {
+      observedAt: number;
+      totalInodes: number;
+      usedInodes: number;
+      availableInodes: number;
+      usedRatio: number;
+    } | null;
+  };
+}
+
 export interface FilesystemResource {
   id: string;
   mountPath: string;
@@ -47,7 +65,10 @@ export interface FilesystemResource {
   capacity: Capacity;
   pools: PoolResource[] | null;
   ostIndices?: number[] | null;
+  osts?: OstResource[] | null;
   mdtNames?: string[] | null;
+  mdts?: MdtResource[] | null;
+  mdtReason?: string | null;
   tieringAvailable: boolean;
   previewAvailable: boolean;
   reason: string | null;
@@ -64,9 +85,11 @@ function toTieringPolicy({ idExact, revisionExact, definition, latestRun }: Poli
   }];
 }
 
-export async function listTieringPolicies(signal: AbortSignal, includeLatestRun = false) {
+export async function listTieringPolicies(signal: AbortSignal, {
+  includeLatestRun = false, configuredOnly = true,
+}: { includeLatestRun?: boolean; configuredOnly?: boolean } = {}) {
   const rows = await request<PolicyRevision[]>('/api/policies', {
-    params: includeLatestRun ? { configuredOnly: true, includeLatestRun } : { configuredOnly: true },
+    params: includeLatestRun ? { configuredOnly, includeLatestRun } : { configuredOnly },
     signal,
     timeout: 15000,
     skipErrorHandler: true,
@@ -89,6 +112,8 @@ export async function getFilesystem(id: string, signal: AbortSignal) {
   }
 }
 
-export function filesystemDetailsPath(id: string) {
-  return `/resources/detail?${new URLSearchParams({ filesystem: id })}`;
+export function filesystemDetailsPath(id: string, health?: string | null) {
+  const params = new URLSearchParams({ filesystem: id });
+  if (health) params.set('health', health);
+  return `/resources/detail?${params}`;
 }

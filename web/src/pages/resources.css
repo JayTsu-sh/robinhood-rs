@@ -18,7 +18,7 @@
 
 .lustre-metrics {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
   margin: 22px 0;
   line-height: 1.6;
@@ -31,36 +31,40 @@
   border-top: 3px solid var(--lustre-metric-accent);
   border-radius: 10px;
   background: #fff;
-}
-
-.lustre-metric-blue { --lustre-metric-accent: #4a86ec; }
-.lustre-metric-green { --lustre-metric-accent: #24a082; }
-.lustre-metric-amber { --lustre-metric-accent: #d99a2b; }
-
-.lustre-metric dt {
-  color: var(--lustre-muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.lustre-metric dd {
-  margin: 5px 0;
-  font-size: 28px;
-  font-weight: 700;
-  line-height: 1.35;
-}
-
-.lustre-metric-toggle {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--lustre-metric-accent);
+  text-align: start;
   font: inherit;
   cursor: pointer;
 }
 
-.lustre-metric-toggle:hover {
-  text-decoration: underline;
+.lustre-metric-blue { --lustre-metric-accent: #215db8; }
+.lustre-metric-green { --lustre-metric-accent: #16764f; }
+.lustre-metric-amber { --lustre-metric-accent: #87580b; }
+
+.lustre-metric-label {
+  display: block;
+  color: var(--lustre-muted);
+  font-weight: 600;
+}
+
+.lustre-metric-value {
+  display: block;
+  margin-top: 5px;
+  color: var(--lustre-metric-accent);
+  font-size: 13px;
+}
+
+.lustre-metric-value strong {
+  font-size: 28px;
+  line-height: 1.35;
+}
+
+.lustre-metric:hover {
+  border-color: var(--lustre-metric-accent);
+}
+
+.lustre-metric:focus-visible {
+  outline: 2px solid #215db8;
+  outline-offset: 3px;
 }
 
 .lustre-metric-active {
@@ -87,11 +91,6 @@
 
 .lustre-resources .ant-table-thead > tr > th::before {
   display: none;
-}
-
-.lustre-resources .ant-table-tbody > tr.lustre-resource-row {
-  cursor: pointer;
-  font-size: 13px;
 }
 
 .lustre-resources .ant-table-tbody > tr > td.ant-table-cell-row-hover {
@@ -146,12 +145,12 @@ div.lustre-cell-note {
   margin-top: 3px;
 }
 
-.lustre-mount-source {
+.lustre-long-value {
   overflow-wrap: anywhere;
 }
 
 .lustre-resources .lustre-table-link,
-.lustre-resources .lustre-table-button {
+.lustre-resources .lustre-table-button:not(.lustre-removal-button) {
   color: #215db8;
   font-weight: 600;
 }
@@ -186,13 +185,28 @@ div.lustre-cell-note {
   padding-left: 18px;
 }
 
+.lustre-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
 .lustre-empty {
   padding: 28px 12px;
   color: var(--lustre-muted);
 }
 
+.lustre-table-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
 .lustre-table-title {
-  margin: 0 0 10px;
+  margin: 0;
   color: #263a52;
   font-size: 16px;
   font-weight: 600;
@@ -214,7 +228,7 @@ div.lustre-cell-note {
     padding: 12px;
   }
 
-  .lustre-metric dd {
+  .lustre-metric-value strong {
     font-size: 24px;
   }
 }

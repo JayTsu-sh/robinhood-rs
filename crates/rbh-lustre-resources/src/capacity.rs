@@ -6,7 +6,10 @@ use lustre_api::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{observation::PoolResource, unix_now};
+use crate::{
+    observation::{FilesystemInventory, InodeObservation, MdtResource, OstResource, PoolResource},
+    unix_now,
+};
 
 #[derive(Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -88,6 +91,10 @@ pub(super) struct CapacityHistory {
     mount_id: Option<MountIdentity>,
     filesystem: Option<CapacityHistoryEntry>,
     pools: BTreeMap<String, CapacityHistoryEntry>,
+    #[serde(default)]
+    osts: BTreeMap<u32, Option<CapacitySample>>,
+    #[serde(default)]
+    mdt_names: BTreeSet<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -97,9 +104,38 @@ struct CapacityHistoryEntry {
 }
 
 impl CapacityHistory {
+    pub(super) fn apply_mdt_names(&mut self, inventory: &mut FilesystemInventory, observed_at: u64) {
+        let measured: BTreeSet<_> = inventory
+            .mdts
+            .iter()
+            .flatten()
+            .map(|target| target.name.clone())
+            .collect();
+        if let Some(reason) = &inventory.mdt_reason {
+            let mut missing = self.mdt_names.difference(&measured).peekable();
+            if missing.peek().is_some() {
+                let mdts = inventory.mdts.get_or_insert_with(Vec::new);
+                mdts.extend(missing.map(|name| MdtResource {
+                    name: name.clone(),
+                    inodes: InodeObservation {
+                        status: CapacityStatus::Error,
+                        attempted_at: observed_at,
+                        sample: None,
+                        reason: Some(reason.clone()),
+                    },
+                }));
+                mdts.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+                inventory.mdt_names = Some(mdts.iter().map(|target| target.name.clone()).collect());
+            }
+            self.mdt_names.extend(measured);
+        } else {
+            self.mdt_names = measured;
+        }
+    }
+
     pub(super) fn apply(
         &mut self, mount_id: Option<MountIdentity>, targets: Option<BTreeSet<u32>>, capacity: &mut Capacity,
-        pools: Option<&mut [PoolResource]>,
+        pools: Option<&mut [PoolResource]>, osts: Option<&mut [OstResource]>,
     ) {
         let Some(mount_id) = mount_id else { return };
         if self.mount_id.as_ref() != Some(&mount_id) {
@@ -109,6 +145,10 @@ impl CapacityHistory {
             };
         }
         if let Some(members) = targets {
+            self.osts.retain(|index, _| members.contains(index));
+            for ost in osts.into_iter().flatten().filter(|ost| members.contains(&ost.index)) {
+                ost.capacity.apply_history(self.osts.entry(ost.index).or_default());
+            }
             let mut sample = self
                 .filesystem
                 .take()
@@ -171,10 +211,16 @@ pub(super) enum CapacityProgress {
     Ost(u32, Result<OstCapacity, String>),
 }
 
+pub(super) struct CapacitySummary {
+    pub(super) filesystem: Capacity,
+    pub(super) registered: Option<BTreeSet<u32>>,
+    pub(super) osts: Option<Vec<OstResource>>,
+}
+
 pub(super) fn summarize(
     progress: impl IntoIterator<Item = CapacityProgress>, pools: &mut [PoolResource],
     probe_error: Option<&ProbeFailure>, observed_at: u64,
-) -> (Capacity, Option<BTreeSet<u32>>) {
+) -> CapacitySummary {
     let mut targets = None;
     let mut measurements = BTreeMap::new();
     for event in progress {
@@ -185,12 +231,15 @@ pub(super) fn summarize(
             }
         }
     }
+    let mut visible = BTreeSet::new();
     for pool in pools {
         if let Some(members) = &pool.ost_indices {
+            visible.extend(members);
             pool.capacity = capacity_for_osts(members, &measurements, probe_error, observed_at);
         }
     }
-    match targets {
+    let inventory_observed = matches!(targets, Some(Ok(_)));
+    let (filesystem, registered) = match targets {
         Some(Ok(targets)) => {
             let mut members = targets.known;
             let mut inventory_verified = true;
@@ -202,6 +251,7 @@ pub(super) fn summarize(
                 }
                 members.insert(index);
             }
+            visible.extend(&members);
             let capacity = if members.is_empty() {
                 Capacity::unavailable(CapacityStatus::Missing, "no_registered_osts".to_owned())
             } else {
@@ -217,6 +267,33 @@ pub(super) fn summarize(
             ),
             None,
         ),
+    };
+    let osts = (inventory_observed || !visible.is_empty()).then(|| {
+        visible
+            .into_iter()
+            .map(|index| OstResource {
+                index,
+                capacity: match measurements.get(&index) {
+                    Some(Ok(OstCapacity::Measured(usage))) => Capacity::measured(*usage, observed_at),
+                    Some(Ok(OstCapacity::Absent)) => {
+                        Capacity::unavailable(CapacityStatus::Missing, "未找到 OST 目标".to_owned())
+                    }
+                    Some(Ok(OstCapacity::Unavailable)) => {
+                        Capacity::unavailable(CapacityStatus::Missing, "OST 未返回容量计数".to_owned())
+                    }
+                    Some(Err(error)) => Capacity::unavailable(CapacityStatus::Error, error.clone()),
+                    None => match probe_error {
+                        Some(error) => Capacity::unavailable(CapacityStatus::Error, error.code().to_owned()),
+                        None => Capacity::pending(),
+                    },
+                },
+            })
+            .collect()
+    });
+    CapacitySummary {
+        filesystem,
+        registered,
+        osts,
     }
 }
 
@@ -362,11 +439,12 @@ mod tests {
             Some(initial_targets.clone()),
             &mut complete,
             None,
+            None,
         );
 
         let incomplete = || Capacity::unavailable(CapacityStatus::Partial, "missing OST".to_owned());
         let mut unverified = incomplete();
-        history.apply(None, None, &mut unverified, None);
+        history.apply(None, None, &mut unverified, None, None);
         assert!(unverified.sample.is_none());
 
         let mut same_targets = incomplete();
@@ -374,6 +452,7 @@ mod tests {
             Some(MountIdentity::Unique(7)),
             Some(initial_targets),
             &mut same_targets,
+            None,
             None,
         );
         assert_eq!(same_targets.sample.unwrap().total_bytes, 4096);
@@ -383,6 +462,7 @@ mod tests {
             Some(MountIdentity::Unique(7)),
             Some(BTreeSet::from([1, 2])),
             &mut new_targets,
+            None,
             None,
         );
         assert!(new_targets.sample.is_none());
@@ -412,19 +492,107 @@ mod tests {
             measured(2),
             CapacityProgress::Ost(1, Ok(OstCapacity::Absent)),
         ];
-        let (capacity, members) = summarize(complete, &mut [], None, 100);
-        assert_eq!(capacity.sample.unwrap().total_bytes, 8192);
-        assert_eq!(members.unwrap(), BTreeSet::from([0, 2]));
+        let complete = summarize(complete, &mut [], None, 100);
+        assert_eq!(complete.filesystem.sample.unwrap().total_bytes, 8192);
+        assert_eq!(complete.registered.unwrap(), BTreeSet::from([0, 2]));
+        let osts = complete.osts.unwrap();
+        assert_eq!(osts.iter().map(|ost| ost.index).collect::<Vec<_>>(), [0, 2]);
+        assert_eq!(osts[1].capacity.sample.unwrap().total_bytes, 4096);
 
         let incomplete = [
             targets(),
             measured(0),
-            measured(2),
+            CapacityProgress::Ost(2, Ok(OstCapacity::Measured(SpaceUsage::default()))),
             CapacityProgress::Ost(1, Ok(OstCapacity::Unavailable)),
         ];
-        let (capacity, members) = summarize(incomplete, &mut [], None, 100);
-        assert!(matches!(capacity.status, CapacityStatus::Partial));
-        assert!(capacity.sample.is_none());
-        assert_eq!(members.unwrap(), BTreeSet::from([0, 1, 2]));
+        let incomplete = summarize(incomplete, &mut [], None, 100);
+        assert!(matches!(incomplete.filesystem.status, CapacityStatus::Partial));
+        assert!(incomplete.filesystem.sample.is_none());
+        assert_eq!(incomplete.registered.unwrap(), BTreeSet::from([0, 1, 2]));
+        let osts = incomplete.osts.unwrap();
+        assert!(matches!(osts[1].capacity.status, CapacityStatus::Missing));
+        assert!(osts[1].capacity.sample.is_none());
+        assert_eq!(osts[2].capacity.sample.unwrap().total_bytes, 0);
+    }
+
+    #[test]
+    fn target_history_keeps_the_successful_sample_on_a_matching_mount() {
+        let targets = || {
+            CapacityProgress::Targets(Ok(OstTargets {
+                known: BTreeSet::from([2]),
+                unverified: BTreeSet::new(),
+            }))
+        };
+        let mut history = CapacityHistory::default();
+        let mut pool = [PoolResource {
+            name: "hot".to_owned(),
+            ost_indices: Some(BTreeSet::from([2, 5])),
+            eligible: true,
+            reason: None,
+            capacity: Capacity::pending(),
+        }];
+        let mut first = summarize(
+            [
+                targets(),
+                CapacityProgress::Ost(
+                    2,
+                    Ok(OstCapacity::Measured(SpaceUsage {
+                        total_bytes: 4096,
+                        used_bytes: 1024,
+                        available_bytes: 2048,
+                    })),
+                ),
+                CapacityProgress::Ost(5, Ok(OstCapacity::Absent)),
+            ],
+            &mut pool,
+            None,
+            100,
+        );
+        assert_eq!(first.filesystem.sample.unwrap().total_bytes, 4096);
+        assert!(matches!(pool[0].capacity.status, CapacityStatus::Partial));
+        let osts = first.osts.as_mut().unwrap();
+        assert_eq!(osts[1].index, 5);
+        assert!(osts[1].capacity.sample.is_none());
+        history.apply(
+            Some(MountIdentity::Unique(7)),
+            first.registered,
+            &mut first.filesystem,
+            Some(&mut pool),
+            Some(osts),
+        );
+
+        let failed = || {
+            summarize(
+                [targets(), CapacityProgress::Ost(2, Err("failed query".to_owned()))],
+                &mut [],
+                None,
+                200,
+            )
+        };
+        let mut retry = failed();
+        let osts = retry.osts.as_mut().unwrap();
+        history.apply(
+            Some(MountIdentity::Unique(7)),
+            retry.registered,
+            &mut retry.filesystem,
+            None,
+            Some(osts),
+        );
+        let target = &osts[0].capacity;
+        assert!(matches!(target.status, CapacityStatus::Error));
+        assert_eq!(target.reason.as_deref(), Some("failed query"));
+        let sample = target.sample.unwrap();
+        assert_eq!((sample.observed_at, sample.total_bytes), (100, 4096));
+
+        let mut remounted = failed();
+        let osts = remounted.osts.as_mut().unwrap();
+        history.apply(
+            Some(MountIdentity::Unique(8)),
+            remounted.registered,
+            &mut remounted.filesystem,
+            None,
+            Some(osts),
+        );
+        assert!(osts[0].capacity.sample.is_none());
     }
 }

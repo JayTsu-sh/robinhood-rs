@@ -337,13 +337,13 @@ for attempt in {1..40}; do
     if [[ $attempt == 40 ]]; then fail 'Could not hold the managed mount busy.'; fi
     sleep 0.1
 done
-status=$(post "$management/qa-managed" '{"action":"unmount"}' "$output/busy-unmount.json")
+status=$(post "$management/qa-managed" '{"action":"unmount_and_remove"}' "$output/busy-removal.json")
 docker exec "$old_container" touch /tmp/qa-busy-release
-[[ $status == 400 ]] && jq -e '.error | contains("busy")' "$output/busy-unmount.json" >/dev/null \
-    || fail "Expected Linux to reject a busy managed unmount, got HTTP $status."
+[[ $status == 400 ]] && jq -e '.error | contains("busy")' "$output/busy-removal.json" >/dev/null \
+    || fail "Expected Linux to reject removal of a busy managed mount, got HTTP $status."
 get "$management" | jq -e 'any(.resources[]; .id == "qa-managed" and .autoMount and .desiredMounted)' \
-    > "$output/busy-unmount-keeps-intent.json" || fail 'A failed unmount changed the restore intent.'
-printf 'Busy unmount preserved automatic restoration.\n'
+    > "$output/busy-removal-keeps-intent.json" || fail 'A failed removal changed the restore intent.'
+printf 'Busy removal preserved automatic restoration.\n'
 
 docker kill "$old_container" >/dev/null
 compose managed up -d --force-recreate --no-build --pull never
@@ -356,8 +356,8 @@ browser managed mount-lifecycle lustre-container.spec.ts --grep 'restores after|
 
 compose managed up -d --force-recreate --no-build --pull never
 wait_api managed /api/health '.status == "ok"'
-get "$management" | jq -e 'any(.resources[]; .id == "qa-managed" and .autoMount and .desiredMounted == false and .mounted == false)' \
-    > "$output/unmounted-after-restart.json" || fail 'A manually unmounted cluster was lost or remounted.'
+get "$management" | jq -e 'all(.resources[]; .id != "qa-managed" and .cluster.name != "容器验收集群")' \
+    > "$output/removed-after-restart.json" || fail 'The removed mount or its empty cluster returned after a restart.'
 
 status=$(post "$management" '{"id":"qa-external","name":"Registration race","mount":{"type":"existing","path":"/mnt/qa-existing"}}' \
     "$output/race-register.json")

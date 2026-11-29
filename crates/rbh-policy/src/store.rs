@@ -176,18 +176,24 @@ impl PolicyStore {
         .is_ok_and(|result| result.unwrap_or(false))
     }
 
-    fn ensure_configured(&self, filesystem: &FileSystemId) -> Result<(), PolicyError> {
-        if self.configured_filesystems.as_ref().is_some_and(|configured| {
-            !configured
+    /// Whether the running daemon admits work for this filesystem.
+    pub fn filesystem_is_configured(&self, filesystem: &FileSystemId) -> bool {
+        self.configured_filesystems.as_ref().is_none_or(|configured| {
+            configured
                 .read()
                 .expect("configured filesystem lock")
                 .contains(filesystem)
-        }) {
-            return Err(policy::invalid(format!(
+        })
+    }
+
+    fn ensure_configured(&self, filesystem: &FileSystemId) -> Result<(), PolicyError> {
+        if self.filesystem_is_configured(filesystem) {
+            Ok(())
+        } else {
+            Err(policy::invalid(format!(
                 "filesystem {filesystem} is not configured in this deployment"
-            )));
+            )))
         }
-        Ok(())
     }
 
     pub fn with_read_heat(

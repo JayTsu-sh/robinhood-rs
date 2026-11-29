@@ -62,13 +62,14 @@ for n in {1..30}; do
 done
 curl --noproxy '*' -fsS --max-time 5 "$base/console/" > "$scratch/console.html"
 grep -q '/console/umi\.' "$scratch/console.html"
-payload='{"id":"preflight","name":"Preflight","mount":{"type":"managed","filesystem":"testfs","mgsNids":"192.0.2.1@tcp","mountNow":false}}'
+payload='{"id":"preflight","clusterName":"Preflight","mount":{"type":"managed","filesystem":"testfs","mgsNids":"192.0.2.1@tcp","mountNow":false}}'
 status() { curl --noproxy '*' -sS --max-time 5 -o "$scratch/body" -w '%{http_code}' "$@"; }
 [[ $(status "$loopback/api/filesystems/management" --json "$payload") == 405 ]]
 [[ $(status "$base/api/filesystems/management" -H 'Origin: http://different.invalid' --json "$payload") == 403 ]]
 [[ $(status "$base/api/filesystems/management" -H "Origin: $base" --json "$payload") == 201 ]]
-[[ $(status "$base/api/filesystems/management/preflight" -H "Origin: $base" --json '{"action":"unmount"}') == 204 ]]
-curl --noproxy '*' -fsS --max-time 5 "$base/api/filesystems/management" | jq -e '.resources[0] | .id=="preflight" and .desiredMounted==false' >/dev/null
+curl --noproxy '*' -fsS --max-time 5 "$base/api/filesystems/management" | jq -e 'any(.resources[]; .id=="preflight" and .cluster.name=="Preflight")' >/dev/null
+[[ $(status "$base/api/filesystems/management/preflight" -H "Origin: $base" --json '{"action":"unmount_and_remove"}') == 204 ]]
+curl --noproxy '*' -fsS --max-time 5 "$base/api/filesystems/management" | jq -e 'all(.resources[]; .id!="preflight")' >/dev/null
 python3 - "$gateway_port" <<'PY'
 import http.client, sys
 from contextlib import closing

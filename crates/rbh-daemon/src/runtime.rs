@@ -9,6 +9,7 @@ const DEFAULT_LUSTRE_MOUNT: &str = "/lustre";
 #[derive(Debug, Clone)]
 pub struct FileSystemRuntime {
     pub config: FileSystemConfig,
+    pub lustre_cluster_name: Option<String>,
     pub changelog_agent: Option<JuiceFsAgentConfig>,
     pub lustre_changelog: Vec<LustreChangelogConfig>,
     pub read_heat: Option<rbh_policy::policy::heat::ReadHeatConfig>,
@@ -30,6 +31,7 @@ pub struct LustreChangelogConfig {
 struct RuntimeInput {
     #[serde(flatten)]
     config: FileSystemConfig,
+    lustre_cluster_name: Option<String>,
     #[serde(default)]
     changelog_agent: Option<JuiceFsAgentConfig>,
     #[serde(default)]
@@ -65,6 +67,7 @@ impl RuntimeRegistry {
                 .into_iter()
                 .map(|input| FileSystemRuntime {
                     config: input.config,
+                    lustre_cluster_name: input.lustre_cluster_name,
                     changelog_agent: input.changelog_agent,
                     lustre_changelog: input.lustre_changelog,
                     read_heat: input.read_heat,
@@ -72,6 +75,7 @@ impl RuntimeRegistry {
                 .collect(),
             None => vec![FileSystemRuntime {
                 config: legacy_lustre_config(legacy_mount, legacy_id)?,
+                lustre_cluster_name: None,
                 changelog_agent: None,
                 lustre_changelog: legacy_lustre_changelog(),
                 read_heat: None,

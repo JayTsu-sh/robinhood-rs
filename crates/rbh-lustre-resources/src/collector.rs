@@ -1,12 +1,13 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Weak},
+    sync::{Arc, Mutex as SyncMutex, Weak},
     time::Duration,
 };
 
 use futures_util::{StreamExt, stream};
 use lustre_api::{
     LustreApiError,
+    mdt::MdtUsage,
     migration::valid_pool_name,
     pools::{MountIdentity, OstCapacity, OstPool, OstSpaceReader, PoolMount},
 };
@@ -18,7 +19,10 @@ use tokio::{
 
 use crate::{
     capacity::{self, Capacity, CapacityHistory, CapacityProgress, CapacityStatus, ProbeFailure},
-    observation::{CollectionStatus, FilesystemInventory, MountResource, MountStatus, PoolResource, ResourceSnapshot},
+    observation::{
+        CollectionStatus, FilesystemInventory, InodeObservation, InodeSample, MdtResource, MountResource, MountStatus,
+        PoolResource, ResourceSnapshot,
+    },
     unix_now,
 };
 
@@ -93,7 +97,13 @@ impl ResourceCollection {
             self.targets.clone(),
             &mut result.inventory.capacity,
             result.inventory.pools.as_deref_mut(),
+            result.inventory.osts.as_deref_mut(),
         );
+        if self.mount_id.is_some()
+            && let Some(observed_at) = result.observed_at
+        {
+            history.apply_mdt_names(&mut result.inventory, observed_at);
+        }
         result
     }
 }
@@ -127,24 +137,39 @@ impl FilesystemProbe {
                 .collect();
             let mount = Arc::new(mount);
             let mdt_mount = mount.clone();
-            let (measurements, mdts) = tokio::join!(
+            let (measurements, (mdts, mdt_reason)) = tokio::join!(
                 self.measure_capacity(mount, indices),
-                run_probe(self.mdt_slot.clone(), "rbh-lustre-mdt", move || mdt_mount
-                    .active_mdt_names()),
+                collect_mdt_usage(
+                    self.mdt_slot.clone(),
+                    Instant::now() + PROBE_LIMIT,
+                    observed_at,
+                    move |deadline, report| mdt_mount.visit_mdt_usage(deadline, report),
+                ),
             );
             let (measurements, probe_error) = measurements;
-            let (capacity, targets) = capacity::summarize(
+            let summary = capacity::summarize(
                 measurements,
                 inventory.pools.as_deref_mut().unwrap_or_default(),
                 probe_error.as_ref(),
                 observed_at,
             );
-            inventory.capacity = capacity;
-            inventory.ost_indices = targets.clone();
-            inventory.mdt_names = mdts.ok().and_then(Result::ok);
-            observed_targets = targets;
+            inventory.capacity = summary.filesystem;
+            inventory.ost_indices = summary.registered.clone();
+            inventory.osts = summary.osts;
+            inventory.mdt_names = mdts
+                .as_ref()
+                .map(|targets| targets.iter().map(|target| target.name.clone()).collect());
+            inventory.mdts = mdts;
+            inventory.mdt_reason = mdt_reason;
+            observed_targets = summary.registered;
             if matches!(inventory.collection_status, CollectionStatus::Collected)
                 && (!inventory.capacity.is_collected()
+                    || inventory.mdt_reason.is_some()
+                    || inventory
+                        .mdts
+                        .iter()
+                        .flatten()
+                        .any(|target| target.inodes.sample.is_none())
                     || inventory
                         .pools
                         .iter()
@@ -236,6 +261,81 @@ impl FilesystemProbe {
     }
 }
 
+async fn collect_mdt_usage(
+    slot: Arc<Mutex<()>>, deadline: Instant, observed_at: u64,
+    probe: impl FnOnce(std::time::Instant, &mut dyn FnMut(MdtUsage)) -> lustre_api::Result<()> + Send + 'static,
+) -> (Option<Vec<MdtResource>>, Option<String>) {
+    // Preserve results published before the deadline even if a later ioctl
+    // outlives the observation. The probe holds its slot until that ioctl exits.
+    let progress = Arc::new(SyncMutex::new(Vec::new()));
+    let publish = progress.clone();
+    let result = timeout_at(deadline, async move {
+        let permit = slot.lock_owned().await;
+        blocking_probe("rbh-lustre-mdt", move || {
+            let _permit = permit;
+            let result = probe(deadline.into_std(), &mut |target| {
+                let mut rows = publish.lock().expect("MDT progress lock");
+                if Instant::now() < deadline {
+                    rows.push(target);
+                }
+            });
+            (result, Instant::now())
+        })
+        .await
+    })
+    .await;
+    let reason = match result {
+        Err(_) => Some("MDT inode 查询超时".to_owned()),
+        Ok(Err(_)) => Some("MDT inode 查询失败".to_owned()),
+        Ok(Ok((_, completed_at))) if completed_at >= deadline => Some("MDT inode 查询超时".to_owned()),
+        Ok(Ok((result, _))) => result.err().as_ref().map(lustre_error_message),
+    };
+    let targets = std::mem::take(&mut *progress.lock().expect("MDT progress lock"));
+    let mdts = (reason.is_none() || !targets.is_empty()).then(|| {
+        targets
+            .into_iter()
+            .map(|target| mdt_observation(target, observed_at))
+            .collect()
+    });
+    (mdts, reason)
+}
+
+fn mdt_observation(target: MdtUsage, observed_at: u64) -> MdtResource {
+    let result = target
+        .inodes
+        .map_err(|error| lustre_error_message(&error))
+        .and_then(|usage| {
+            let used_inodes = usage
+                .total_inodes
+                .checked_sub(usage.available_inodes)
+                .ok_or_else(|| "无效的 MDT inode 计数".to_owned())?;
+            Ok(InodeSample {
+                observed_at,
+                total_inodes: usage.total_inodes,
+                used_inodes,
+                available_inodes: usage.available_inodes,
+                used_ratio: if usage.total_inodes == 0 {
+                    0.0
+                } else {
+                    used_inodes as f64 / usage.total_inodes as f64
+                },
+            })
+        });
+    let (status, sample, reason) = match result {
+        Ok(sample) => (CapacityStatus::Collected, Some(sample), None),
+        Err(reason) => (CapacityStatus::Error, None, Some(reason)),
+    };
+    MdtResource {
+        name: target.name,
+        inodes: InodeObservation {
+            status,
+            attempted_at: observed_at,
+            sample,
+            reason,
+        },
+    }
+}
+
 async fn run_probe<T: Send + 'static>(
     slot: Arc<Mutex<()>>, task: &'static str, probe: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, ProbeFailure> {
@@ -301,7 +401,10 @@ fn probe_filesystem(config: &FileSystemConfig) -> (FilesystemInventory, Option<(
                     collection_status: CollectionStatus::Error,
                     pools: None,
                     ost_indices: None,
+                    osts: None,
                     mdt_names: None,
+                    mdts: None,
+                    mdt_reason: None,
                     tiering_available: false,
                     reason: Some(lustre_error_message(&error)),
                 },
@@ -334,7 +437,10 @@ fn probe_filesystem(config: &FileSystemConfig) -> (FilesystemInventory, Option<(
             collection_status,
             pools: Some(pools),
             ost_indices: None,
+            osts: None,
             mdt_names: None,
+            mdts: None,
+            mdt_reason: None,
             tiering_available: reason.is_none(),
             reason: reason.map(str::to_owned),
         },
@@ -346,5 +452,118 @@ fn lustre_error_message(error: &LustreApiError) -> String {
     match error {
         LustreApiError::Io(error) => error.to_string(),
         error => error.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lustre_api::mdt::InodeUsage;
+
+    #[test]
+    fn incomplete_mdt_query_keeps_targets_from_the_same_mount() {
+        let collection = |mount, observed_at, names: &[&str], error: Option<&str>| {
+            let mut inventory = FilesystemInventory::unavailable(MountStatus::Mounted, String::new());
+            inventory.mdts = Some(
+                names
+                    .iter()
+                    .map(|name| {
+                        mdt_observation(
+                            MdtUsage {
+                                name: (*name).into(),
+                                inodes: Ok(InodeUsage {
+                                    total_inodes: 100,
+                                    available_inodes: 40,
+                                }),
+                            },
+                            observed_at,
+                        )
+                    })
+                    .collect(),
+            );
+            inventory.mdt_reason = error.map(str::to_owned);
+            ResourceCollection {
+                snapshot: ResourceSnapshot {
+                    id: rbh_entry_store::FileSystemId::new("lab").unwrap(),
+                    mount_path: "/mnt/lab".into(),
+                    observed_at: Some(observed_at),
+                    inventory,
+                },
+                mount_id: Some(MountIdentity::Unique(mount)),
+                targets: None,
+            }
+        };
+        let mut history = CapacityHistory::default();
+        collection(1, 100, &["lab-MDT0000", "lab-MDT0001"], None).snapshot(&mut history);
+        let snapshot = collection(1, 120, &["lab-MDT0000"], Some("query failed")).snapshot(&mut history);
+        let mdts = snapshot.inventory.mdts.unwrap();
+        assert_eq!(mdts.len(), 2);
+        assert!(mdts[0].inodes.sample.is_some());
+        assert_eq!(mdts[1].name, "lab-MDT0001");
+        assert!(mdts[1].inodes.sample.is_none());
+
+        let snapshot = collection(2, 130, &["lab-MDT0000"], Some("query failed")).snapshot(&mut history);
+        assert_eq!(snapshot.inventory.mdts.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn mdt_collection_preserves_completed_samples_and_unknown_targets_at_the_deadline() {
+        let (release, blocked) = std::sync::mpsc::channel();
+        let measured = |name: &str, total_inodes, available_inodes| MdtUsage {
+            name: name.to_owned(),
+            inodes: Ok(InodeUsage {
+                total_inodes,
+                available_inodes,
+            }),
+        };
+        let (mdts, reason) = collect_mdt_usage(
+            Arc::default(),
+            Instant::now() + Duration::from_millis(250),
+            100,
+            move |_, report| {
+                report(measured("lab-MDT0000", 10, 3));
+                report(MdtUsage {
+                    name: "lab-MDT0002".to_owned(),
+                    inodes: Err(std::io::Error::other("target unavailable").into()),
+                });
+                report(measured("lab-MDT0005", 0, 0));
+                blocked.recv().unwrap();
+                Ok(())
+            },
+        )
+        .await;
+        release.send(()).unwrap();
+
+        assert_eq!(reason.as_deref(), Some("MDT inode 查询超时"));
+        let mdts = mdts.unwrap();
+        let [first, missing, zero] = mdts.as_slice() else {
+            panic!("expected three discovered targets");
+        };
+        assert_eq!(first.name, "lab-MDT0000");
+        let sample = first.inodes.sample.as_ref().unwrap();
+        assert_eq!(
+            (
+                sample.observed_at,
+                sample.total_inodes,
+                sample.used_inodes,
+                sample.available_inodes
+            ),
+            (100, 10, 7, 3)
+        );
+        assert!((sample.used_ratio - 0.7).abs() < f64::EPSILON);
+        assert_eq!(missing.name, "lab-MDT0002");
+        assert!(matches!(missing.inodes.status, CapacityStatus::Error));
+        assert!(missing.inodes.sample.is_none());
+        assert_eq!(zero.name, "lab-MDT0005");
+        let sample = zero.inodes.sample.as_ref().unwrap();
+        assert_eq!(
+            (
+                sample.total_inodes,
+                sample.used_inodes,
+                sample.available_inodes,
+                sample.used_ratio
+            ),
+            (0, 0, 0, 0.0)
+        );
     }
 }

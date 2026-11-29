@@ -1,5 +1,5 @@
 import { PlusOutlined } from '@ant-design/icons';
-import { Alert, Button, Checkbox, Flex, Form, Input, Modal, Select, Space, Typography } from 'antd';
+import { Alert, AutoComplete, Button, Flex, Form, Input, Modal, Select, Space } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import {
   listResourceManagement, poolTiers, writeResource, type PoolTier, type ResourceRegistration,
@@ -18,20 +18,20 @@ export function useResourceManagement() {
   };
 }
 
-type Action = 'add' | 'rename' | 'set_tier' | 'set_auto_mount' | 'mount' | 'unmount';
+type Action = 'add' | 'rename' | 'set_tier' | 'mount';
 const labels: Record<Action, string> = {
-  add: '添加文件系统', rename: '编辑名称', set_tier: '编辑 Pool 层级', set_auto_mount: '设置自动恢复',
-  mount: '挂载', unmount: '卸载',
+  add: '添加文件系统', rename: '编辑名称', set_tier: '编辑 Pool 层级',
+  mount: '挂载',
 };
 
 type Values = {
   id: string;
   name: string;
+  clusterName: string;
   path?: string;
   filesystem?: string;
   nids?: string;
   options?: string;
-  autoMount?: boolean;
   pool?: string;
   tier?: PoolTier | 'none';
 };
@@ -40,10 +40,15 @@ interface Props {
   resource?: ResourceRegistration;
   pools?: string[];
   mounted?: boolean;
+  clusterNames?: string[];
+  retryOnly?: boolean;
+  tierOnly?: boolean;
   onRefresh: () => void;
 }
 
-export default function ResourceManagement({ resource, pools = [], mounted, onRefresh }: Props) {
+export default function ResourceManagement({
+  resource, pools = [], mounted, clusterNames = [], retryOnly, tierOnly, onRefresh,
+}: Props) {
   const [form] = Form.useForm<Values>();
   const [action, setAction] = useState<Action>();
   const [operation, setOperation] = useState<'check' | 'save'>();
@@ -52,13 +57,16 @@ export default function ResourceManagement({ resource, pools = [], mounted, onRe
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const pending = useRef<AbortController>();
+  const clusterName = Form.useWatch('clusterName', form)?.trim();
+  const clusterHint = clusterName && (clusterNames.includes(clusterName)
+    ? '加入已有集群' : '创建新集群');
+  const retryMount = retryOnly || !!resource?.lastMountError;
+  const actionLabel = action === 'mount' && retryMount ? '重试挂载' : action && labels[action];
   useEffect(() => () => pending.current?.abort(), []);
 
   function open(value: Action) {
     form.resetFields();
-    form.setFieldsValue({
-      id: '', name: resource?.name ?? '', autoMount: resource?.autoMount ?? true,
-    });
+    form.setFieldsValue({ id: '', name: resource?.name ?? '' });
     setAction(value);
   }
 
@@ -79,17 +87,16 @@ export default function ResourceManagement({ resource, pools = [], mounted, onRe
     if (pending.current) return;
     const path = action === 'add' ? (command === 'check' ? '/check' : '') : `/${encodeURIComponent(resource!.id)}`;
     const data = action === 'add' ? {
-      id: values.id, name: values.name,
+      id: values.id, clusterName: values.clusterName.trim(),
       mount: {
         type: 'managed', filesystem: values.filesystem, mgsNids: values.nids?.trim(), path: values.path?.trim() || undefined,
-        options: values.options?.split(',').map((value) => value.trim()).filter(Boolean), autoMount: values.autoMount,
-        mountNow: true,
+        options: values.options?.split(',').map((value) => value.trim()).filter(Boolean),
+        autoMount: true, mountNow: true,
       },
     } : {
       action,
       ...(action === 'rename' && { name: values.name }),
       ...(action === 'set_tier' && { pool: values.pool, tier: values.tier === 'none' ? null : values.tier }),
-      ...(action === 'set_auto_mount' && { enabled: values.autoMount }),
     };
     const request = new AbortController();
     pending.current = request;
@@ -124,21 +131,21 @@ export default function ResourceManagement({ resource, pools = [], mounted, onRe
 
   return (
     <>
-      {resource ? <Space wrap>
+      {tierOnly ? <Button disabled={!resource || !pools.length} onClick={() => open('set_tier')}>{labels.set_tier}</Button>
+        : retryOnly ? <Button type="link" size="small" className="lustre-table-button" onClick={() => open('mount')}>
+        重试挂载
+      </Button> : resource ? <Space wrap>
         <Button onClick={() => open('rename')}>{labels.rename}</Button>
-        {pools.length > 0 && <Button onClick={() => open('set_tier')}>{labels.set_tier}</Button>}
-        {resource.owner === 'daemon' && <>
-          <Button onClick={() => open('set_auto_mount')}>{labels.set_auto_mount}</Button>
-          <Button onClick={() => open(mounted ? 'unmount' : 'mount')}>{mounted ? labels.unmount : labels.mount}</Button>
-        </>}
+        {resource.owner === 'daemon' && !mounted &&
+          <Button onClick={() => open('mount')}>{retryMount ? '重试挂载' : labels.mount}</Button>}
       </Space> : <Button type="primary" icon={<PlusOutlined aria-hidden />} onClick={() => open('add')}>{labels.add}</Button>}
-      <Modal title={action && labels[action]} open={action !== undefined} onCancel={close}
+      <Modal title={actionLabel} open={action !== undefined} onCancel={close}
         closable={!operation} maskClosable={false} keyboard={!operation} destroyOnHidden
         footer={<Flex align="center" gap={8} justify="end">
           {action === 'add' && !retry && <Button disabled={!!operation} loading={operation === 'check'}
             onClick={() => submit('check')}>测试连接</Button>}
           <Button onClick={close} disabled={!!operation}>返回</Button>
-          <Button type="primary" danger={action === 'unmount'}
+          <Button type="primary"
             loading={!!operation} disabled={!!retry && !token.trim()}
             onClick={() => submit(retry ?? 'save')}>{retry ? '验证并继续' : action === 'add' ? '添加' : '确认'}</Button>
         </Flex>}>
@@ -148,15 +155,28 @@ export default function ResourceManagement({ resource, pools = [], mounted, onRe
               <Input />
             </Form.Item>
           )}
-          {(action === 'add' || action === 'rename') && <Form.Item name="name" label="集群名称" rules={[{ required: true, whitespace: true }]}>
+          {action === 'rename' && <Form.Item name="name" label="文件系统名称" rules={[{ required: true, whitespace: true }]}>
             <Input maxLength={255} />
           </Form.Item>}
           {action === 'add' && <>
+            <Form.Item name="clusterName" label="集群名称" extra={<span aria-live="polite">{clusterHint}</span>}
+              rules={[
+                { required: true, whitespace: true },
+                { validator: (_, value: string | undefined) => {
+                  const name = value?.trim() ?? '';
+                  return new TextEncoder().encode(name).length <= 255 && !/[\p{Cc}]/u.test(name)
+                    ? Promise.resolve() : Promise.reject(new Error('请输入有效的集群名称'));
+                } },
+              ]}>
+              <AutoComplete virtual={false} options={clusterNames.map((value) => ({ value }))}
+                filterOption={(value, option) => option?.value.includes(value.trim()) ?? false}
+                placeholder="选择已有集群或输入新名称" />
+            </Form.Item>
             <Form.Item name="filesystem" label="Lustre 文件系统名称" rules={[{ required: true, pattern: /^[A-Za-z0-9_-]{1,8}$/ }]}><Input /></Form.Item>
             <Form.Item name="nids" label="MGS NID" rules={[{ required: true }]}><Input placeholder="10.0.0.10@tcp" /></Form.Item>
             <Form.Item name="path" label="挂载路径"><Input placeholder="留空时使用部署挂载目录下的文件系统 ID" /></Form.Item>
             <Form.Item name="options" label="挂载参数"><Input placeholder="例如 flock,noatime" /></Form.Item>
-            <Form.Item name="autoMount" valuePropName="checked"><Checkbox>daemon 重启后恢复挂载</Checkbox></Form.Item>
+
           </>}
           {action === 'set_tier' && <>
             <Form.Item name="pool" label="Pool" rules={[{ required: true }]}>
@@ -167,12 +187,6 @@ export default function ResourceManagement({ resource, pools = [], mounted, onRe
               <Select virtual={false} options={[{ value: 'none', label: '未分类' }, ...Object.entries(poolTiers).map(([value, label]) => ({ value, label }))]} />
             </Form.Item>
           </>}
-          {action === 'set_auto_mount' && <Form.Item name="autoMount" valuePropName="checked">
-            <Checkbox>daemon 重启后恢复挂载</Checkbox>
-          </Form.Item>}
-          {action === 'unmount' && <Typography.Paragraph>
-            卸载前需停用关联策略，并等待文件操作和扫描结束。卸载后需手动重新挂载。
-          </Typography.Paragraph>}
           {retry && <label>写入令牌<Input.Password disabled={!!operation} value={token} autoComplete="off"
             onChange={(event) => setToken(event.target.value)} /></label>}
         </Form>
