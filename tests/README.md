@@ -52,6 +52,19 @@ bash tests/e2e-console.sh
 
 Tests tagged `@daemon` require the backend or Lustre fixtures described below.
 
+## Console API tests on MariaDB
+
+The PR Rust gate imports [schema.sql](../crates/rbh-entry-store/schema.sql)
+into a disposable MariaDB database and runs the console API integration
+tests. They cover registration, cluster membership, resource snapshots, and
+managed removal. To run them locally, point the same command at an isolated
+test database initialized with that schema.
+
+```sh
+RBH_TEST_DATABASE_URL=mysql://root@127.0.0.1/rbh_console_test \
+  cargo test --locked -p rbh-api --lib console_tests:: -- --ignored
+```
+
 ## `e2e-console-lustre.sh` — container acceptance on real Lustre
 
 Run this on an x86-64 Linux Lustre client with rootful Docker, Compose,
