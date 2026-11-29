@@ -8,18 +8,20 @@
 #     and the image id recorded by verify-image.sh (preflight-image-id).
 #   - The deployment is idle: no enabled policies, no active runs/operations,
 #     no running scans.
-#   - The filesystem's Lustre mount exists inside the running daemon container.
+#   - The filesystem is a daemon-managed registration with automatic restore
+#     enabled, and its Lustre mount exists inside the running daemon container.
 #
 # What it does, in order:
 #   1. Checkpoint .env, host.yml, deploy-compose, compose.yml, the previous
 #      release's packaging/docker files, and a catalog dump; tag the old image
 #      as robinhood-rs:live-rollback-<id>.
 #   2. Stop the daemon, rewrite stored mount paths from the old managed root
-#      to the release's root when they differ, recreate daemon and
-#      console-gateway on the new image, and remount Lustre under the new
-#      root inside the new container.
-#   3. Verify health, gateway behaviour (verify-live.py), API mount state and
-#      database rows; then point .env and deploy-compose at the new release.
+#      to the release's root when they differ, and recreate daemon and
+#      console-gateway on the new image. The daemon restores the Lustre mount
+#      itself at startup.
+#   3. Verify health, the restored mount, gateway behaviour (verify-live.py),
+#      API mount state and database rows; then point .env and deploy-compose
+#      at the new release.
 # Any failed verification rolls everything back (containers, paths, configs).
 set -euo pipefail
 umask 077
@@ -96,11 +98,10 @@ check_idle() {
 check_idle
 test "$(docker exec "$daemon" findmnt -rn -t lustre -o TARGET)" = "$old_mount_path"
 source=$(docker exec "$daemon" findmnt --mountpoint "$old_mount_path" -n -o SOURCE)
-options=$(docker exec "$daemon" findmnt --mountpoint "$old_mount_path" -n -o OPTIONS)
 test -n "$source"
 curl --noproxy '*' -fsS --max-time 5 "$loopback/api/filesystems/management" |
   jq -e --arg id "$filesystem" --arg path "$old_mount_path" --arg source "$source" \
-    'any(.resources[]; .id==$id and .path==$path and .source==$source)' >/dev/null
+    'any(.resources[]; .id==$id and .owner=="daemon" and .autoMount==true and .desiredMounted==true and .path==$path and .source==$source)' >/dev/null
 curl --noproxy '*' -fsS --max-time 5 "$gateway_url/api/filesystems/detail?filesystem=$filesystem" |
   jq -e '.mountStatus=="mounted" and .tieringAvailable' >/dev/null
 
@@ -157,24 +158,23 @@ SELECT (SELECT COUNT(*) FROM console_lustre_resources WHERE observer_id = '$obse
 COMMIT;"
 }
 
-restore_mount() {
+await_mount() {
   local mount_path=$1 n
-  for n in {1..30}; do
-    if docker exec "$daemon" true >/dev/null 2>&1; then break; fi
-    [[ $n != 30 ]] || return 1
+  for n in {1..60}; do
+    if docker exec "$daemon" findmnt --mountpoint "$mount_path" -n -o SOURCE 2>/dev/null | grep -Fx "$source" >/dev/null; then
+      return 0
+    fi
     sleep 1
   done
-  if ! docker exec "$daemon" findmnt --mountpoint "$mount_path" -n >/dev/null; then
-    docker exec "$daemon" mkdir -p -- "$mount_path" || return 1
-    docker exec "$daemon" timeout 45 mount -t lustre -o rw,nosuid,nodev,flock,nouser_xattr -- "$source" "$mount_path" || return 1
-  fi
-  test "$(docker exec "$daemon" findmnt --mountpoint "$mount_path" -n -o SOURCE)" = "$source" &&
-    test "$(docker exec "$daemon" findmnt --mountpoint "$mount_path" -n -o OPTIONS)" = "$options"
+  printf 'The daemon did not restore the Lustre mount at %s.\n' "$mount_path" >&2
+  return 1
 }
 
 await_health() {
   local n
-  for n in {1..30}; do
+  # The daemon restores mounts before it serves HTTP; a slow MGS mount can
+  # delay the listener, so allow more than the mount timeout itself.
+  for n in {1..90}; do
     if curl --noproxy '*' -fsS --max-time 2 "$gateway_url/api/health" 2>/dev/null | jq -e '.status=="ok"' >/dev/null; then return 0; fi
     sleep 1
   done
@@ -195,10 +195,10 @@ rollback_if_needed() {
     printf 'Cutover did not verify. Rolling back application containers and mount paths.\n' >&2
     if { [[ $old_root == "$new_root" ]] || rewrite_paths "$new_root" "$old_root" >/dev/null; } &&
       previous up -d --force-recreate --no-deps --no-build --pull never rbh-daemon console-gateway &&
-      restore_mount "$old_mount_path" && await_health &&
+      await_health && await_mount "$old_mount_path" &&
       timeout 90 python3 "$release/verify-live.py" "$gateway_host" "$gateway_port" rollback "$filesystem"; then
       restore_configs
-      printf 'Previous image, gateway, configuration and external mount restored.\n' >&2
+      printf 'Previous image, gateway, configuration and mount restored.\n' >&2
     else
       printf 'Rollback verification failed. Checkpoint: %s\n' "$backup" >&2
     fi
@@ -220,8 +220,8 @@ if [[ $old_root != "$new_root" ]]; then
   test "$out" = $'1\n1\n1\n1\t1\t1'
 fi
 fresh up -d --force-recreate --no-deps --no-build --pull never rbh-daemon console-gateway
-restore_mount "$new_mount_path"
 await_health
+await_mount "$new_mount_path"
 test "$(docker inspect "$daemon" --format '{{.Image}}')" = "$image_id"
 test "$(docker inspect "$gateway" --format '{{.Id}}')" != "$old_gateway_id"
 test "$(docker inspect "$database" --format '{{.Id}}')" = "$old_db_id"
