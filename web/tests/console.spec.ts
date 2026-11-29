@@ -101,7 +101,8 @@ test('the daemon serves the compiled console and its real read APIs', { tag: '@d
     await page.getByRole('tab', { name: '存储池', exact: true }).click();
     const pool = mounted.pools?.find(({ eligible }) => eligible);
     if (pool) {
-      await expect(page.getByRole('cell', { name: pool.name, exact: true })).toBeVisible();
+      const poolTable = page.getByRole('region', { name: '存储池容量' });
+      await expect(poolTable.getByRole('cell', { name: pool.name, exact: true })).toBeVisible();
     }
     await page.getByRole('tab', { name: '挂载信息' }).click();
     await page.reload();
