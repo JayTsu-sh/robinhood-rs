@@ -777,6 +777,13 @@ cd dev/compose && docker compose up -d --build
 
 See the [integration test guide](tests/README.md) for smoke-test setup.
 
+The `Rust gate` CI workflow runs the full gate on every pull request. Enable
+the local format hook once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
 ## Packaging
 
 * `packaging/systemd/*.service` — unit files with `ExecReload = kill -HUP`

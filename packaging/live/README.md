@@ -23,17 +23,17 @@ Images are tagged `robinhood-rs:live-main-<sha12>` and labelled with
 `org.opencontainers.image.revision=<full-sha>`. The previous image is kept as
 `robinhood-rs:live-rollback-<image-id12>`.
 
-## Managed root precedence
+## Managed root: single source
 
-The daemon's mount root is `RBH_LUSTRE_MANAGED_ROOT`. Compose applies files in
-order, so the effective value is: the release's `packaging/docker/compose.yml`
-(the repo default), overridden by `host.yml` if it sets the variable. Keep the
-root in **one** place. A stale override in `host.yml` is what once kept the
-deployment on `/mnt/rbh-lustre` after the repo default moved to `/mnt`.
+The daemon's mount root is `RBH_LUSTRE_MANAGED_ROOT`, defined **only** in the
+release's `packaging/docker/compose.yml`. Do not set it in `host.yml` or any
+other override: a stale override is what once kept the deployment on
+`/mnt/rbh-lustre` after the repo default moved to `/mnt`.
 
-`cutover.sh` reads the old root from the running daemon's environment and the
-new root from `host.yml` (falling back to the release compose file), rewrites
-stored paths when they differ, and updates `host.yml`.
+`cutover.sh` refuses to run if `host.yml` mentions the variable. It reads the
+old root from the running daemon's environment and the new root from the
+release compose file, and rewrites stored paths when they differ. To change
+the root, change the repo compose file and release it.
 
 ## Release flow
 
@@ -86,6 +86,11 @@ the new root. Restore them by loading the checkpoint's catalog dump into
 MariaDB (it predates the rewrite), or by reversing the path prefix in
 `console_lustre_resources.metadata.path`, `filesystems.mount_path` and
 `filesystem_resource_snapshots.observation`.
+
+Checkpoints taken before the single-source rule may contain a
+`RBH_LUSTRE_MANAGED_ROOT` override in their `host.yml`. After restoring such
+a checkpoint, delete that line before the next cutover — `cutover.sh`
+refuses to run while `host.yml` sets the variable.
 
 ## External mounts are not auto-restored
 
