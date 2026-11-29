@@ -1,4 +1,3 @@
-import { ClusterOutlined, SwapOutlined } from '@ant-design/icons';
 import { Link, Outlet, useLocation } from '@umijs/max';
 import { ConfigProvider, Layout, Menu } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
@@ -7,11 +6,11 @@ import './layout.css';
 
 const navigation = [
   {
-    key: 'storage', title: '存储资源', icon: <ClusterOutlined aria-hidden="true" />,
+    key: 'storage', title: '存储资源',
     items: [{ key: '/resources', title: 'Lustre 集群' }],
   },
   {
-    key: 'tiering', title: '数据分层', icon: <SwapOutlined aria-hidden="true" />,
+    key: 'tiering', title: '数据分层',
     items: [{ key: '/policies', title: '分层策略' }, { key: '/runs', title: '执行记录' }],
   },
 ];
@@ -26,10 +25,7 @@ export default function ConsoleLayout() {
     <ConfigProvider
       locale={zhCN}
       button={{ autoInsertSpace: false }}
-      theme={{
-        token: { colorPrimary: '#2563eb', borderRadius: 8 },
-        components: { Menu: { darkSubMenuItemBg: '#102136' } },
-      }}
+      theme={{ token: { colorPrimary: '#2563eb', borderRadius: 8 } }}
     >
       <Layout className="console">
         <Layout.Sider
@@ -44,11 +40,10 @@ export default function ConsoleLayout() {
             <Menu
               theme="dark"
               mode="inline"
-              defaultOpenKeys={navigation.map(({ key }) => key)}
               selectedKeys={page ? [page.key] : []}
-              items={navigation.map(({ key, title, icon, items }) => ({
+              items={navigation.map(({ key, title, items }) => ({
                 key,
-                icon,
+                type: 'group' as const,
                 label: title,
                 children: items.map(({ key: path, title: label }) => ({
                   key: path,

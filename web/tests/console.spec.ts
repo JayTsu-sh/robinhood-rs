@@ -2,20 +2,18 @@ import { expect, test } from '@playwright/test';
 import type { FilesystemResource } from '../src/services/tiering';
 import { controlResourceEvents } from './resource-events';
 
-test('sidebar groups Lustre resources above data tiering', async ({ page }) => {
+test('sidebar groups Lustre resources above data tiering without collapsing', async ({ page }) => {
   await page.goto('/console/');
   await expect(page.getByRole('link', { name: 'Robinhood', exact: true })).toBeVisible();
 
   const nav = page.getByRole('navigation', { name: '控制台导航' });
-  const groups = nav.getByRole('menuitem', { name: /^(存储资源|数据分层)$/ });
+  const groups = nav.locator('.ant-menu-item-group-title');
   await expect(groups).toHaveText(['存储资源', '数据分层']);
-  const storage = nav.getByRole('menuitem', { name: '存储资源', exact: true });
-  await expect(storage).toHaveAttribute('aria-expanded', 'true');
-  await storage.click();
-  await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeHidden();
+  await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeVisible();
   await expect(nav.getByRole('link', { name: '分层策略' })).toBeVisible();
   await expect(nav.getByRole('link', { name: '执行记录' })).toBeVisible();
-  await storage.click();
+  await groups.first().click();
+  await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeVisible();
   await nav.getByRole('link', { name: 'Lustre 集群' }).click();
   await expect(page.getByRole('heading', { name: 'Lustre 集群' })).toBeVisible();
 
