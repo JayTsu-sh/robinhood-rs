@@ -40,6 +40,39 @@
   font-size: 18px;
 }
 
+.resource-health {
+  margin-bottom: 18px;
+}
+
+.resource-health-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.resource-health-list li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid #eaf0f6;
+}
+
+.resource-health-label {
+  min-width: 96px;
+  font-weight: 600;
+}
+
+.resource-health-detail {
+  color: #536780;
+}
+
+.resource-health-detail .lustre-pool-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
 .resource-policy-list {
   margin: 0;
   padding: 0;

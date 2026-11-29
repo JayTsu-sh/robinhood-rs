@@ -188,10 +188,11 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await expect(page.getByText('暂无分层策略')).toBeVisible();
 });
 
-test('Lustre resource list shows separate cluster and filesystem columns, pool counts and collection failures', async ({ page }) => {
+test('Lustre resource list shows separate cluster and filesystem columns, pool counts and pool failures', async ({ page }) => {
   const send = await controlResourceEvents(page);
   let mountMissing = false;
   let readOnly = false;
+  let filesystemFails = false;
   let observedAt = Math.floor(Date.now() / 1000);
   let managementFails = false;
   let externalMount = false;
@@ -215,28 +216,32 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
       id: 'lab-a',
       mountPath: '/mnt/lab',
       mountStatus: mountMissing ? 'unmounted' : 'mounted',
-      collectionStatus: mountMissing ? 'unavailable' : 'partial',
+      collectionStatus: mountMissing ? 'unavailable' : filesystemFails ? 'error' : 'partial',
       observedAt,
       mount: mountMissing ? null : { source: '10.1.2.3@tcp:/lab', readOnly },
       capacity: { status: 'missing', attemptedAt: observedAt, sample: null, reason: null },
-      pools: mountMissing ? null : [
-        { name: 'cold', eligible: true, ostIndices: [8], reason: null },
-        { name: 'empty', eligible: false, ostIndices: [], reason: 'pool_has_no_osts' },
-        { name: 'hot', eligible: true, ostIndices: [1, 2], reason: null },
-        { name: 'unknown', eligible: false, ostIndices: null, reason: '采集失败' },
+      pools: mountMissing || filesystemFails ? null : [
+        { name: 'cold', eligible: true, ostIndices: [8], reason: null, capacity: { status: 'collected', attemptedAt: observedAt, sample: null, reason: null } },
+        { name: 'empty', eligible: false, ostIndices: [], reason: 'pool_has_no_osts', capacity: { status: 'collected', attemptedAt: observedAt, sample: null, reason: null } },
+        { name: 'hot', eligible: true, ostIndices: [1, 2], reason: null, capacity: { status: 'collected', attemptedAt: observedAt, sample: null, reason: null } },
+        { name: 'unknown', eligible: false, ostIndices: null, reason: '采集失败', capacity: { status: 'error', attemptedAt: observedAt, sample: null, reason: '采集失败' } },
       ],
-      tieringAvailable: !mountMissing && !readOnly,
-      reason: mountMissing ? 'not_a_lustre_mount' : readOnly ? 'read_only_mount' : null,
+      tieringAvailable: !mountMissing && !readOnly && !filesystemFails,
+      reason: mountMissing ? 'not_a_lustre_mount' : readOnly ? 'read_only_mount' : filesystemFails ? 'probe_failed' : null,
     }],
   }));
   await page.goto('/console/#/resources');
   await expect(page.getByRole('columnheader')).toHaveText([
-    '集群名称', '文件系统', '挂载路径', '挂载状态', '信息采集',
+    '集群名称', '文件系统', '挂载路径', '挂载状态',
     '总容量 / 使用率', '存储池数', '操作',
   ]);
   const metrics = page.locator('.lustre-metrics');
   await expect(metrics.locator('dt')).toHaveText(['正常集群', '异常集群', '文件系统', '存储池']);
-  await expect(metrics.locator('dd')).toHaveText(['1', '0', '1', '2']);
+  await expect(metrics.locator('dd')).toHaveText(['0', '1', '1', '2']);
+  await page.getByRole('button', { name: '筛选正常集群' }).click();
+  await expect(page.getByText('没有符合筛选条件的集群')).toBeVisible();
+  await expect(page.getByText('共 0 / 1 个资源（以文件系统为单位）', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '筛选正常集群' }).click();
   await expect(page.getByText('本机 Lustre Client · 当前节点', { exact: true })).toHaveCount(0);
   await expect(page.getByText('共 1 / 1 个资源（以文件系统为单位）', { exact: true })).toBeVisible();
   const row = page.getByRole('row').filter({ hasText: '测试集群' });
@@ -251,19 +256,18 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   await expect(page.getByText('cold', { exact: true })).toBeVisible();
   await expect(page.getByText('hot', { exact: true })).toBeVisible();
   await pools.click();
-  await expect(cells.nth(4)).toHaveText('部分采集查看原因');
-  await row.getByRole('button', { name: '查看原因' }).click();
+  await row.getByRole('button', { name: '存储池异常' }).click();
   await expect(page.getByText('unknown · 采集失败')).toBeVisible();
+  await expect(page.getByText('empty · pool_has_no_osts')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '刷新资源' })).toHaveCount(0);
 
   readOnly = true;
   observedAt -= 301;
   await send('snapshot', 'lab-a');
   await expect(cells.nth(3)).toHaveText('已挂载');
-  await expect(cells.nth(4)).toHaveText('部分采集快照已过期查看原因');
   await expect(cells.nth(0).getByText('不可用', { exact: true })).toBeVisible();
   await expect(cells.nth(0)).toContainText('挂载为只读');
-  await expect(metrics.locator('dd')).toHaveText(['1', '0', '1', '0']);
+  await expect(metrics.locator('dd')).toHaveText(['0', '1', '1', '0']);
 
   mountMissing = true;
   await send('snapshot', 'lab-a');
@@ -271,7 +275,8 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   await expect(metrics.locator('dd')).toHaveText(['0', '1', '1', '0']);
   await expect(cells.nth(0)).toContainText('测试集群');
   await expect(cells.nth(1)).toHaveText('oldlab');
-  await expect(cells.nth(6)).toHaveText('—');
+  await expect(cells.nth(5)).toHaveText('—');
+  await expect(row.getByRole('button', { name: '存储池异常' })).toHaveCount(0);
   await expect(row).toContainText('配置路径未挂载 Lustre');
   await row.getByRole('button', { name: '挂载异常' }).press('Enter');
   await expect(page.getByText('连接超时', { exact: true })).toBeVisible();
@@ -286,10 +291,33 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   mountMissing = false;
   await send('disconnect');
   await expect(page.getByText('/mnt/external', { exact: true })).toBeVisible({ timeout: 8_000 });
-  await expect(cells.nth(4)).toHaveText('部分采集快照已过期查看原因');
-  await expect(metrics.locator('dd')).toHaveText(['2', '0', '2', '0']);
+  await expect(metrics.locator('dd')).toHaveText(['1', '1', '2', '0']);
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(collections).toEqual([]);
+
+  await page.getByRole('button', { name: '筛选异常集群' }).click();
+  await expect(page.getByRole('button', { name: '筛选异常集群' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.lustre-metric-active')).toContainText('异常集群');
+  await expect(page.getByRole('button', { name: '筛选正常集群' })).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('button', { name: '筛选文件系统' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '筛选存储池' })).toHaveCount(0);
+  await expect(page.getByRole('row').filter({ hasText: '测试集群' })).toBeVisible();
+  await expect(page.getByText('/mnt/external', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('共 1 / 2 个资源（以文件系统为单位）', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '筛选正常集群' }).click();
+  await expect(page.getByText('/mnt/external', { exact: true })).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: '测试集群' })).toHaveCount(0);
+  await page.getByRole('button', { name: '筛选正常集群' }).click();
+  await expect(page.getByText('共 2 / 2 个资源（以文件系统为单位）', { exact: true })).toBeVisible();
+
+  mountMissing = false;
+  readOnly = false;
+  filesystemFails = true;
+  await send('snapshot', 'lab-a');
+  await expect(row.getByRole('button', { name: '文件系统异常' })).toBeVisible();
+  await row.getByRole('button', { name: '文件系统异常' }).click();
+  await expect(page.getByRole('tooltip').getByText('采集任务失败', { exact: true })).toBeVisible();
+  await expect(metrics.locator('dd')).toHaveText(['1', '1', '2', '0']);
 });
 
 test('an unsaved tiering preview uses the selected pool pair and invalidates old results', async ({ page }) => {

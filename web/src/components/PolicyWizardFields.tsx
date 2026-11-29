@@ -7,7 +7,8 @@ import {
   type Field, type FieldPath, type PolicySettings, type WizardStep,
 } from '@/domain/tieringPolicy';
 import type { WizardResources } from '@/services/policies';
-import { Reason, formatBytes, formatObservationTime } from './ResourceStatus';
+import { Reason } from '@/services/resourceHealth';
+import { formatBytes, formatObservationTime } from './ResourceStatus';
 
 const options = (labels: Record<string, string>) =>
   Object.entries(labels).map(([value, label]) => ({ value, label }));

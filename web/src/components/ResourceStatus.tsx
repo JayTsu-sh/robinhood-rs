@@ -1,5 +1,6 @@
-import { Tag, Typography } from 'antd';
+import { Tag } from 'antd';
 import { useEffect, useState } from 'react';
+import { Reason } from '@/services/resourceHealth';
 import type { Capacity, FilesystemResource } from '@/services/tiering';
 
 const mountLabels = {
@@ -22,21 +23,6 @@ const capacityLabels = {
   missing: ['default', '未取得容量'],
   error: ['error', '容量采集失败'],
 } as const;
-
-const resourceReasons: Record<string, string> = {
-  not_a_lustre_mount: '配置路径未挂载 Lustre',
-  read_only_mount: '挂载为只读',
-  probe_failed: '采集任务失败',
-  probe_timed_out: '采集超时，等待下次采集',
-  lustre_hsm_capability_required: '当前策略要求注册配置开启 Lustre HSM 能力',
-  stripe_and_ost_capabilities_required: '注册配置需开启条带和 OST 能力',
-  two_eligible_pools_required: '至少需要两个可用且不同的池',
-  pool_has_no_osts: '池内没有 OST',
-  unsupported_pool_name: '池名称无法用于分层',
-  capacity_bytes_overflow: '容量超出计数范围',
-  no_registered_osts: '客户端未登记 OST',
-  collection_pending: '正在等待首次资源快照',
-};
 
 const observationTime = new Intl.DateTimeFormat('zh-CN', {
   dateStyle: 'medium',
@@ -72,14 +58,6 @@ export function useObservationClock() {
     return () => window.clearInterval(interval);
   }, []);
   return now;
-}
-
-export function Reason({ reason }: { reason: string | null }) {
-  return reason && (
-    <div className="console-status-reason">
-      <Typography.Text type="secondary">{resourceReasons[reason] ?? reason}</Typography.Text>
-    </div>
-  );
 }
 
 export function MountStatus({ status }: { status: FilesystemResource['mountStatus'] }) {
