@@ -51,17 +51,19 @@ packaging/live/build-release.sh --repository "$PWD" [revision]
 #    The Rust build uses -p robinhood-rs -p rbh-cli: rbh is the binary name,
 #    rbh-cli is the package that builds it.
 
-# 2. Cut over. Aborts unless the deployment is idle and the mount is present.
+# 2. Cut over. Aborts unless the deployment is idle, the cluster is
+#    daemon-managed with automatic restore, and the mount is present.
 cd <deployment>/releases/<full-sha>
 ./cutover.sh robinhood-rs:live-main-<sha12> [--deployment DIR] [--filesystem ID]
 ```
 
 `cutover.sh` checkpoints configs and dumps the catalog, tags the rollback
 image, stops the daemon, rewrites stored mount paths if the root changed,
-recreates daemon and console-gateway on the new image, remounts Lustre under
-the new root, and verifies health, gateway behaviour, API mount state and
-database rows. Any failed verification rolls back containers, paths and
-configs automatically. MariaDB is never recreated.
+and recreates daemon and console-gateway on the new image. The daemon
+restores the Lustre mount itself at startup; the script waits for it and
+verifies health, the mount, gateway behaviour, API mount state and database
+rows. Any failed verification rolls back containers, paths and configs
+automatically. MariaDB is never recreated.
 
 Stored paths live in `console_lustre_resources.metadata.path`,
 `filesystems.mount_path`, and `filesystem_resource_snapshots.observation`;
@@ -78,7 +80,7 @@ automatically. To roll back manually after a successful cutover:
 cd <deployment>
 cp -p checkpoint-<sha7>.<rand>/{.env,host.yml,deploy-compose} .
 ./deploy-compose up -d --force-recreate --no-deps rbh-daemon console-gateway
-# remount Lustre at the old path inside the daemon container if needed
+# the daemon restores the mount at the old path itself on startup
 ```
 
 If the cutover changed the managed root, the stored paths were rewritten to
@@ -92,10 +94,26 @@ Checkpoints taken before the single-source rule may contain a
 a checkpoint, delete that line before the next cutover — `cutover.sh`
 refuses to run while `host.yml` sets the variable.
 
-## External mounts are not auto-restored
+## Clusters must be daemon-managed
 
-A cluster registered as `external` (发现的外部挂载) is mounted by the
-operator, not by the daemon. The cutover script remounts the filesystem
-inside the new container regardless of owner, but a plain container restart
-or host reboot loses an external mount; remount it manually or register the
-cluster as daemon-managed (应用管理挂载) so startup restores it.
+The console's add-cluster form registers every cluster as daemon-managed
+(应用管理挂载) with automatic restore enabled by default; the daemon mounts
+it, unmounts it, and restores it at startup. `cutover.sh` requires this:
+it aborts if the filesystem's registration is not
+`owner=daemon, autoMount=true, desiredMounted=true`.
+
+A legacy `external` registration (发现的外部挂载) predates this design and
+is not restored by the daemon. Convert it before the next cutover by
+editing the stored registration while the daemon is stopped — the console
+cannot do this (it has no remove action, and the add form's option
+allowlist excludes options such as `nouser_xattr` that legacy mounts use):
+
+1. Stop the daemon container (the mount dies with its namespace).
+2. Back up the catalog, then update
+   `console_lustre_resources.metadata` for the filesystem: set `owner` to
+   `"daemon"`, `autoMount` and `desiredMounted` to `true`, and `options` to
+   the mount options the old manual mount used (for the live deployment:
+   `["flock", "nouser_xattr"]`). Keep `id`, `name`, `path`, and `source`.
+3. Start the daemon and confirm it restored the mount itself:
+   `findmnt -t lustre` inside the container and
+   `GET /api/filesystems/management` showing `owner=daemon, mounted=true`.
