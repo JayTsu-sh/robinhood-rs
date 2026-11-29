@@ -2,7 +2,7 @@
 # robinhood-rs — workspace + root binary shim.
 #
 # The root is a hybrid workspace+package:
-#   * [workspace] declares the 11 member crates under `crates/`.
+#   * [workspace] declares the 15 member crates under `crates/`.
 #   * [package] declares a tiny root binary named `robinhood` whose `src/main.rs`
 #     dispatches to `rbh_daemon::run()`. `cargo run` at the workspace root
 #     launches the daemon.
@@ -49,10 +49,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # Observability — library crates depend on `tracing` only; binaries compose subscribers
-# via the `rbh-observability` crate. See memory/observability_design.md.
+# via the `rbh-observability` crate.
 tracing = "0.1"
 
-# FFI / byte manipulation (Phase 1a additions).
+# FFI / byte manipulation.
 libc = "0.2"
 bitflags = { version = "2", features = ["serde"] }
 bytes = "1"
@@ -62,14 +62,14 @@ prost = "0.14.4"
 tonic = { version = "0.14.6", features = ["transport"] }
 tonic-prost = "0.14.6"
 
-# Async domain layer (Phase 1b additions).
+# Async domain layer.
 tokio-util = { version = "0.7", features = ["rt"] }
 async-trait = "0.1"
 
-# Database (Phase 2 additions).
+# Database.
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "mysql", "chrono", "json", "macros"] }
 
-# Metrics (P2).
+# Metrics.
 prometheus = { version = "0.14", default-features = false }
 
 #

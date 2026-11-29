@@ -22,8 +22,8 @@ pub struct EventBatch {
     pub max_index: u64,
 }
 
-/// Batcher configuration — matches the defaults in
-/// `robinhood_c_changelog_reader_semantics.md` §10.
+/// Batcher configuration — defaults mirror robinhood-C's changelog reader
+/// (`chglog_reader.c`): 5 s flush interval, 10 000 batch size, 50 000 pending cap.
 #[derive(Debug, Clone)]
 pub struct BatcherConfig {
     pub flush_interval: Duration,

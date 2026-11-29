@@ -6,7 +6,7 @@
 //! upserts them into `rbh-entry-store`.
 //!
 //! Concurrency uses a shared `async_channel` work queue with an `AtomicUsize`
-//! pending counter for correct termination (see `memory/fs_scan_reuses_terrasync_walker.md`).
+//! pending counter for correct termination.
 
 mod entry;
 mod posix;

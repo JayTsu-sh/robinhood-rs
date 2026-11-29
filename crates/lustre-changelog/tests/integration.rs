@@ -5,7 +5,7 @@
 //! with a pre-registered user, generate filesystem events, receive parsed
 //! `ChangelogEvent`s through the async listener, and verify dedup + ack flow.
 //!
-//! **Prerequisites** (see `.claude/memory/phase1b_decisions.md`):
+//! **Prerequisites**:
 //!   - `RBH_INTEGRATION=1` env var must be set.
 //!   - `RBH_TEST_CHANGELOG_USER` env var must name a pre-registered changelog
 //!     user on the MDS (e.g. `cl3`). Register on the MDS with:

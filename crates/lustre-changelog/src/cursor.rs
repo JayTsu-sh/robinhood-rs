@@ -1,10 +1,9 @@
 //! `CursorStore` trait — durable persistence of "last committed changelog
 //! record index" per MDT.
 //!
-//! Phase 1b defines the trait and a [`MemoryCursorStore`] for unit and
-//! integration tests. Phase 2's `rbh-entry-store` crate will ship a
-//! MariaDB-backed implementation writing to the `rbh_entries.changelog_cursor`
-//! table.
+//! [`MemoryCursorStore`] serves unit and integration tests.
+//! `rbh-entry-store` provides `MariaDbCursorStore`, writing to the
+//! `rbh_entries.changelog_cursor` table.
 //!
 //! # Contract
 //!
@@ -59,7 +58,7 @@ pub trait CursorStore: Send + Sync + 'static {
 /// In-memory [`CursorStore`] implementation for tests.
 ///
 /// NOT durable across process restarts — unit and integration tests in this
-/// crate use it. Production code uses the Phase 2 MariaDB impl.
+/// crate use it. Production code uses `rbh-entry-store`'s `MariaDbCursorStore`.
 #[derive(Debug, Default)]
 pub struct MemoryCursorStore {
     inner: Mutex<HashMap<String, u64>>,

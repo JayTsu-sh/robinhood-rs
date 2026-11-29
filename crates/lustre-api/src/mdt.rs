@@ -1,8 +1,8 @@
 //! MDT discovery and changelog user management.
 //!
 //! MDT enumeration uses `liblustreapi` directly (`llapi_get_obd_count` +
-//! `llapi_obd_statfs`) per the phase1a directive to prefer FFI over subprocess
-//! when a library function exists.
+//! `llapi_obd_statfs`), preferring FFI over subprocess when a library
+//! function exists.
 //!
 //! Changelog user registration / listing / deregistration go through `lctl`
 //! subprocesses because no `llapi_changelog_register` function exists in

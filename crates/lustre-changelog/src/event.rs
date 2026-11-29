@@ -2,7 +2,7 @@
 //!
 //! Each variant carries exactly the fields that are meaningful for that event
 //! type. No shared nested structs, no collapsing similar events — exhaustive
-//! pattern matching is the point (`rust_design_style.md` rule 4).
+//! pattern matching is the point.
 //!
 //! [`ChangelogEventEnvelope`] wraps a `ChangelogEvent` with stream routing
 //! metadata (mdt, record index, wall-clock time). Keeping routing separate
@@ -15,10 +15,9 @@ use serde::{Deserialize, Serialize};
 
 /// Typed changelog record.
 ///
-/// Variants mirror robinhood-C's handled record types. See
-/// `.claude/memory/robinhood_c_changelog_reader_semantics.md` §9 for the
-/// justification of which types we handle and which are dropped at the reader
-/// level (`IGNORE_ALWAYS`).
+/// Variants mirror robinhood-C's handled record types
+/// (`chglog_reader.c`). Types dropped at the reader level (`IGNORE_ALWAYS`)
+/// are marked in `parse_event`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChangelogEvent {
@@ -98,7 +97,7 @@ pub enum ChangelogEvent {
     /// Rename-overwrite semantics (emitting a synthetic unlink for the
     /// displaced destination) are handled downstream in `rbh-entry-store`,
     /// which has the `(dst_parent, dst_name)` → `fid` lookup to detect
-    /// collisions. See `phase1b_decisions.md` rule 4.
+    /// collisions.
     Rename {
         fid: LuFid,
         parent: LuFid,

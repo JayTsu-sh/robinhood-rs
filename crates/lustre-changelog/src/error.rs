@@ -1,7 +1,7 @@
 //! Error types for the `lustre-changelog` crate.
 //!
-//! Library-layer errors use `thiserror` with `#[from]` conversions per the
-//! `rust_design_style.md` rule 10. Binary callers wrap in `anyhow`.
+//! Library-layer errors use `thiserror` with `#[from]` conversions.
+//! Binary callers wrap in `anyhow`.
 
 use crate::cursor::CursorError;
 
