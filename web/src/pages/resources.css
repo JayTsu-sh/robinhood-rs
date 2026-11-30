@@ -28,16 +28,20 @@
   transition: border-color 0.2s ease;
 }
 
+/* 变体色分两层：accent 用于边框/描边/强调块，text 用于白底上的可读文字（WCAG AA）。 */
 .lustre-metric-blue {
   --lustre-metric-accent: var(--rbh-color-primary);
+  --lustre-metric-text: var(--rbh-color-primary);
 }
 
 .lustre-metric-green {
   --lustre-metric-accent: var(--rbh-color-success);
+  --lustre-metric-text: var(--rbh-color-success-text);
 }
 
 .lustre-metric-amber {
   --lustre-metric-accent: var(--rbh-color-warning);
+  --lustre-metric-text: var(--rbh-color-warning-text);
 }
 
 .lustre-metric-label {
@@ -50,7 +54,7 @@
 
 .lustre-metric-value {
   display: block;
-  color: var(--lustre-metric-accent);
+  color: var(--lustre-metric-text);
   font-size: 14px;
   line-height: 22px;
 }

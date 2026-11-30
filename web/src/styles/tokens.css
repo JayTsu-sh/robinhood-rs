@@ -6,6 +6,10 @@
   --rbh-color-error: #ce1126;
   --rbh-color-success: #869c4d;
 
+  /* 语义色的可读文本变体：亮色只用于边框/图标/强调块，文字用深色满足 WCAG AA */
+  --rbh-color-warning-text: #87580b;
+  --rbh-color-success-text: #16764f;
+
   /* 外壳尺寸 */
   --rbh-header-height: 64px;
   --rbh-sider-width: 215px;

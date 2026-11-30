@@ -176,6 +176,7 @@ function resourceColumns(
           actions.push({
             key: 'remove',
             title: '卸载并移除',
+            danger: true,
             node: <FilesystemRemovalButton compact onClick={() => selectRemoval(registration)} />,
             handle: () => selectRemoval(registration),
           });

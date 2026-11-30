@@ -13,6 +13,11 @@ export type ActionColumnItem = {
   /** 悬停提示，如禁用原因 */
   tooltipTitle?: ReactNode;
   disabled?: boolean;
+  /**
+   * 危险操作：内联文本操作与下拉项都使用危险色。
+   * 内联位传了 node 时由调用方自行给节点上危险色（如 danger Button）。
+   */
+  danger?: boolean;
   /** 显隐：hidden 优先，show=false 等价于 hidden */
   hidden?: boolean;
   show?: boolean;
@@ -20,8 +25,9 @@ export type ActionColumnItem = {
   loading?: boolean;
   /**
    * 内联项的现成节点（如带 href 的 Link、danger Button）。
-   * 传了 node 时内联位直接渲染该节点，下拉位仍走 handle；
-   * 不传则沿用 Typography.Link + handle 的文本操作。
+   * 传了 node 时内联位直接渲染该节点；
+   * 没有 handle 的 node-only 动作被收进下拉时同样渲染该节点，避免点击无响应；
+   * 不传 node 则沿用 Typography.Link + handle 的文本操作。
    */
   node?: ReactNode;
   handle?: (event?: React.MouseEvent<HTMLElement>) => void | Promise<unknown>;
@@ -72,18 +78,24 @@ export default function ActionColumn({ actions, showNum = 2, moreNode, spaceSize
     }
   }
 
-  const menuItems: MenuProps['items'] = dropdownActions.map((item) => ({
-    key: item.key,
-    disabled: Boolean(item.disabled) || Boolean(pending[item.key]),
-    icon: isLoading(item) ? <LoadingOutlined spin /> : undefined,
-    label: item.tooltipTitle ? (
-      <Tooltip title={item.tooltipTitle} placement="right">
-        {item.title}
-      </Tooltip>
-    ) : (
-      item.title
-    ),
-  }));
+  const menuItems: MenuProps['items'] = dropdownActions.map((item) => {
+    // node-only 动作没有 handle：下拉项直接渲染节点，保留原有的链接/按钮语义；
+    // 有 handle 的动作仍用标题文本，危险色与禁用态由菜单项本身提供。
+    const content = item.node && !item.handle ? item.node : item.title;
+    return {
+      key: item.key,
+      disabled: Boolean(item.disabled) || Boolean(pending[item.key]),
+      danger: Boolean(item.danger),
+      icon: isLoading(item) ? <LoadingOutlined spin /> : undefined,
+      label: item.tooltipTitle ? (
+        <Tooltip title={item.tooltipTitle} placement="right">
+          {content}
+        </Tooltip>
+      ) : (
+        content
+      ),
+    };
+  });
 
   return (
     <div className="rbh-action-column">
@@ -97,7 +109,8 @@ export default function ActionColumn({ actions, showNum = 2, moreNode, spaceSize
               indicator={item.loading ? <LoadingOutlined spin /> : undefined}
               size="small"
             >
-              <Typography.Link onClick={() => void run(item)} disabled={item.disabled}>
+              <Typography.Link type={item.danger ? 'danger' : undefined}
+                onClick={() => void run(item)} disabled={item.disabled}>
                 {item.title}
               </Typography.Link>
             </Spin>

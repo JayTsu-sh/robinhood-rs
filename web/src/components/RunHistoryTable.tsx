@@ -115,7 +115,7 @@ export default function RunHistoryTable({ policyId }: { policyId?: string }) {
   const activeFilter = filter.policyName || filter.runId || filter.state || filter.activationMode || (filter.policyId && !policyId);
   return (
     <>
-      <Card className="rbh-card rbh-runs-filter" title="筛选条件">
+      <Card className="rbh-card" title="筛选条件">
         <RunFilterForm key={filterKey} filter={filter} policyId={policyId} apply={apply} />
       </Card>
       <Card className="rbh-card rbh-table-card rbh-runs-table" title="运行列表">

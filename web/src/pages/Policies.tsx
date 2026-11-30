@@ -230,7 +230,7 @@ export default function Policies() {
             rowKey="id"
             search={false}
             toolBarRender={false}
-            pagination={rows.length > 10 ? { defaultPageSize: 10 } : false}
+            pagination={rows.length > 10 ? { defaultPageSize: 10, showSizeChanger: true } : false}
             scroll={{ x: 1130 }}
             locale={{
               emptyText: <NoData description={
@@ -249,7 +249,7 @@ export default function Policies() {
             rowKey={draftPath}
             search={false}
             toolBarRender={false}
-            pagination={visibleDrafts.length > 10 ? { defaultPageSize: 10 } : false}
+            pagination={visibleDrafts.length > 10 ? { defaultPageSize: 10, showSizeChanger: true } : false}
             scroll={{ x: 720 }}
             locale={{ emptyText: <NoData description="暂无符合条件的本地草稿" /> }}
           />
