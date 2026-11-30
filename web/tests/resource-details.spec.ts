@@ -526,6 +526,8 @@ test('sorts MDT inode usage and distinguishes missing samples from zero on narro
 
 /** 两个已挂载、均正常的文件系统，供「抽屉导航优先级」类用例复用。 */
 async function mockClusters(page: Page) {
+  // 冻结 SSE：关闭抽屉不应因 EventSource 重连/事件额外刷新列表，刷新次数才可精确断言。
+  await controlResourceEvents(page);
   const now = Math.floor(Date.now() / 1000);
   const filesystem = (id: string): FilesystemResource => ({
     id, mountPath: `/mnt/${id}`, mountStatus: 'mounted', collectionStatus: 'collected', observedAt: now,
@@ -557,9 +559,21 @@ async function mockClusters(page: Page) {
 
 test('drawer clicks never replace the navigation that triggered them', async ({ page }) => {
   await mockClusters(page);
+  let listReads = 0;
+  let managementReads = 0;
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/filesystems') listReads += 1;
+    if (path === '/api/filesystems/management') managementReads += 1;
+  });
   // 850 抽屉遮住右侧：用更宽的视口让统计卡落在可见区，断言的是点击语义而不是遮罩几何。
   await page.setViewportSize({ width: 1920, height: 900 });
   await page.goto('/console/#/resources?health=normal');
+  await page.getByRole('link', { name: 'lab-a', exact: true }).click();
+  await expect(drawerTitle(page, 'lab-a')).toBeVisible();
+  await expect(page).toHaveURL(/#\/resources\/detail\?filesystem=lab-a&health=normal$/);
+
+  // 点当前详情自己的行链接：完整 hash 不变，不能被当成点外关闭。
   await page.getByRole('link', { name: 'lab-a', exact: true }).click();
   await expect(drawerTitle(page, 'lab-a')).toBeVisible();
   await expect(page).toHaveURL(/#\/resources\/detail\?filesystem=lab-a&health=normal$/);
@@ -571,10 +585,15 @@ test('drawer clicks never replace the navigation that triggered them', async ({ 
   await expect(page).toHaveURL(/#\/resources\/detail\?filesystem=lab-b&health=normal$/);
 
   // 统计卡筛选：抽屉关闭且 URL 归一为列表路由 + 新筛选。
+  const listReadsBeforeClose = listReads;
+  const managementReadsBeforeClose = managementReads;
   await page.getByRole('button', { name: '筛选异常集群' }).click();
   await expect(page).toHaveURL(/#\/resources\?health=abnormal$/);
   await expect(page.getByRole('dialog', { name: 'lab-b' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '筛选异常集群' })).toHaveAttribute('aria-pressed', 'true');
+  // 关闭后统一补偿刷新：SSE 已冻结，列表与挂载信息各恰好一次。
+  await expect.poll(() => listReads).toBe(listReadsBeforeClose + 1);
+  await expect.poll(() => managementReads).toBe(managementReadsBeforeClose + 1);
 
   // 品牌链接：导航到 /policies，不被关闭逻辑覆盖。
   await page.getByRole('button', { name: '筛选正常集群' }).click();
@@ -584,14 +603,16 @@ test('drawer clicks never replace the navigation that triggered them', async ({ 
   await expect(page).toHaveURL(/#\/policies$/);
   await expect(page.getByRole('dialog', { name: 'lab-a' })).toHaveCount(0);
 
-  // 侧边栏「执行记录」：导航到 /runs，同样不能被覆盖。
-  await page.goBack();
+  // 侧栏「Lustre 集群」：先打开详情，再从侧栏导航回列表。
+  // 若侧栏链接被抽屉的关闭逻辑吞掉，URL 会落成带筛选的 #/resources?health=normal。
+  await page.goto('/console/#/resources?health=normal');
+  await page.getByRole('link', { name: 'lab-a', exact: true }).click();
   await expect(drawerTitle(page, 'lab-a')).toBeVisible();
   const nav = page.getByRole('navigation', { name: '控制台导航' });
-  const tiering = nav.locator('.ant-menu-submenu-title').filter({ hasText: '数据分层' });
-  if (await tiering.getAttribute('aria-expanded') !== 'true') await tiering.click();
-  await nav.getByRole('link', { name: '执行记录' }).click();
-  await expect(page).toHaveURL(/#\/runs$/);
+  const storage = nav.locator('.ant-menu-submenu-title').filter({ hasText: '存储资源' });
+  if (await storage.getAttribute('aria-expanded') !== 'true') await storage.click();
+  await nav.getByRole('link', { name: 'Lustre 集群' }).click();
+  await expect(page).toHaveURL(/#\/resources$/);
   await expect(page.getByRole('dialog', { name: 'lab-a' })).toHaveCount(0);
 });
 

@@ -23,6 +23,7 @@ test('execution history opens a pinned run and refreshes operations after dispat
   let runQueries = 0;
   let summaryQueries = 0;
   let listQueries = 0;
+  let lastListParams = new URLSearchParams();
   const results = () => ({
     matchedCount: 2,
     pendingCount: reconciled ? 0 : 1,
@@ -40,6 +41,7 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await page.route(/\/api\/runs(?:\?|$)/, (route) => {
     listQueries += 1;
     const filters = new URL(route.request().url()).searchParams;
+    lastListParams = filters;
     if (filters.has('beforeId')) {
       expect(filters.get('beforeId')).toBe(run.idExact);
       expect(filters.get('policyName')).toBe('执行时');
@@ -77,12 +79,37 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await page.goto('/console/#/policies');
   await page.getByRole('link', { name: '执行记录', exact: true }).click();
   await page.getByLabel('执行时的策略名称').fill('执行时');
+  const firstPageResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/runs' && url.searchParams.get('policyName') === '执行时';
+  });
   await page.getByRole('button', { name: '查询', exact: true }).click();
+  await firstPageResponse;
+
+  // 下一页 → 上一页：页码与行内容回到第 1 页，每一步只发一次列表请求。
+  const firstPageReads = listQueries;
+  await page.getByRole('button', { name: '下一页' }).click();
+  await expect(page.getByText('第 2 页')).toBeVisible();
+  await expect(page.getByRole('link', { name: '#401', exact: true })).toBeVisible();
+  await expect.poll(() => listQueries).toBe(firstPageReads + 1);
+
+  const secondPageReads = listQueries;
+  await page.getByRole('button', { name: '上一页' }).click();
+  await expect(page.getByText('第 1 页')).toBeVisible();
+  await expect(page.getByRole('link', { name: `#${run.idExact}`, exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: '#401', exact: true })).toHaveCount(0);
+  // 回退只补一次首页请求（不是重复请求首页）+ 不带 beforeId。
+  await expect.poll(() => listQueries).toBe(secondPageReads + 1);
+  expect(lastListParams.has('beforeId')).toBe(false);
+
+  // 回到第 2 页，供「页头刷新回第 1 页」的断言使用。
   await page.getByRole('button', { name: '下一页' }).click();
   await expect(page.getByRole('link', { name: '#401', exact: true })).toBeVisible();
 
   // 页头「刷新」是唯一刷新入口：一次同时取统计与列表，列表回到第 1 页。
   await expect(page.getByRole('button', { name: '刷新', exact: true })).toHaveCount(1);
+  // 刷新已合并到页头单入口，列表底部不再有第二个「刷新列表」。
+  await expect(page.getByRole('button', { name: '刷新列表' })).toHaveCount(0);
   const summaryReads = summaryQueries;
   const listReads = listQueries;
   await page.getByRole('button', { name: '刷新', exact: true }).click();
@@ -138,10 +165,13 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await expect(details).toContainText('8、9');
   await details.press('Escape');
 
+  const listReadsBeforeClose = listQueries;
   await page.getByRole('button', { name: '关闭抽屉' }).click();
   await expect(detail).toHaveCount(0);
-  // 关闭只剔除抽屉自己的 query，列表筛选（policyName=执行时）保留。
-  await expect(page).toHaveURL(/#\/runs\?policyName=/);
+  // 关闭只剔除抽屉自己的 query，列表筛选（policyName=执行时）完整保留。
+  await expect(page).toHaveURL(/#\/runs\?policyName=[^&]+$/);
+  // 关闭详情统一补偿一次列表刷新（页头刷新之外不重复）。
+  await expect.poll(() => listQueries).toBe(listReadsBeforeClose + 1);
 });
 
 test('the built console reads a recorded run and file evidence from the daemon', { tag: '@daemon' }, async ({ page, request }) => {
