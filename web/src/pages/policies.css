@@ -1,0 +1,121 @@
+/*
+ * 分层策略页（M1 样板页）样式契约。
+ *
+ * 只服务本页：LISA 卡片（白底/细边框/6px 圆角/14px 卡头）、表卡内滚动、
+ * 指标卡宽屏一行等分、工具条与表格内文字按钮。共享组件契约不在本文件内改写。
+ */
+
+/* ---------------- LISA 卡片 ---------------- */
+.rbh-card {
+  background: #fff;
+  border: 1px solid #f0f0f0;
+  border-radius: var(--rbh-radius);
+  box-shadow: none;
+}
+
+.rbh-card > .ant-card-head {
+  min-height: 0;
+  padding: 12px 16px;
+  border-bottom: 1px solid #f0f0f0;
+  border-radius: var(--rbh-radius) var(--rbh-radius) 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.rbh-card > .ant-card-head .ant-card-head-title {
+  padding: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.rbh-card > .ant-card-body {
+  padding: 16px;
+}
+
+/* 文件系统卡内的池表格：窄屏只在卡片内滚动 */
+.rbh-card:not(.rbh-table-card) .ant-table-wrapper {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* ---------------- 表卡：卡头 + 无内边距表体 + 表内滚动 ---------------- */
+.rbh-table-card > .ant-card-body {
+  padding: 0;
+}
+
+.rbh-table-card .ant-pro-table,
+.rbh-table-card .ant-table-wrapper,
+.rbh-table-card .ant-table,
+.rbh-table-card .ant-table-container,
+.rbh-table-card .ant-table-content {
+  min-width: 0;
+}
+
+.rbh-table-card .ant-table {
+  border-radius: 0 0 var(--rbh-radius) var(--rbh-radius);
+}
+
+/* 表头：LISA 口径（浅灰底、600 字重、去掉列分隔竖线） */
+.rbh-table-card .ant-table-thead > tr > th {
+  background: #fafafa;
+  color: var(--rbh-text-color);
+  font-weight: 600;
+}
+
+.rbh-table-card .ant-table-thead > tr > th::before {
+  display: none;
+}
+
+.rbh-table-card .ant-table-tbody > tr > td {
+  border-bottom-color: #f0f0f0;
+}
+
+/* 空态：统一走 NoData（Empty simple），给占位行留出呼吸感 */
+.rbh-table-card .ant-table-placeholder .ant-table-cell {
+  padding: 32px 16px;
+}
+
+/* ---------------- 页内工具条（Toolbar 同等结构） ---------------- */
+.rbh-policies-toolbar {
+  padding-bottom: 0;
+}
+
+.rbh-policies-search {
+  width: 260px;
+  max-width: 100%;
+}
+
+/* ---------------- 5 个指标卡：宽屏一行等分 ---------------- */
+@media (min-width: 1200px) {
+  .rbh-policies-stats .ant-col {
+    flex: 1 1 0;
+    max-width: none;
+  }
+}
+
+/* ---------------- 操作列文字按钮：与链接同高，不撑行高 ---------------- */
+.rbh-table-action.ant-btn {
+  height: auto;
+  padding: 0;
+  line-height: inherit;
+}
+
+/* ---------------- 窄屏 ---------------- */
+@media (max-width: 575px) {
+  .rbh-card > .ant-card-head {
+    padding: 10px 12px;
+  }
+
+  .rbh-card > .ant-card-body {
+    padding: 12px;
+  }
+
+  .rbh-table-card > .ant-card-body {
+    padding: 0;
+  }
+
+  .rbh-policies-search {
+    width: 100%;
+  }
+}

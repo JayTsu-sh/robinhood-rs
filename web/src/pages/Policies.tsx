@@ -1,18 +1,21 @@
 import { SearchOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
-import { Link, useSearchParams } from '@umijs/max';
-import { Button, Empty, Flex, Input, Select, Tag } from 'antd';
+import { Link, useNavigate, useSearchParams } from '@umijs/max';
+import { Button, Card, Flex, Input, Select, Tag } from 'antd';
 import { useCallback, useState } from 'react';
-import { LatestRunLink, runStateOptions } from '@/components/ExecutionStatus';
+import ActionColumn from '@/components/Display/ActionColumn';
+import NoData from '@/components/Display/NoData';
+import { isActiveRun, LatestRunLink, runStateOptions } from '@/components/ExecutionStatus';
 import FilesystemTiering from '@/components/FilesystemTiering';
 import InventoryPage from '@/components/InventoryPage';
 import InventoryStatistics from '@/components/InventoryStatistics';
 import PolicyExecutionActions from '@/components/PolicyExecutionActions';
+import { getRunStatistics, runDetailsPath, runHistoryPath } from '@/services/executions';
 import { policyDetailsPath, policyEditPath } from '@/services/policies';
 import { draftPath, listPolicyDrafts, type PolicyDraft } from '@/services/policyDrafts';
-import { getRunStatistics } from '@/services/executions';
 import { filesystemDetailsPath, listTieringPolicies, type TieringPolicy } from '@/services/tiering';
 import { useInventory } from '@/services/useInventory';
+import './policies.css';
 
 const columns: ProColumns<TieringPolicy>[] = [
   {
@@ -56,6 +59,7 @@ const draftColumns: ProColumns<PolicyDraft>[] = [
 
 export default function Policies() {
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const filesystem = params.get('filesystem');
   const configuredOnly = !filesystem;
   const loadPolicies = useCallback((signal: AbortSignal) =>
@@ -63,14 +67,54 @@ export default function Policies() {
   const { state, refresh } = useInventory(loadPolicies);
   const { state: statState, refresh: refreshStats } = useInventory(getRunStatistics);
   const stats = statState.status === 'ready' ? statState.data : undefined;
+
+  function refreshAll() {
+    refresh();
+    refreshStats();
+  }
+
+  // 操作列：编辑、立即运行（或查看当前运行）内联，运行记录收进「更多」下拉。
+  // 「立即运行」保持 Button 语义与禁用条件，触发 PolicyExecutionActions 的确认弹窗。
   const actions: ProColumns<TieringPolicy> = {
     title: '操作',
     width: 175,
-    render: (_, row) => <Flex gap={12} align="center" wrap>
-      {row.editable && <Link to={policyEditPath(row.id)}>编辑</Link>}
-      <PolicyExecutionActions key={row.revision} {...row} onRefresh={() => { refresh(); refreshStats(); }} />
-    </Flex>,
+    render: (_, row) => {
+      const active = row.latestRun?.revision === row.revision && isActiveRun(row.latestRun?.state);
+      return (
+        <Flex gap={16} align="center" wrap>
+          {row.editable && <Link to={policyEditPath(row.id)}>编辑</Link>}
+          <PolicyExecutionActions
+            key={row.revision}
+            id={row.id}
+            revision={row.revision}
+            name={row.name}
+            enabled={row.enabled}
+            latestRun={row.latestRun}
+            onRefresh={refreshAll}
+            trigger={(openRun) => (row.enabled && active && row.latestRun
+              ? <Link to={runDetailsPath(row.latestRun.id)}>查看当前运行</Link>
+              : <Button
+                  type="link"
+                  className="rbh-table-action"
+                  disabled={!row.enabled}
+                  onClick={openRun}
+                >
+                  立即运行
+                </Button>)}
+          />
+          <ActionColumn
+            showNum={0}
+            actions={[{
+              key: 'history',
+              title: '运行记录',
+              handle: () => navigate(runHistoryPath(row.id)),
+            }]}
+          />
+        </Flex>
+      );
+    },
   };
+
   const [search, setSearch] = useState('');
   const [drafts] = useState(listPolicyDrafts);
   const [runState, setRunState] = useState('all');
@@ -105,31 +149,40 @@ export default function Policies() {
       title="分层策略"
       status={state.status}
       error={state.status === 'error' ? state.message : undefined}
-      refresh={() => { refresh(); refreshStats(); }}
+      refresh={refreshAll}
       headerContent={<FilesystemTiering filesystem={filesystem} onChange={changeFilesystem} />}
-      action={<Flex gap={12} align="center">
-        <Link to="/policies/preview">预览迁移</Link>
-        <Link to="/policies/new" className="ant-btn ant-btn-primary">新建策略</Link>
+      action={<Flex gap={12} align="center" wrap>
+        <Link className="rbh-header-link" to="/policies/preview">预览迁移</Link>
+        <Button type="primary" href="#/policies/new">新建策略</Button>
       </Flex>}
     >
-      <InventoryStatistics items={[
-        ['已保存策略', scopedRows.length],
-        ['已启用策略', scopedRows.filter(({ enabled }) => enabled).length],
-        ...(filesystem ? [] : [['本地草稿', drafts.length] satisfies [string, number]]),
-        ['全局活动执行', stats ? stats.queued + stats.running + stats.paused + stats.awaitingApproval : '—'],
-        ['近 24 小时全局完成对象', stats?.completedLastDay ?? '—'],
-      ]} />
-      <div className="console-table">
-        <div className="console-controls">
-          <Input
-            className="console-search"
-            aria-label="搜索策略"
-            type="search"
-            prefix={<SearchOutlined />}
-            placeholder="搜索名称、ID、文件系统或池"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
+      <div className="rbh-policies-stats">
+        <InventoryStatistics items={[
+          ['已保存策略', scopedRows.length],
+          ['已启用策略', scopedRows.filter(({ enabled }) => enabled).length],
+          ...(filesystem ? [] : [['本地草稿', drafts.length] satisfies [string, number]]),
+          ['全局活动执行', stats ? stats.queued + stats.running + stats.paused + stats.awaitingApproval : '—'],
+          ['近 24 小时全局完成对象', stats?.completedLastDay ?? '—'],
+        ]} />
+      </div>
+
+      <Flex
+        className="rbh-toolbar rbh-policies-toolbar"
+        align="center"
+        justify="space-between"
+        gap={12}
+        wrap
+      >
+        <Input
+          className="rbh-policies-search"
+          aria-label="搜索策略"
+          type="search"
+          prefix={<SearchOutlined aria-hidden />}
+          placeholder="搜索名称、ID、文件系统或池"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+        />
+        <Flex align="center" gap={8} wrap>
           <Select
             aria-label="策略启用状态"
             value={enabled}
@@ -166,28 +219,42 @@ export default function Policies() {
             重置筛选
           </Button>
           {policyId && <Tag>策略 ID {policyId}</Tag>}
-        </div>
-        {(enabled !== 'draft' && (rows.length > 0 || !visibleDrafts.length)) && <ProTable
-          columns={[...columns, actions]}
-          dataSource={rows}
-          rowKey="id"
-          search={false}
-          toolBarRender={false}
-          pagination={rows.length > 10 ? { defaultPageSize: 10 } : false}
-          scroll={{ x: 1130 }}
-          locale={{
-            emptyText: <Empty className="console-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description={
-              allRows.length ? '没有符合筛选条件的策略' : '暂无分层策略'
-            } />,
-          }}
-        />}
-        {(visibleDrafts.length > 0 || enabled === 'draft') && <ProTable
-          columns={draftColumns} dataSource={visibleDrafts} rowKey={draftPath}
-          search={false} toolBarRender={false} pagination={visibleDrafts.length > 10 ? { defaultPageSize: 10 } : false}
-          scroll={{ x: 720 }}
-          locale={{ emptyText: <Empty className="console-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无符合条件的本地草稿" /> }}
-        />}
-      </div>
+        </Flex>
+      </Flex>
+
+      {enabled !== 'draft' && (rows.length > 0 || !visibleDrafts.length) && (
+        <Card className="rbh-card rbh-table-card" title="策略列表">
+          <ProTable
+            columns={[...columns, actions]}
+            dataSource={rows}
+            rowKey="id"
+            search={false}
+            toolBarRender={false}
+            pagination={rows.length > 10 ? { defaultPageSize: 10 } : false}
+            scroll={{ x: 1130 }}
+            locale={{
+              emptyText: <NoData description={
+                allRows.length ? '没有符合筛选条件的策略' : '暂无分层策略'
+              } />,
+            }}
+          />
+        </Card>
+      )}
+
+      {(visibleDrafts.length > 0 || enabled === 'draft') && (
+        <Card className="rbh-card rbh-table-card" title="本地草稿">
+          <ProTable
+            columns={draftColumns}
+            dataSource={visibleDrafts}
+            rowKey={draftPath}
+            search={false}
+            toolBarRender={false}
+            pagination={visibleDrafts.length > 10 ? { defaultPageSize: 10 } : false}
+            scroll={{ x: 720 }}
+            locale={{ emptyText: <NoData description="暂无符合条件的本地草稿" /> }}
+          />
+        </Card>
+      )}
     </InventoryPage>
   );
 }

@@ -159,3 +159,17 @@
   flex: 1 1 auto;
   min-height: 0;
 }
+
+/* 页头文字型操作：与 44px 刷新按钮等高对齐，主色、悬停显示下划线。 */
+.rbh-page .ant-page-header-heading-extra .rbh-header-link {
+  display: inline-flex;
+  align-items: center;
+  height: 44px;
+  color: var(--rbh-color-primary);
+  font-weight: 500;
+}
+
+.rbh-page .ant-page-header-heading-extra .rbh-header-link:hover {
+  color: var(--rbh-color-primary);
+  text-decoration: underline;
+}

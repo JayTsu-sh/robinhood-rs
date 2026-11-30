@@ -1,6 +1,7 @@
 import { Link, useNavigate } from '@umijs/max';
 import { Alert, Button, Flex, Input, Modal, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { runDetailsPath, type LatestRun } from '@/services/executions';
 import { requestPolicyRun, setPolicyEnabled, writeError, writerTransportAllowed } from '@/services/policies';
 import { requestError } from '@/services/useInventory';
@@ -17,10 +18,12 @@ interface Props {
   latestRun?: LatestRun;
   showToggle?: boolean;
   onRefresh: () => void;
+  /** 自定义触发入口：传入后组件只保留确认弹窗，入口由调用方渲染 */
+  trigger?: (openRun: () => void) => ReactNode;
 }
 
 export default function PolicyExecutionActions(
-  { id, revision, name, enabled, latestRun, showToggle, onRefresh }: Props,
+  { id, revision, name, enabled, latestRun, showToggle, onRefresh, trigger }: Props,
 ) {
   const [action, setAction] = useState<Action>();
   const [saving, setSaving] = useState(false);
@@ -99,13 +102,15 @@ export default function PolicyExecutionActions(
 
   return (
     <Flex gap={12} align="center" wrap>
-      {showToggle && <Button onClick={() => setAction(enabled ? 'disable' : 'enable')}>
-        {enabled ? labels.disable : labels.enable}
-      </Button>}
-      {enabled && active
-        ? <Link to={runDetailsPath(latestRun.id)}>查看当前运行</Link>
-        : <Button type={showToggle ? 'default' : 'link'} style={showToggle ? undefined : { padding: 0 }}
-            disabled={!enabled} onClick={() => setAction('run')}>{labels.run}</Button>}
+      {trigger ? trigger(() => setAction('run')) : <>
+        {showToggle && <Button onClick={() => setAction(enabled ? 'disable' : 'enable')}>
+          {enabled ? labels.disable : labels.enable}
+        </Button>}
+        {enabled && active
+          ? <Link to={runDetailsPath(latestRun.id)}>查看当前运行</Link>
+          : <Button type={showToggle ? 'default' : 'link'} style={showToggle ? undefined : { padding: 0 }}
+              disabled={!enabled} onClick={() => setAction('run')}>{labels.run}</Button>}
+      </>}
       <Modal title={action && labels[action]} open={action !== undefined} onCancel={close} onOk={submit}
         okText={action && labels[action]} cancelText="取消" confirmLoading={saving}
         closable={!saving} keyboard={!saving} maskClosable={false} cancelButtonProps={{ disabled: saving }}

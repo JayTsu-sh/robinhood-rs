@@ -27,7 +27,7 @@ export default function FilesystemTiering({ filesystem, onChange }: Props) {
   const snapshotError = state.status === 'error' ? state.message : state.status === 'ready' ? state.refreshError : undefined;
 
   return (
-    <Card size="small" title="文件系统分层配置" style={{ marginBottom: 16 }}>
+    <Card className="rbh-card" title="文件系统分层配置">
       <Flex vertical gap={12}>
         <Flex gap={12} align="center" wrap>
           <Typography.Text>文件系统</Typography.Text>
