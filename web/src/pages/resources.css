@@ -116,16 +116,7 @@
   outline-offset: 2px;
 }
 
-/* ---------------- 表格卡片标题 ---------------- */
-.lustre-table-title {
-  margin: 0;
-  color: var(--rbh-text-color);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 22px;
-}
-
-/* 表头里的「清除筛选」：与标题同高、无按钮内边距 */
+/* 表头里的「清除筛选」：无按钮内边距 */
 .lustre-filter-clear.ant-btn {
   height: 22px;
   padding: 0;

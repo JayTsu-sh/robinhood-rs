@@ -311,9 +311,9 @@
   padding: 32px 16px;
 }
 
-/* ProTable 工具栏：默认上下各 16px，只保留下边距以贴合列表间距。 */
+/* LISA 参考：toolbar 与表格间距收紧到 10px，不留标题占位的空白。 */
 .rbh-table-panel .ant-pro-table-list-toolbar-container {
-  padding: 0 0 16px;
+  padding: 0 0 10px;
 }
 
 /* 工具栏末位的刷新按钮：32×32、6px 圆角（对齐 LISA 任务列表）。 */

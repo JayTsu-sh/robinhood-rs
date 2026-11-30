@@ -103,7 +103,7 @@ function Overview({ resource, now, mountError }: { resource: FilesystemResource;
       <Card className="rbh-card resource-overview-wide" title={<SectionHeading>容量摘要</SectionHeading>}>
         <CapacityStatus capacity={capacity} now={now} />
         {/* 与列表、OST、MDT 共用同一格式化与配色，概览不再并排四格。 */}
-        <CapacityBar variant="full" label="文件系统容量使用率" className="resource-capacity-summary"
+        <CapacityBar label="文件系统容量使用率" className="resource-capacity-summary"
           sample={capacity.sample ? {
             total: capacity.sample.totalBytes,
             used: capacity.sample.usedBytes,

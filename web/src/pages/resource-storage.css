@@ -24,39 +24,11 @@
   overflow-wrap: anywhere;
 }
 
-.storage-capacity {
-  display: grid;
-  gap: 4px;
-  max-inline-size: 460px;
-  font-variant-numeric: tabular-nums;
-}
-
-.storage-capacity-total,
-.storage-capacity-values,
 .storage-ost-filter {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 10px;
-}
-
-.storage-capacity-total {
-  justify-content: space-between;
-}
-
-.storage-capacity-track {
-  display: flex;
-  block-size: 6px;
-  overflow: hidden;
-  border-radius: 3px;
-}
-
-.storage-capacity-values i {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  margin-inline-end: 4px;
-  border-radius: 2px;
 }
 
 .storage-ost-heading {
@@ -75,7 +47,7 @@
   min-width: 0;
 }
 
-/* 390 窄屏：表格改百分比列宽，容量文字换行但数字不被截断，抽屉内不横向滚动。 */
+/* 390 窄屏：表格改百分比列宽，容量单元格保持两行，抽屉内不横向滚动。 */
 @media (max-width: 575px) {
   .storage-pool-table .ant-table table,
   .storage-ost-table .ant-table table,
@@ -102,14 +74,6 @@
     padding: 6px 4px;
   }
 
-  .resource-storage .rbh-capacity-text {
-    gap: 0;
-  }
-
-  .resource-storage .rbh-capacity-text > span {
-    white-space: normal;
-  }
-
   /* antd Tag 默认 nowrap，「inode 用量采集失败」这类长标签会撑破采集状态列。 */
   .resource-storage .ant-tag {
     white-space: normal;
@@ -117,9 +81,5 @@
 
   .resource-storage .console-status-reason {
     overflow-wrap: anywhere;
-  }
-
-  .storage-capacity-total {
-    justify-content: flex-start;
   }
 }

@@ -124,7 +124,7 @@ function resourceColumns(
         const { capacity } = resource;
         const sample = capacity.sample;
         return <>
-          <CapacityBar variant="compact" sample={sample ? {
+          <CapacityBar sample={sample ? {
             total: sample.totalBytes,
             used: sample.usedBytes,
             available: sample.availableBytes,
@@ -359,21 +359,20 @@ export default function Resources() {
             rowKey="key"
             search={false}
             options={false}
-            headerTitle={(
+            headerTitle={management?.canCreateMount || healthFilter ? (
               <Flex align="center" gap={12} wrap className="lustre-table-heading">
-                {/* LISA 惯例：创建按钮是工具栏行最左元素，标题紧随其后（12px），刷新留在最右。 */}
+                {/* LISA 列表：表格上方不放小节标题，工具栏左组只保留创建入口与筛选清除。 */}
                 {management?.canCreateMount && (
                   <ResourceManagement key="add" clusterNames={clusterNames}
                     onRefresh={refreshResources} presentation="drawer" />
                 )}
-                <h2 className="lustre-table-title">文件系统列表</h2>
                 {healthFilter && (
                   <Button type="link" className="lustre-filter-clear" onClick={() => navigate('/resources')}>
                     清除筛选
                   </Button>
                 )}
               </Flex>
-            )}
+            ) : undefined}
             toolBarRender={() => [
               <Button key="refresh" className="rbh-table-refresh" type="default" aria-label="刷新"
                 icon={<RedoOutlined aria-hidden />} loading={refreshing} onClick={refreshResources} />,

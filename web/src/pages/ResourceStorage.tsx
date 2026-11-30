@@ -1,8 +1,6 @@
 import { Button, Empty, Table, Typography, type TableColumnsType } from 'antd';
 import { useState, type ReactNode } from 'react';
-import CapacityBar, {
-  capacityTone, formatCapacityBytes, formatCapacityRatio,
-} from '@/components/CapacityBar';
+import CapacityBar from '@/components/CapacityBar';
 import { CapacityStatus } from '@/components/ResourceStatus';
 import { Reason } from '@/services/resourceHealth';
 import type { Capacity, FilesystemResource, MdtResource, PoolResource } from '@/services/tiering';
@@ -12,39 +10,6 @@ interface OstRow {
   index: number;
   capacity?: Capacity;
   pools: string[];
-}
-
-function PoolCapacity({ sample }: { sample: Capacity['sample'] }) {
-  if (!sample) return <span className="rbh-capacity-empty">--</span>;
-  const { totalBytes, usedBytes, availableBytes, usedRatio } = sample;
-  const otherBytes = Math.max(0, totalBytes - usedBytes - availableBytes);
-  // 与列表 / OST / MDT 共用格式化与阈值色，避免存储池容量出现第二套口径。
-  const segments = [
-    { label: '已用', bytes: usedBytes, className: `rbh-capacity-seg-${capacityTone(usedRatio)}` },
-    { label: '可用', bytes: availableBytes, className: 'rbh-capacity-seg-available' },
-    { label: '不可用', bytes: otherBytes, className: 'rbh-capacity-seg-unavailable' },
-  ];
-  return (
-    <div className="storage-capacity">
-      <div className="storage-capacity-total">
-        <strong>{formatCapacityRatio(usedRatio)}</strong>
-        <span>总量 {formatCapacityBytes(totalBytes)}</span>
-      </div>
-      <div className="rbh-capacity-track storage-capacity-track" aria-hidden="true">
-        {segments.map(({ label, bytes, className }) => bytes > 0 && (
-          <span key={label} className={`rbh-capacity-seg ${className}`}
-            style={{ flexBasis: `${totalBytes > 0 ? bytes / totalBytes * 100 : 0}%` }} />
-        ))}
-      </div>
-      <div className="storage-capacity-values">
-        {segments.filter(({ label, bytes }) => label !== '不可用' || bytes > 0).map(({ label, bytes, className }) => (
-          <span key={label}>
-            <i aria-hidden="true" className={className} />{label} {formatCapacityBytes(bytes)}
-          </span>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 function StorageTableScroll({ label, children }: { label: string; children: ReactNode }) {
@@ -88,7 +53,19 @@ export default function ResourceStorage({ resource, now }: {
           {ostIndices.length} 个
         </Button>,
     },
-    { title: '容量', render: (_, { capacity }) => <PoolCapacity sample={capacity?.sample ?? null} /> },
+    {
+      title: '容量使用',
+      // 与列表 / OST / MDT 共用同一容量条组件与格式化，避免存储池出现第二套口径。
+      render: (_, { capacity }) => {
+        const sample = capacity?.sample;
+        return <CapacityBar label="存储池容量使用率" sample={sample ? {
+          total: sample.totalBytes,
+          used: sample.usedBytes,
+          available: sample.availableBytes,
+          ratio: sample.usedRatio,
+        } : null} />;
+      },
+    },
     {
       title: '最近成功采集', width: 228,
       render: (_, { capacity }) => (
@@ -125,7 +102,7 @@ export default function ResourceStorage({ resource, now }: {
       },
       render: (_, { capacity }) => {
         const sample = capacity?.sample;
-        return <CapacityBar variant="full" label="OST 容量使用率" sample={sample ? {
+        return <CapacityBar label="OST 容量使用率" sample={sample ? {
           total: sample.totalBytes,
           used: sample.usedBytes,
           available: sample.availableBytes,
@@ -161,7 +138,7 @@ export default function ResourceStorage({ resource, now }: {
       },
       render: (_, { inodes }) => {
         const sample = inodes.sample;
-        return <CapacityBar variant="full" unit="count" label="MDT inode 使用率" sample={sample ? {
+        return <CapacityBar unit="count" label="MDT inode 使用率" sample={sample ? {
           total: sample.totalInodes,
           used: sample.usedInodes,
           available: sample.availableInodes,
