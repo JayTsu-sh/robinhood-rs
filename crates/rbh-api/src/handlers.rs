@@ -362,7 +362,8 @@ async fn delete_policy(
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     writers.authorize(&headers)?;
-    state.policy_store.delete_policy(id).await?;
+    let expected_revision = expected_policy_revision(&headers)?;
+    state.policy_store.delete_policy(id, expected_revision).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

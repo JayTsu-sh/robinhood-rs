@@ -68,7 +68,7 @@ export default function Policies() {
     width: 175,
     render: (_, row) => <Flex gap={12} align="center" wrap>
       {row.editable && <Link to={policyEditPath(row.id)}>编辑</Link>}
-      <PolicyExecutionActions key={row.revision} {...row} onRefresh={() => { refresh(); refreshStats(); }} />
+      <PolicyExecutionActions key={row.revision} {...row} showDelete onRefresh={() => { refresh(); refreshStats(); }} />
     </Flex>,
   };
   const [search, setSearch] = useState('');

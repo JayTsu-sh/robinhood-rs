@@ -118,17 +118,18 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   } }));
   let status = 200;
   let revision = 7;
-  let seen = true;
+  let retired = false;
+  let active = true;
   await page.route('**/api/policies?configuredOnly=true&includeLatestRun=true', (route) =>
     route.fulfill({
       status,
-      json: status !== 200 ? { error: '数据库不可用' } : seen ? [
+      json: status !== 200 ? { error: '数据库不可用' } : retired ? [] : [
         {
           id: 42,
           revision,
           idExact: '42',
           revisionExact: String(revision),
-          latestRun: { id: '501', revision: '6', state: 'running', startedAt: '2026-11-28T06:15:00Z' },
+          latestRun: { id: '501', revision: '6', state: active ? 'running' : 'finished', startedAt: '2026-11-28T06:15:00Z' },
           definition: {
             metadata: { name: '按访问时间降温' },
             spec: {
@@ -157,7 +158,7 @@ test('policies show saved values and distinguish empty, filtered, and failed req
             },
           },
         },
-      ] : [],
+      ],
     }),
   );
   await page.goto('/console/#/policies');
@@ -169,6 +170,8 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await expect(row).toContainText('已停用');
   await expect(row).toContainText('派发中');
   await expect(row.getByRole('link', { name: '#501' })).toHaveAttribute('href', '#/runs/501');
+  const deleteButton = row.getByRole('button', { name: '删除策略' });
+  await expect(deleteButton).toBeDisabled();
   await expect(page.getByText('原生归档')).toHaveCount(0);
   const runState = page.getByRole('combobox', { name: '当前或最近运行状态' });
   await runState.press('ArrowDown');
@@ -186,8 +189,35 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await page.getByRole('button', { name: '刷新' }).click();
   await expect(page.getByRole('alert')).toContainText('数据库不可用');
   status = 200;
-  seen = false;
+  active = false;
   await page.getByRole('button', { name: '重试' }).click();
+  let pendingOperation = true;
+  await page.route('**/api/policies/42', (route) => {
+    const request = route.request();
+    expect(request.method()).toBe('DELETE');
+    expect(request.headers()['if-match']).toBe('"8"');
+    if (!request.headers().authorization) return route.fulfill({ status: 401, json: { error: '需要令牌' } });
+    expect(request.headers().authorization).toBe('Bearer test-writer');
+    if (pendingOperation) return route.fulfill({ status: 409, json: { activeRunIdExact: '501' } });
+    retired = true;
+    return route.fulfill({ status: 204 });
+  });
+  const dialog = page.getByRole('dialog', { name: '删除策略' });
+  const confirm = dialog.getByRole('button', { name: '删除策略' });
+  const submitWithToken = async () => {
+    await deleteButton.click();
+    await expect(dialog).toContainText('按访问时间降温');
+    await confirm.click();
+    await dialog.getByLabel('策略写入令牌').fill('test-writer');
+    await confirm.click();
+  };
+  await submitWithToken();
+  await expect(dialog).toContainText('策略有活动执行或待核对操作');
+  await expect(dialog.getByRole('link', { name: '查看执行记录' })).toHaveAttribute('href', '#/runs/501');
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole('button', { name: '取消' }).click();
+  pendingOperation = false;
+  await submitWithToken();
   await expect(page.getByText('暂无分层策略')).toBeVisible();
 });
 
