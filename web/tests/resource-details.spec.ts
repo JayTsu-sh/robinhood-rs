@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Capacity, FilesystemResource } from '../src/services/tiering';
-import { pageTitle } from './page-title';
+import { drawerTitle } from './page-title';
 import { controlResourceEvents } from './resource-events';
 
 test('creates a Lustre mount even when a background read fails during editing', async ({ page }) => {
@@ -124,13 +124,15 @@ test('shows a restored mount and shares managed removal between the list and det
   await expect(dialog).toBeHidden();
   expect(submitted).toBe(0);
 
-  // Carry the list filter into details and return to it after successful removal.
+  // `/resources/detail` now renders the list with the detail drawer on top, carrying the list filter.
   await page.goto('/console/#/resources/detail?filesystem=restored-fs&health=abnormal');
-  await expect(pageTitle(page, name)).toBeVisible();
+  const detail = drawerTitle(page, name);
+  await expect(detail).toBeVisible();
+  await expect(page).toHaveURL(/#\/resources\/detail\?filesystem=restored-fs&health=abnormal$/);
   await expect(page.getByRole('button', { name: '卸载', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '设置自动恢复', exact: true })).toHaveCount(0);
   blocked = false;
-  await page.getByRole('button', { name: label, exact: true }).click();
+  await detail.getByRole('button', { name: label, exact: true }).click();
   const confirm = dialog.getByRole('button', { name: /卸载并移除$/ });
   await expect(confirm).toBeEnabled();
   blocked = true;
@@ -197,8 +199,14 @@ test('filters whole clusters, retains the filter on return, and retries the fail
   await row.getByRole('button', { name: '挂载异常' }).press('Enter');
   await expect(page.getByText('连接超时', { exact: true })).toBeVisible();
   await row.getByRole('link', { name: longName }).press('Enter');
-  await page.getByRole('tab', { name: '挂载信息' }).click();
-  await page.getByRole('link', { name: '返回 Lustre 集群列表' }).click();
+  const detail = drawerTitle(page, longName);
+  await expect(detail).toBeVisible();
+  await expect(page).toHaveURL(/#\/resources\/detail\?filesystem=first&health=abnormal$/);
+  await detail.getByRole('tab', { name: '挂载信息' }).click();
+  await expect(page).toHaveURL(/#\/resources\/detail\?filesystem=first&health=abnormal&tab=mount$/);
+  await detail.getByRole('button', { name: '关闭抽屉' }).click();
+  await expect(detail).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/resources\?health=abnormal$/);
   await expect(abnormal).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('row').filter({ hasText: name })).toHaveCount(2);
   await row.getByRole('button', { name: '重试挂载' }).click();
@@ -323,7 +331,8 @@ test('updates the open resource on notification and follows an associated policy
 
   await page.goto('/console/#/resources/detail?filesystem=lab-a&tab=storage');
   await page.reload();
-  await expect(pageTitle(page, 'lab-a')).toBeVisible();
+  const detail = drawerTitle(page, 'lab-a');
+  await expect(detail).toBeVisible();
   const poolTable = page.getByRole('region', { name: '存储池容量' });
   const pool = (name: string) => poolTable.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }) });
   await expect(poolTable.getByRole('columnheader')).toHaveText(['池名称', 'OST 数量', '容量', '最近成功采集']);
@@ -378,7 +387,8 @@ test('updates the open resource on notification and follows an associated policy
   await expect(ostTable.getByRole('row').nth(1).getByRole('cell').nth(5)).toHaveText('50%');
   await page.setViewportSize({ width: 1280, height: 850 });
 
-  await expect(page.getByRole('button', { name: '刷新', exact: true })).toHaveCount(0);
+  // 抽屉本身没有刷新按钮（列表页的「刷新」不属于详情），详情只靠 SSE 与打开时读取。
+  await expect(detail.getByRole('button', { name: '刷新', exact: true })).toHaveCount(0);
   const previousReads = detailRequests;
   const mountsRead = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/filesystems/management');
   newerSnapshot = true;
@@ -394,12 +404,14 @@ test('updates the open resource on notification and follows an associated policy
   await expect(pool('cold')).toContainText('OST 查询失败');
   await expect(pool('cold')).toContainText('1 KiB');
   await expect(ost('OST000b').getByRole('cell').nth(1)).toHaveText('未加入存储池');
-  expect(listRequests).toBe(0);
+  // 抽屉化后详情路由渲染「列表 + 抽屉」：列表页始终加载并被页面级 SSE 刷新，
+  // 所以这里只要求列表确实请求过；详情刷新次数仍由 detailRequests 精确约束。
+  expect(listRequests).toBeGreaterThan(0);
   expect(detailRequests).toBe(previousReads + 1);
   await expect(page.getByRole('tab', { name: '存储池' })).toHaveAttribute('aria-selected', 'true');
 
   await page.getByRole('tab', { name: '挂载信息' }).click();
-  await expect(page.getByText('/mnt/lab', { exact: true })).toBeVisible();
+  await expect(detail.getByText('/mnt/lab', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '复制挂载路径' })).toBeVisible();
   await expect(page.getByText('10.1.2.3@tcp:/lustre')).toBeVisible();
   await expect(page.getByText('读写挂载')).toBeVisible();
@@ -441,7 +453,7 @@ test('updates the open resource on notification and follows an associated policy
   await expect(row('lab-b')).toContainText('异常');
   await expect(page.getByRole('combobox', { name: '分层可用性' })).toHaveCount(0);
   await row('lab-b').getByRole('link', { name: '详情' }).click();
-  await expect(pageTitle(page, 'lab-b')).toBeVisible();
+  await expect(drawerTitle(page, 'lab-b')).toBeVisible();
   removed = true;
   await send('management', 'lab-b');
   await expect(page.getByText('Lustre 文件系统未注册', { exact: true })).toBeVisible();

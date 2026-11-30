@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { FilesystemResource } from '../src/services/tiering';
-import { pageTitle } from './page-title';
+import { drawerTitle, pageTitle } from './page-title';
 import { controlResourceEvents } from './resource-events';
 
 test('sidebar groups Lustre resources above data tiering without collapsing', async ({ page }) => {
@@ -116,8 +116,10 @@ test('the daemon serves the compiled console and its real read APIs', { tag: '@d
     }
     await page.getByRole('tab', { name: '挂载信息' }).click();
     await page.reload();
-    await expect(pageTitle(page, name)).toBeVisible();
-    await expect(page.getByText(mounted.mount?.source ?? '未取得', { exact: true })).toBeVisible();
+    const drawer = drawerTitle(page, name);
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByRole('tab', { name: '挂载信息' })).toHaveAttribute('aria-selected', 'true');
+    await expect(drawer.getByText(mounted.mount?.source ?? '未取得', { exact: true })).toBeVisible();
   }
 });
 

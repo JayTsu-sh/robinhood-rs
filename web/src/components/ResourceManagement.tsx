@@ -46,11 +46,13 @@ interface Props {
   tierOnly?: boolean;
   /** 展示形态：默认弹窗；drawer 用 680px 右滑抽屉承载登记表单 */
   presentation?: 'modal' | 'drawer';
+  /** 仅「编辑名称」改用 680 右滑抽屉（嵌套在详情抽屉之上），挂载/重试挂载仍走中弹 */
+  renameDrawer?: boolean;
   onRefresh: () => void;
 }
 
 export default function ResourceManagement({
-  resource, pools = [], mounted, clusterNames = [], retryOnly, tierOnly, presentation = 'modal', onRefresh,
+  resource, pools = [], mounted, clusterNames = [], retryOnly, tierOnly, presentation = 'modal', renameDrawer, onRefresh,
 }: Props) {
   const [form] = Form.useForm<Values>();
   const [action, setAction] = useState<Action>();
@@ -65,6 +67,8 @@ export default function ResourceManagement({
     ? '加入已有集群' : '创建新集群');
   const retryMount = retryOnly || !!resource?.lastMountError;
   const actionLabel = action === 'mount' && retryMount ? '重试挂载' : action && labels[action];
+  // 重命名是「表单」类操作，可在详情抽屉内改用 680 右滑抽屉；其它操作保持中弹。
+  const drawerMode = presentation === 'drawer' || (renameDrawer === true && action === 'rename');
   useEffect(() => () => pending.current?.abort(), []);
 
   function open(value: Action) {
@@ -205,7 +209,7 @@ export default function ResourceManagement({
         {resource.owner === 'daemon' && !mounted &&
           <Button onClick={() => open('mount')}>{retryMount ? '重试挂载' : labels.mount}</Button>}
       </Space> : <Button type="primary" icon={<PlusOutlined aria-hidden />} onClick={() => open('add')}>{labels.add}</Button>}
-      {presentation === 'drawer' ? (
+      {drawerMode ? (
         <RightDrawerForm
           form={form}
           title={actionLabel}
@@ -218,8 +222,9 @@ export default function ResourceManagement({
           autoFocusFirstInput={false}
           onValuesChange={() => setNotice(undefined)}
           drawerProps={{
-            forceRender: true,
-            destroyOnHidden: false,
+            // 登记表单可以预渲染；嵌套在详情抽屉里的重命名抽屉按需挂载，避免与中弹共用同一 form。
+            forceRender: presentation === 'drawer',
+            destroyOnHidden: presentation !== 'drawer',
             keyboard: !operation,
             maskClosable: false,
             closable: !operation,

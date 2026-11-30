@@ -108,8 +108,10 @@
   padding-left: 18px;
 }
 
-/* 存储池分组标题（ResourceStorage 内的 h2）：沿用页面小标题口径 */
-.resource-detail .ant-typography.resource-subheading {
+/* 存储池分组标题（ResourceStorage 内的 h2）：沿用页面小标题口径。
+ * 详情页与详情抽屉（.resource-detail-body）共用同一选择器，避免抽屉内标题掉回默认字号。 */
+.resource-detail .ant-typography.resource-subheading,
+.resource-detail-body .ant-typography.resource-subheading {
   color: var(--rbh-text-color);
   font-size: 18px;
   font-weight: 600;

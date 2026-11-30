@@ -1,12 +1,13 @@
 import { RedoOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
-import { Link, useSearchParams } from '@umijs/max';
+import { Link, useNavigate, useSearchParams } from '@umijs/max';
 import { Alert, Button, Flex, Popover, Tag, type TablePaginationConfig } from 'antd';
 import { useState } from 'react';
 import ActionColumn, { type ActionColumnItem } from '@/components/Display/ActionColumn';
 import NoData from '@/components/Display/NoData';
 import FilesystemRemoval, { FilesystemRemovalButton } from '@/components/FilesystemRemoval';
 import InventoryPage from '@/components/InventoryPage';
+import ResourceDetailDrawer from '@/components/ResourceDetailDrawer';
 import ResourceManagement, { useResourceManagement } from '@/components/ResourceManagement';
 import { statisticIcon } from '@/components/Statistic';
 import {
@@ -205,8 +206,10 @@ export default function Resources() {
   const registrations = new Map(management?.resources.map((resource) => [resource.id, resource]));
   const now = useObservationClock();
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const filter = params.get('health');
   const healthFilter = filter === 'normal' || filter === 'abnormal' || filter === 'unassigned' ? filter : null;
+  const detailId = params.get('filesystem');
 
   const allRows: ClusterRow[] = (state.status === 'ready' ? state.data : []).map((snapshot) => {
     const registration = registrations.get(snapshot.id);
@@ -254,6 +257,25 @@ export default function Resources() {
   function refreshResources() {
     refresh();
     reloadManagement();
+  }
+
+  /**
+   * 关闭详情抽屉：回列表并保留 health 筛选（浏览器返回同样落在这里）。
+   *
+   * 「点击抽屉外关闭」与同一次点击触发的其它导航（如统计卡筛选）会先后执行，
+   * 所以这里以地址栏的最新 query 为准，避免旧闭包把刚设置的筛选覆盖掉。
+   */
+  function closeDetail() {
+    const hash = window.location.hash;
+    const next = new URLSearchParams(hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '');
+    next.delete('filesystem');
+    next.delete('tab');
+    navigate(`/resources${next.size ? `?${next}` : ''}`);
+  }
+
+  function removeDetail() {
+    refreshResources();
+    closeDetail();
   }
 
   return (
@@ -326,6 +348,7 @@ export default function Resources() {
       </InventoryPage>
       <FilesystemRemoval resource={removalTarget} resources={management?.resources}
         onClose={() => selectRemoval(undefined)} onRemoved={refreshResources} />
+      {detailId && <ResourceDetailDrawer id={detailId} onClose={closeDetail} onRemoved={removeDetail} />}
     </div>
   );
 }

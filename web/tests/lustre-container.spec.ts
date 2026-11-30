@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { pageTitle } from './page-title';
+import { drawerTitle } from './page-title';
 
 test.use({ actionTimeout: 8_000, navigationTimeout: 12_000 });
 const token = process.env.RBH_CONSOLE_LUSTRE_TEST_TOKEN;
@@ -37,9 +37,10 @@ test('creates and manages a real Lustre mount through the GUI', { tag: '@daemon'
   await confirm(add, '添加');
   const row = managedRow(page);
   await expect(row.getByRole('cell', { name: label, exact: true })).toBeVisible();
-  await row.getByRole('link', { name: filesystem, exact: true }).click();
-  await expect(pageTitle(page, filesystem!)).toBeVisible();
-  await expect(page.getByRole('button', { name: '卸载并移除', exact: true })).toBeVisible();
+  await row.getByRole('link', { name: label, exact: true }).click();
+  const detail = drawerTitle(page, label);
+  await expect(detail).toBeVisible();
+  await expect(detail.getByRole('button', { name: '卸载并移除', exact: true })).toBeVisible();
   await expect.poll(async () => {
     const collections = await (await request.get('/api/filesystems')).json();
     return collections.find((item: { id: string }) => item.id === id)?.tieringAvailable;
@@ -61,15 +62,18 @@ test('restores after container restart and removes the last cluster mount', { ta
   const row = managedRow(page);
   await expect(row).toContainText('已挂载');
   await expect(row.getByRole('cell', { name: label, exact: true })).toBeVisible();
-  await row.getByRole('link', { name: filesystem, exact: true }).click();
-  await page.getByRole('button', { name: '卸载并移除', exact: true }).click();
+  await row.getByRole('link', { name: label, exact: true }).click();
+  const detail = drawerTitle(page, label);
+  await expect(detail).toBeVisible();
+  await detail.getByRole('button', { name: '卸载并移除', exact: true }).click();
   const removal = page.getByRole('dialog', { name: '卸载并移除' });
   await expect(removal).toContainText(`/mnt/${id}`);
   await expect(removal).toContainText(label);
   await confirm(removal, '卸载并移除');
   await expect.poll(async () => (await (await request.get(api)).json()).resources
     .some((item: { id: string }) => item.id === id)).toBe(false);
-  await expect(pageTitle(page, 'Lustre 集群')).toBeVisible();
+  await expect(page).toHaveURL(/#\/resources$/);
+  await expect(detail).toHaveCount(0);
   await expect(row).toHaveCount(0);
 });
 
