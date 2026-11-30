@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{MySql, MySqlExecutor, QueryBuilder, Transaction, types::Json};
 
-use super::PolicyStore;
+use super::{ACTIVE_RUN_STATES, PolicyStore};
 use crate::{
     PolicyError,
     policy::{
@@ -224,12 +224,12 @@ impl PolicyStore {
             return Err(invalid("the policy is disabled"));
         }
         if expected_revision.is_some()
-            && let Some(existing) = sqlx::query_scalar(
+            && let Some(existing) = sqlx::query_scalar(&format!(
                 "SELECT r.id FROM policy_runs r WHERE r.policy_id = ? AND r.revision = ? AND (
-                   r.state IN ('queued','running','paused','awaiting_approval') OR EXISTS (
+                   r.state IN ({ACTIVE_RUN_STATES}) OR EXISTS (
                      SELECT 1 FROM policy_operations o WHERE o.run_id = r.id AND o.pending_migration_fs IS NOT NULL
                    )) ORDER BY r.state = 'running' DESC, r.id DESC LIMIT 1",
-            )
+            ))
             .bind(id)
             .bind(revision)
             .fetch_optional(&mut *tx)
@@ -420,15 +420,15 @@ impl PolicyStore {
 
     async fn enqueue_due_policies(&self) -> Result<(), PolicyError> {
         let mut tx = self.lock_configuration().await?;
-        let due: Vec<(u64, u64, Json<Value>)> = sqlx::query_as(
+        let due: Vec<(u64, u64, Json<Value>)> = sqlx::query_as(&format!(
             "SELECT p.id, p.revision, p.definition FROM policies p
              WHERE p.enabled AND p.next_run <= UTC_TIMESTAMP(6) AND NOT EXISTS (
                 SELECT 1 FROM policy_runs r WHERE r.policy_id = p.id AND r.revision = p.revision
-                AND (r.state IN ('queued','running','paused','awaiting_approval') OR EXISTS (
+                AND (r.state IN ({ACTIVE_RUN_STATES}) OR EXISTS (
                     SELECT 1 FROM policy_operations o WHERE o.run_id = r.id AND o.pending_migration_fs IS NOT NULL
                 )))
              ORDER BY p.next_run, p.id LIMIT 64 FOR UPDATE",
-        )
+        ))
         .fetch_all(&mut *tx)
         .await?;
         for (id, revision, definition) in due {

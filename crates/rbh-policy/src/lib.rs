@@ -30,7 +30,7 @@ pub enum PolicyError {
     NameConflict(String),
     #[error("policy {id} has advanced from revision {expected} to {current}")]
     RevisionConflict { id: u64, expected: u64, current: u64 },
-    #[error("policy already has an active run")]
+    #[error("policy has an active run or pending operations")]
     ActiveRun { id: u64 },
     #[error("the one-shot policy already has a run")]
     OneShotRun { id: u64 },

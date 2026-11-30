@@ -525,9 +525,10 @@ async fn managed_removal_blocks_disabled_policy_and_recovers_last_member_on_rest
         .assert_status(StatusCode::CREATED);
 
     let policy_name = format!("disabled-{id}");
-    sqlx::query("INSERT INTO policies (name, definition, enabled, revision) VALUES (?, ?, FALSE, 1)")
+    let policy = sqlx::query("INSERT INTO policies (name, definition, enabled, revision) VALUES (?, ?, FALSE, 2)")
         .bind(&policy_name)
         .bind(sqlx::types::Json(json!({
+            "metadata": {"name": policy_name},
             "spec": {
                 "target": {"filesystem": id},
                 "rules": {"onMatch": [{"action": {"params": {"sourcePool": "hot", "targetPool": "cold"}}}]}
@@ -535,7 +536,50 @@ async fn managed_removal_blocks_disabled_policy_and_recovers_last_member_on_rest
         })))
         .execute(entries.pool())
         .await
+        .unwrap()
+        .last_insert_id();
+    sqlx::query(
+        "INSERT INTO policy_revisions (policy_id, revision, definition)
+                 SELECT id, 1, definition FROM policies WHERE id = ?
+                 UNION ALL SELECT id, 2, definition FROM policies WHERE id = ?",
+    )
+    .bind(policy)
+    .bind(policy)
+    .execute(entries.pool())
+    .await
+    .unwrap();
+    let run = sqlx::query("INSERT INTO policy_runs (policy_id, revision, state) VALUES (?, 1, 'running')")
+        .bind(policy)
+        .execute(entries.pool())
+        .await
+        .unwrap()
+        .last_insert_id();
+    let mut policy_app = app.clone();
+    policy_app.policy_store = rbh_policy::PolicyStore::new(entries.pool().clone());
+    let anonymous_server = TestServer::new(crate::router(policy_app.clone())).unwrap();
+    let policy_server = crate::handlers::scoped_api_tests::policy_test_server(policy_app);
+    let policy_url = format!("/api/policies/{policy}");
+    let run_url = format!("/api/runs/{run}");
+    anonymous_server
+        .delete(&policy_url)
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    // Native pool migration holds this shared lock while waiting on Lustre.
+    let mut migration = entries.pool().begin().await.unwrap();
+    sqlx::query("SELECT revision FROM policies WHERE id = ? LOCK IN SHARE MODE")
+        .bind(policy)
+        .fetch_one(&mut *migration)
+        .await
         .unwrap();
+    let blocked_delete = timeout(Duration::from_secs(2), async {
+        policy_server.delete(&policy_url).await
+    })
+    .await
+    .expect("deletion must reject the active run without waiting for the policy row");
+    migration.rollback().await.unwrap();
+    blocked_delete.assert_status(StatusCode::CONFLICT);
+    assert_eq!(blocked_delete.json::<Value>()["activeRunIdExact"], run.to_string());
+    assert_eq!(policy_server.get(&run_url).await.json::<Value>()["state"], "running");
 
     let removal = json!({"action":"unmount_and_remove"});
     let route = format!("{endpoint}/{id}");
@@ -557,11 +601,48 @@ async fn managed_removal_blocks_disabled_policy_and_recovers_last_member_on_rest
     );
     let view = server.get(endpoint).await.json::<Value>();
     assert_eq!(view["resources"].as_array().unwrap().len(), 2);
-    sqlx::query("DELETE FROM policies WHERE name = ?")
-        .bind(policy_name)
+    sqlx::query("UPDATE policy_runs SET state = 'finished' WHERE id = ?")
+        .bind(run)
         .execute(entries.pool())
         .await
         .unwrap();
+    let operation = sqlx::query(
+        "INSERT INTO policy_operations (run_id, filesystem, fid, action, state, size)
+         VALUES (?, ?, ?, 'lustre.pool_migrate', 'submitted', 1)",
+    )
+    .bind(run)
+    .bind(&id)
+    .bind([0_u8; 16].as_slice())
+    .execute(entries.pool())
+    .await
+    .unwrap()
+    .last_insert_id();
+    let pending_delete = policy_server.delete(&policy_url).await;
+    pending_delete.assert_status(StatusCode::CONFLICT);
+    assert_eq!(pending_delete.json::<Value>()["activeRunIdExact"], run.to_string());
+    sqlx::query("UPDATE policy_operations SET state = 'completed' WHERE id = ?")
+        .bind(operation)
+        .execute(entries.pool())
+        .await
+        .unwrap();
+    policy_server
+        .delete(&policy_url)
+        .add_header("If-Match", "\"1\"")
+        .await
+        .assert_status(StatusCode::CONFLICT);
+    policy_server
+        .delete(&policy_url)
+        .add_header("If-Match", "\"2\"")
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    policy_server
+        .get(&policy_url)
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+    let history = policy_server.get(&run_url).await.json::<Value>();
+    assert_eq!(history["state"], "finished");
+    assert_eq!(history["policyName"], policy_name);
+    assert_eq!(server.get(&route).await.json::<Value>()["reasons"], json!([]));
 
     server
         .post(&route)

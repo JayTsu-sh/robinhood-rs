@@ -95,6 +95,7 @@ const POLICY_REVISION_FIELDS: &str = "r.policy_id AS id, r.revision, r.definitio
     CAST(r.policy_id AS CHAR) AS id_exact, CAST(r.revision AS CHAR) AS revision_exact";
 
 const POLICY_HEAD_REVISION: &str = "SELECT revision FROM policies WHERE id = ? AND name IS NOT NULL";
+const ACTIVE_RUN_STATES: &str = "'queued','running','paused','awaiting_approval'";
 
 fn check_policy_revision(id: u64, expected: Option<u64>, current: Option<u64>) -> Result<u64, PolicyError> {
     let current = current.ok_or(PolicyError::NotFound(id))?;
@@ -436,18 +437,32 @@ impl PolicyStore {
     }
 
     #[tracing::instrument(skip(self))]
-    pub async fn delete_policy(&self, id: u64) -> Result<(), PolicyError> {
+    pub async fn delete_policy(&self, id: u64, expected_revision: Option<u64>) -> Result<(), PolicyError> {
+        // Enqueueing takes the same lock. An idle policy cannot gain work before retirement.
         let mut tx = self.lock_configuration().await?;
-        let result = sqlx::query(
-            "UPDATE policies SET name = NULL, enabled = FALSE, next_run = NULL
-             WHERE id = ? AND name IS NOT NULL",
-        )
+        // Check activity before attempting a write lock on a policy used by a worker.
+        let revision = sqlx::query_scalar(POLICY_HEAD_REVISION)
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        check_policy_revision(id, expected_revision, revision)?;
+        // Earlier revisions can still have runs or operations in flight after a policy edit.
+        let blocking_run = sqlx::query_scalar(&format!(
+            "SELECT r.id FROM policy_runs r WHERE r.policy_id = ? AND (
+               r.state IN ({ACTIVE_RUN_STATES}) OR EXISTS (
+                 SELECT 1 FROM policy_operations o WHERE o.run_id = r.id AND o.pending_fid IS NOT NULL
+               )) ORDER BY r.state = 'running' DESC, r.id DESC LIMIT 1",
+        ))
         .bind(id)
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await?;
-        if result.rows_affected() == 0 {
-            return Err(PolicyError::NotFound(id));
+        if let Some(run_id) = blocking_run {
+            return Err(PolicyError::ActiveRun { id: run_id });
         }
+        sqlx::query("UPDATE policies SET name = NULL, enabled = FALSE, next_run = NULL WHERE id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(())
     }
