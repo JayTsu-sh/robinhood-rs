@@ -20,26 +20,35 @@
   flex: 1 1 auto;
 }
 
-/* ---------------- 3 个彩色指标卡（按钮语义，颜色走设计令牌） ---------------- */
+/* ---------------- 3 个指标项：LISA 内联统计条（按钮语义，颜色走设计令牌） ---------------- */
+/*
+ * 视觉对齐 LISA 任务列表页头统计：无卡片/边框/圆角，数字 20px 在上、
+ * 标签 14px 在下，每项左侧 1px 竖线，整块底部一条分隔线。
+ * 这仍是可点击的筛选按钮，故保留 hover/active/focus-visible 反馈与各自的语义色。
+ */
 .lustre-metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
+  display: flex;
+  margin: 0;
+  padding: 0 0 24px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.1);
 }
 
 .lustre-metric {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
   min-width: 0;
-  padding: 14px 16px;
-  border: 1px solid var(--lustre-line);
-  border-radius: var(--rbh-radius);
-  background: #fff;
+  padding: 0 0 0 10px;
+  border: 0;
+  border-left: 1px solid var(--lustre-line);
+  border-radius: 0;
+  background: transparent;
   text-align: start;
   font: inherit;
   cursor: pointer;
-  transition: border-color 0.2s ease;
 }
 
-/* 变体色分两层：accent 用于边框/描边/强调块，text 用于白底上的可读文字（WCAG AA）。 */
+/* 变体色分两层：accent 用于左竖线/悬停强调，text 用于白底上的可读数字（WCAG AA）。 */
 .lustre-metric-blue {
   --lustre-metric-accent: var(--rbh-color-primary);
   --lustre-metric-text: var(--rbh-color-primary);
@@ -55,34 +64,37 @@
   --lustre-metric-text: var(--rbh-color-warning-text);
 }
 
-.lustre-metric-label {
+.lustre-metric-value {
   display: block;
-  margin-bottom: 6px;
+  padding-bottom: 8px;
+  color: var(--lustre-metric-text);
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.lustre-metric-value strong {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 18px;
+}
+
+.lustre-metric-label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   color: rgba(0, 0, 0, 0.65);
   font-size: 14px;
   line-height: 22px;
 }
 
-.lustre-metric-value {
-  display: block;
-  color: var(--lustre-metric-text);
-  font-size: 14px;
-  line-height: 22px;
-}
-
-.lustre-metric-value strong {
-  font-size: 24px;
-  font-weight: 700;
-  line-height: 1.2;
-}
-
 .lustre-metric:hover,
 .lustre-metric-active {
-  border-color: var(--lustre-metric-accent);
+  border-left-color: var(--lustre-metric-accent);
 }
 
 .lustre-metric-active {
-  box-shadow: 0 0 0 1px var(--lustre-metric-accent);
+  box-shadow: inset 1px 0 0 var(--lustre-metric-accent);
 }
 
 .lustre-metric:focus-visible {
@@ -97,6 +109,12 @@
   font-size: 14px;
   font-weight: 600;
   line-height: 22px;
+}
+
+/* 表头里的「清除筛选」：与标题同高、无按钮内边距 */
+.lustre-filter-clear.ant-btn {
+  height: 22px;
+  padding: 0;
 }
 
 /* ---------------- 表格内元素 ---------------- */
@@ -189,22 +207,7 @@ div.lustre-cell-note {
 }
 
 /* ---------------- 窄屏 ---------------- */
-@media (max-width: 1100px) {
-  .lustre-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 767px) {
-  .lustre-metrics {
-    gap: 9px;
-  }
-
-  .lustre-metric {
-    padding: 12px;
-  }
-
-  .lustre-metric-value strong {
-    font-size: 20px;
-  }
-}
+/*
+ * 指标条保持单行三等分（LISA 同样不换行），数字已是 20px、标签允许折行，
+ * 因此不需要断点规则；表格横向滚动由 antd 在容器内承担。
+ */

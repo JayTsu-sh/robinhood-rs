@@ -1,7 +1,7 @@
-import { SearchOutlined } from '@ant-design/icons';
+import { RedoOutlined, SearchOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useNavigate, useSearchParams } from '@umijs/max';
-import { Button, Card, Flex, Input, Select, Tag } from 'antd';
+import { Button, Flex, Input, Select, Tag, type TablePaginationConfig } from 'antd';
 import { useCallback, useState } from 'react';
 import ActionColumn from '@/components/Display/ActionColumn';
 import NoData from '@/components/Display/NoData';
@@ -10,6 +10,7 @@ import FilesystemTiering from '@/components/FilesystemTiering';
 import InventoryPage from '@/components/InventoryPage';
 import InventoryStatistics from '@/components/InventoryStatistics';
 import PolicyExecutionActions from '@/components/PolicyExecutionActions';
+import type { StatisticIconKind } from '@/components/Statistic';
 import { getRunStatistics, runDetailsPath, runHistoryPath } from '@/services/executions';
 import { policyDetailsPath, policyEditPath } from '@/services/policies';
 import { draftPath, listPolicyDrafts, type PolicyDraft } from '@/services/policyDrafts';
@@ -56,6 +57,13 @@ const draftColumns: ProColumns<PolicyDraft>[] = [
   { title: '状态', render: () => <Tag color="gold">草稿</Tag> },
   { title: '已确认配置', render: (_, { confirmed }) => `${confirmed ?? 0} / 5` },
 ];
+
+/** LISA 列表分页：右下、每页 10、不可改页大小，单页也展示总数文案。 */
+const pagination: TablePaginationConfig = {
+  defaultPageSize: 10,
+  showSizeChanger: false,
+  showTotal: (total, range) => `第 ${range[0]}-${range[1]} 条/总共 ${total} 条`,
+};
 
 export default function Policies() {
   const [params, setParams] = useSearchParams();
@@ -144,93 +152,107 @@ export default function Policies() {
     setParams(next);
   }
 
+  // LISA 口径：统计项为「数字在上、标签在下」的内联条；成功/进行中的图标只标注可归类项。
+  const statItems: [string, number | string, StatisticIconKind?][] = [
+    ['已保存策略', scopedRows.length],
+    ['已启用策略', scopedRows.filter(({ enabled: policyEnabled }) => policyEnabled).length, 'success'],
+    ...(filesystem ? [] : [['本地草稿', drafts.length] as [string, number]]),
+    // 后端 summary 响应可能不含 awaitingApproval，用 ?? 0 兜底避免求和为 NaN。
+    ['全局活动执行', stats ? stats.queued + stats.running + stats.paused + (stats.awaitingApproval ?? 0) : '—', 'loading'],
+    ['近 24 小时全局完成对象', stats?.completedLastDay ?? '—', 'success'],
+  ];
+
+  // 筛选条（搜索、状态、运行状态、重置）与刷新按钮都并入 ProTable 工具栏左侧，与 LISA 任务列表同排。
+  const filters = (
+    <Flex className="rbh-policies-filters" align="center" gap={8} wrap>
+      <Input
+        className="rbh-policies-search"
+        aria-label="搜索策略"
+        type="search"
+        prefix={<SearchOutlined aria-hidden />}
+        placeholder="搜索名称、ID、文件系统或池"
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+      />
+      <Select
+        aria-label="策略启用状态"
+        value={enabled}
+        onChange={(status) => {
+          const next = new URLSearchParams(params);
+          if (status === 'all') next.delete('enabled');
+          else next.set('enabled', status);
+          setParams(next);
+        }}
+        options={[
+          { value: 'all', label: '全部状态' },
+          { value: 'enabled', label: '已启用' },
+          { value: 'disabled', label: '已停用' },
+          ...(filesystem ? [] : [{ value: 'draft', label: '草稿' }]),
+        ]}
+      />
+      <Select aria-label="当前或最近运行状态" value={runState} onChange={setRunState} virtual={false} options={[
+        { value: 'all', label: '全部运行状态' },
+        { value: 'never', label: '未执行' },
+        ...runStateOptions,
+      ]} />
+      <Button
+        disabled={!policyId && !filesystem && !search && enabled === 'all' && runState === 'all'}
+        onClick={() => {
+          setSearch('');
+          setRunState('all');
+          const next = new URLSearchParams(params);
+          next.delete('policy');
+          next.delete('filesystem');
+          next.delete('enabled');
+          setParams(next);
+        }}
+      >
+        重置筛选
+      </Button>
+      {policyId && <Tag>策略 ID {policyId}</Tag>}
+    </Flex>
+  );
+
+  // 刷新按钮只挂在当前可见的那张表上，保证每页恰好一个「刷新」按钮。
+  const refreshAction = () => [
+    <Button
+      key="refresh"
+      className="rbh-table-refresh"
+      type="default"
+      aria-label="刷新"
+      icon={<RedoOutlined aria-hidden />}
+      onClick={refreshAll}
+    />,
+  ];
+
+  const showPolicyTable = enabled !== 'draft' && (rows.length > 0 || !visibleDrafts.length);
+  const showDraftTable = visibleDrafts.length > 0 || enabled === 'draft';
+
   return (
     <InventoryPage
       title="分层策略"
       status={state.status}
       error={state.status === 'error' ? state.message : undefined}
-      refresh={refreshAll}
+      retry={refreshAll}
       headerContent={<FilesystemTiering filesystem={filesystem} onChange={changeFilesystem} />}
       action={<Flex gap={12} align="center" wrap>
         <Link className="rbh-header-link" to="/policies/preview">预览迁移</Link>
         <Button type="primary" href="#/policies/new">新建策略</Button>
       </Flex>}
     >
-      <div className="rbh-policies-stats">
-        <InventoryStatistics items={[
-          ['已保存策略', scopedRows.length],
-          ['已启用策略', scopedRows.filter(({ enabled }) => enabled).length],
-          ...(filesystem ? [] : [['本地草稿', drafts.length] satisfies [string, number]]),
-          ['全局活动执行', stats ? stats.queued + stats.running + stats.paused + stats.awaitingApproval : '—'],
-          ['近 24 小时全局完成对象', stats?.completedLastDay ?? '—'],
-        ]} />
-      </div>
+      <InventoryStatistics variant="inline" items={statItems} />
 
-      <Flex
-        className="rbh-toolbar rbh-policies-toolbar"
-        align="center"
-        justify="space-between"
-        gap={12}
-        wrap
-      >
-        <Input
-          className="rbh-policies-search"
-          aria-label="搜索策略"
-          type="search"
-          prefix={<SearchOutlined aria-hidden />}
-          placeholder="搜索名称、ID、文件系统或池"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
-        <Flex align="center" gap={8} wrap>
-          <Select
-            aria-label="策略启用状态"
-            value={enabled}
-            onChange={(status) => {
-              const next = new URLSearchParams(params);
-              if (status === 'all') next.delete('enabled');
-              else next.set('enabled', status);
-              setParams(next);
-            }}
-            options={[
-              { value: 'all', label: '全部状态' },
-              { value: 'enabled', label: '已启用' },
-              { value: 'disabled', label: '已停用' },
-              ...(filesystem ? [] : [{ value: 'draft', label: '草稿' }]),
-            ]}
-          />
-          <Select aria-label="当前或最近运行状态" value={runState} onChange={setRunState} virtual={false} options={[
-            { value: 'all', label: '全部运行状态' },
-            { value: 'never', label: '未执行' },
-            ...runStateOptions,
-          ]} />
-          <Button
-            disabled={!policyId && !filesystem && !search && enabled === 'all' && runState === 'all'}
-            onClick={() => {
-              setSearch('');
-              setRunState('all');
-              const next = new URLSearchParams(params);
-              next.delete('policy');
-              next.delete('filesystem');
-              next.delete('enabled');
-              setParams(next);
-            }}
-          >
-            重置筛选
-          </Button>
-          {policyId && <Tag>策略 ID {policyId}</Tag>}
-        </Flex>
-      </Flex>
-
-      {enabled !== 'draft' && (rows.length > 0 || !visibleDrafts.length) && (
-        <Card className="rbh-card rbh-table-card" title="策略列表">
+      {showPolicyTable && (
+        <div className="rbh-table-panel">
           <ProTable
             columns={[...columns, actions]}
             dataSource={rows}
             rowKey="id"
             search={false}
-            toolBarRender={false}
-            pagination={rows.length > 10 ? { defaultPageSize: 10, showSizeChanger: true } : false}
+            options={false}
+            headerTitle={filters}
+            toolBarRender={refreshAction}
+            pagination={pagination}
             scroll={{ x: 1130 }}
             locale={{
               emptyText: <NoData description={
@@ -238,22 +260,24 @@ export default function Policies() {
               } />,
             }}
           />
-        </Card>
+        </div>
       )}
 
-      {(visibleDrafts.length > 0 || enabled === 'draft') && (
-        <Card className="rbh-card rbh-table-card" title="本地草稿">
+      {showDraftTable && (
+        <div className="rbh-table-panel">
           <ProTable
             columns={draftColumns}
             dataSource={visibleDrafts}
             rowKey={draftPath}
             search={false}
-            toolBarRender={false}
-            pagination={visibleDrafts.length > 10 ? { defaultPageSize: 10, showSizeChanger: true } : false}
+            options={false}
+            headerTitle={showPolicyTable ? <span className="rbh-table-title">本地草稿</span> : filters}
+            toolBarRender={showPolicyTable ? () => [] : refreshAction}
+            pagination={pagination}
             scroll={{ x: 720 }}
             locale={{ emptyText: <NoData description="暂无符合条件的本地草稿" /> }}
           />
-        </Card>
+        </div>
       )}
     </InventoryPage>
   );

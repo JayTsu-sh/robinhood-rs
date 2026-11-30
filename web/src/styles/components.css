@@ -126,3 +126,69 @@
 .rbh-statistic-card-important .ant-statistic-content {
   color: #ee6411;
 }
+
+/* ---------------- Statistic 内联统计条 ---------------- */
+/*
+ * LISA 「监控管理 > 任务列表」页头统计：单行 flex、无卡片外壳、无 hover，
+ * 数字 20px 主色在上、标签 14px 在下，每项左侧 1px 竖线，整块底部一条分隔线。
+ *
+ * 规则全部收敛在 .rbh-stat-inline 作用域内：详情页运行统计、预览与向导结果仍走
+ * antd Statistic 默认样式，不会被这里的选择器命中。
+ */
+.rbh-stat-inline {
+  display: flex;
+  /* 与 .rbh-page-content 的 16px gap 取其一，避免叠加成 32px */
+  margin: 0;
+  padding: 0 0 24px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+}
+
+.rbh-stat-inline > .ant-statistic {
+  display: flex;
+  flex: 1 1 0;
+  /* DOM 顺序是 title → content，反向排列后数字在上、标签在下 */
+  flex-direction: column-reverse;
+  min-width: 0;
+  padding-left: 10px;
+  border-left: 1px solid #f0f0f0;
+}
+
+.rbh-stat-inline .ant-statistic-content {
+  padding-bottom: 8px;
+  color: var(--rbh-color-primary);
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 18px;
+}
+
+.rbh-stat-inline .ant-statistic-title {
+  margin: 0;
+  color: rgba(0, 0, 0, 0.65);
+  font-weight: 400;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.rbh-stat-inline-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* LISA 的成功/失败/进行中图标由 iconfont 提供，这里用 antd 图标同义替代。 */
+.rbh-stat-icon.anticon {
+  font-size: 14px;
+}
+
+.rbh-stat-icon-success {
+  color: #52c41a;
+}
+
+.rbh-stat-icon-error {
+  color: #ff4d4f;
+}
+
+.rbh-stat-icon-loading {
+  color: var(--rbh-color-primary);
+}

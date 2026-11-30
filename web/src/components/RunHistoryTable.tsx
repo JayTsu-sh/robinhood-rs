@@ -1,3 +1,4 @@
+import { RedoOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useSearchParams } from '@umijs/max';
 import { Button, Card, Flex, Input, Select, Typography } from 'antd';
@@ -45,17 +46,19 @@ const columns: ProColumns<RunHistory>[] = [
 ];
 
 function RunFilterForm({
-  filter, policyId, apply,
+  filter, policyId, apply, inline = false,
 }: {
   filter: RunFilters;
   policyId?: string;
   apply: (filter: RunFilters) => void;
+  /** 列表页：字段与查询/重置同排，去掉卡片内的纵向堆叠 */
+  inline?: boolean;
 }) {
   const [values, setValues] = useState(filter);
   const hasFilter = (input: RunFilters) => Boolean(input.runId || input.state || input.activationMode || input.policyName ||
     (policyId === undefined && input.policyId));
   return (
-    <form className="rbh-filter-form" onSubmit={(event) => {
+    <form className={inline ? 'rbh-filter-form rbh-filter-inline' : 'rbh-filter-form'} onSubmit={(event) => {
       event.preventDefault();
       apply(values);
     }}>
@@ -89,9 +92,16 @@ function RunFilterForm({
   );
 }
 
-export default function RunHistoryTable({ policyId }: { policyId?: string }) {
+export default function RunHistoryTable({ policyId, variant = 'card', onRefresh }: {
+  policyId?: string;
+  /** card：详情页沿用卡片外壳；plain：列表页去卡片，筛选条与刷新按钮同排 */
+  variant?: 'card' | 'plain';
+  /** plain 变体刷新列表时同步刷新页面统计 */
+  onRefresh?: () => void;
+}) {
   const [params, setParams] = useSearchParams();
   const [sequence, setSequence] = useState(0);
+  const [listRefreshKey, setListRefreshKey] = useState(0);
   const policy = policyId ?? params.get('policyId');
   const policyName = policyId === undefined ? params.get('policyName') : null;
   const runId = params.get('runId');
@@ -113,19 +123,44 @@ export default function RunHistoryTable({ policyId }: { policyId?: string }) {
   }
 
   const activeFilter = filter.policyName || filter.runId || filter.state || filter.activationMode || (filter.policyId && !policyId);
+  const results = (
+    <CursorResults key={`${filterKey}/${sequence}`} refreshKey={listRefreshKey} load={load} refreshable>
+      {(rows) => <ProTable columns={columns} rowKey="idExact" dataSource={rows} search={false}
+        options={false} toolBarRender={false} pagination={false} scroll={{ x: 1490 }}
+        locale={{
+          emptyText: <NoData description={activeFilter ? '没有符合筛选条件的运行' : '暂无执行记录'} />,
+        }} />}
+    </CursorResults>
+  );
+
+  if (variant === 'plain') {
+    return (
+      <div className="rbh-table-panel rbh-runs-table">
+        <div className="rbh-runs-toolbar">
+          <RunFilterForm key={filterKey} filter={filter} policyId={policyId} apply={apply} inline />
+          <Button
+            className="rbh-table-refresh"
+            type="default"
+            aria-label="刷新"
+            icon={<RedoOutlined aria-hidden />}
+            onClick={() => {
+              setListRefreshKey((value) => value + 1);
+              onRefresh?.();
+            }}
+          />
+        </div>
+        {results}
+      </div>
+    );
+  }
+
   return (
     <>
       <Card className="rbh-card" title="筛选条件">
         <RunFilterForm key={filterKey} filter={filter} policyId={policyId} apply={apply} />
       </Card>
       <Card className="rbh-card rbh-table-card rbh-runs-table" title="运行列表">
-        <CursorResults key={`${filterKey}/${sequence}`} load={load} refreshable>
-          {(rows) => <ProTable columns={columns} rowKey="idExact" dataSource={rows} search={false}
-            toolBarRender={false} pagination={false} scroll={{ x: 1490 }}
-            locale={{
-              emptyText: <NoData description={activeFilter ? '没有符合筛选条件的运行' : '暂无执行记录'} />,
-            }} />}
-        </CursorResults>
+        {results}
       </Card>
     </>
   );

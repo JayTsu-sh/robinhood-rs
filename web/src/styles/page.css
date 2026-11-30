@@ -271,6 +271,74 @@
   }
 }
 
+/* ---------------- 列表页：无卡片外壳的表格面板 ---------------- */
+/*
+ * LISA「监控管理 > 任务列表」口径：表格直接铺在页面上，不再套 Card。
+ * 表头浅灰、无外边框/圆角、行线 #f0f0f0；ProTable 工具栏只保留下边距，
+ * 与 .rbh-page-content 的 16px gap 共同构成列表与统计条的 16px 间距。
+ */
+.rbh-table-panel {
+  min-width: 0;
+}
+
+.rbh-table-panel .ant-pro-table,
+.rbh-table-panel .ant-table-wrapper,
+.rbh-table-panel .ant-table,
+.rbh-table-panel .ant-table-container,
+.rbh-table-panel .ant-table-content {
+  min-width: 0;
+}
+
+.rbh-table-panel .ant-table {
+  border-radius: 0;
+}
+
+.rbh-table-panel .ant-table-thead > tr > th {
+  background: #fafafa;
+  color: var(--rbh-text-color);
+  font-weight: 600;
+}
+
+.rbh-table-panel .ant-table-thead > tr > th::before {
+  display: none;
+}
+
+.rbh-table-panel .ant-table-tbody > tr > td {
+  border-bottom-color: #f0f0f0;
+}
+
+.rbh-table-panel .ant-table-placeholder .ant-table-cell {
+  padding: 32px 16px;
+}
+
+/* ProTable 工具栏：默认上下各 16px，只保留下边距以贴合列表间距。 */
+.rbh-table-panel .ant-pro-table-list-toolbar-container {
+  padding: 0 0 16px;
+}
+
+/* 工具栏末位的刷新按钮：32×32、6px 圆角（对齐 LISA 任务列表）。 */
+.rbh-table-refresh.ant-btn {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 6px;
+}
+
+/* 无卡片外壳时的表内小标题（如「本地草稿」）。 */
+.rbh-table-title {
+  color: var(--rbh-text-color);
+  font-weight: 600;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+@media (max-width: 768px) {
+  .rbh-table-panel .ant-pro-table-list-toolbar-left {
+    margin-bottom: 12px;
+  }
+}
+
 /*
  * 筛选卡契约：卡片内的筛选表单统一「字段网格 + 右对齐操作区」。
  *

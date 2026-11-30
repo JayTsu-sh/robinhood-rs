@@ -1,12 +1,14 @@
+import { RedoOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useSearchParams } from '@umijs/max';
-import { Alert, Button, Card, Popover, Tag } from 'antd';
+import { Alert, Button, Flex, Popover, Tag, type TablePaginationConfig } from 'antd';
 import { useState } from 'react';
 import ActionColumn, { type ActionColumnItem } from '@/components/Display/ActionColumn';
 import NoData from '@/components/Display/NoData';
 import FilesystemRemoval, { FilesystemRemovalButton } from '@/components/FilesystemRemoval';
 import InventoryPage from '@/components/InventoryPage';
 import ResourceManagement, { useResourceManagement } from '@/components/ResourceManagement';
+import { statisticIcon } from '@/components/Statistic';
 import {
   CapacityStatus, MountStatus, formatBytes,
   formatUsage, useObservationClock,
@@ -32,6 +34,13 @@ type ClusterRow = {
 };
 
 type ResourceFilter = 'normal' | 'abnormal' | 'unassigned';
+
+/** LISA 列表分页：右下、每页 10、不可改页大小，单页也展示总数文案。 */
+const pagination: TablePaginationConfig = {
+  defaultPageSize: 10,
+  showSizeChanger: false,
+  showTotal: (total, range) => `第 ${range[0]}-${range[1]} 条/总共 ${total} 条`,
+};
 
 function resourceColumns(
   now: number, filter: ResourceFilter | null, refresh: () => void,
@@ -188,7 +197,7 @@ function resourceColumns(
 }
 
 export default function Resources() {
-  const { state, refresh } = useInventory(listFilesystems, listFilesystems, { keepPrevious: true, queueRefresh: true });
+  const { state, refresh, refreshing } = useInventory(listFilesystems, listFilesystems, { keepPrevious: true, queueRefresh: true });
   const { management, error: managementError, refresh: reloadManagement } = useResourceManagement();
   const [removalTarget, selectRemoval] = useState<ResourceRegistration>();
   useResourceEvents(refresh, reloadManagement);
@@ -255,7 +264,6 @@ export default function Resources() {
         error={state.status === 'error' ? state.message : undefined}
         refreshError={state.status === 'ready' ? state.refreshError : undefined}
         retry={refreshResources}
-        refresh={refreshResources}
         primaryAction={management?.canCreateMount && (
           <ResourceManagement clusterNames={clusterNames} onRefresh={refreshResources} presentation="drawer" />
         )}
@@ -265,39 +273,56 @@ export default function Resources() {
             action={<Button onClick={reloadManagement}>重试</Button>} />
         )}
         <div className="lustre-metrics">
-          {metrics.map(({ label, value, unit, color, filter }) => (
-            <button type="button" key={filter}
-              className={`lustre-metric lustre-metric-${color}${healthFilter === filter ? ' lustre-metric-active' : ''}`}
-              aria-pressed={healthFilter === filter}
-              aria-label={`筛选${label}`}
-              aria-describedby={`lustre-metric-${filter}`}
-              onClick={() => setParams(healthFilter === filter ? {} : { health: filter })}
-            >
-              <span className="lustre-metric-label">{label}{healthFilter === filter && ' · 已筛选'}</span>
-              <span className="lustre-metric-value" id={`lustre-metric-${filter}`}>
-                <strong>{value}</strong> {unit}
-              </span>
-            </button>
-          ))}
+          {metrics.map(({ label, value, unit, color, filter }) => {
+            const active = healthFilter === filter;
+            return (
+              <button type="button" key={filter}
+                className={`lustre-metric lustre-metric-${color}${active ? ' lustre-metric-active' : ''}`}
+                aria-pressed={active}
+                aria-label={`筛选${label}`}
+                aria-describedby={`lustre-metric-${filter}`}
+                onClick={() => setParams(active ? {} : { health: filter })}
+              >
+                <span className="lustre-metric-value" id={`lustre-metric-${filter}`}>
+                  <strong>{value}</strong> {unit}
+                </span>
+                <span className="lustre-metric-label">
+                  {filter === 'normal' && statisticIcon('success')}
+                  {filter === 'abnormal' && statisticIcon('error')}
+                  <span>{label}{active && ' · 已筛选'}</span>
+                </span>
+              </button>
+            );
+          })}
         </div>
-        <Card
-          className="rbh-card rbh-table-card"
-          title={<h2 className="lustre-table-title">Lustre 文件系统</h2>}
-          extra={healthFilter ? <Button type="link" onClick={() => setParams({})}>清除筛选</Button> : null}
-        >
+        <div className="rbh-table-panel">
           <ProTable
             columns={resourceColumns(now, healthFilter, refreshResources, selectRemoval)}
             dataSource={rows}
             rowKey="key"
             search={false}
-            toolBarRender={false}
-            pagination={rows.length > 10 ? { defaultPageSize: 10, showSizeChanger: true } : false}
+            options={false}
+            headerTitle={(
+              <Flex align="center" gap={12} wrap>
+                <h2 className="lustre-table-title">Lustre 文件系统</h2>
+                {healthFilter && (
+                  <Button type="link" className="lustre-filter-clear" onClick={() => setParams({})}>
+                    清除筛选
+                  </Button>
+                )}
+              </Flex>
+            )}
+            toolBarRender={() => [
+              <Button key="refresh" className="rbh-table-refresh" type="default" aria-label="刷新"
+                icon={<RedoOutlined aria-hidden />} loading={refreshing} onClick={refreshResources} />,
+            ]}
+            pagination={pagination}
             scroll={{ x: 1150 }}
             locale={{
               emptyText: <NoData description={allRows.length ? '没有符合筛选条件的文件系统' : '暂无 Lustre 资源'} />,
             }}
           />
-        </Card>
+        </div>
       </InventoryPage>
       <FilesystemRemoval resource={removalTarget} resources={management?.resources}
         onClose={() => selectRemoval(undefined)} onRemoved={refreshResources} />

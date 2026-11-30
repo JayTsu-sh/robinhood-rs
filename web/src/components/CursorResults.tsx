@@ -1,4 +1,4 @@
-import { ReloadOutlined } from '@ant-design/icons';
+import { LeftOutlined, ReloadOutlined, RightOutlined } from '@ant-design/icons';
 import { Alert, Button, Flex, Spin, Typography } from 'antd';
 import { useCallback, useState, type ReactNode } from 'react';
 import type { CursorPage } from '@/services/executions';
@@ -31,10 +31,16 @@ export default function CursorResults<T>({
         action={<Button onClick={refresh}>重试</Button>} />}
       {state.status === 'ready' && children(state.data.items)}
       <Flex className="console-pagination" gap={8} align="center" wrap>
-        {refreshable && <Button icon={<ReloadOutlined aria-hidden />} loading={loading} onClick={() => goToPage([])}>刷新列表</Button>}
+        {refreshable && (
+          <Button type="text" icon={<ReloadOutlined aria-hidden />} loading={loading} onClick={() => goToPage([])}>
+            刷新列表
+          </Button>
+        )}
         <Typography.Text type="secondary">第 {cursors.length + 1} 页</Typography.Text>
-        <Button disabled={!cursors.length || loading} onClick={() => goToPage(cursors.slice(0, -1))}>上一页</Button>
-        <Button disabled={next === null} onClick={() => { if (next !== null) goToPage([...cursors, next]); }}>下一页</Button>
+        <Button type="text" icon={<LeftOutlined aria-hidden />} disabled={!cursors.length || loading}
+          onClick={() => goToPage(cursors.slice(0, -1))}>上一页</Button>
+        <Button type="text" icon={<RightOutlined aria-hidden />} iconPosition="end" disabled={next === null}
+          onClick={() => { if (next !== null) goToPage([...cursors, next]); }}>下一页</Button>
       </Flex>
     </>
   );

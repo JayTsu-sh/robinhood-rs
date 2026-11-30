@@ -1,9 +1,13 @@
+import { CheckCircleFilled, CloseCircleFilled, LoadingOutlined } from '@ant-design/icons';
 import { Card, Col, Row, Space, Statistic } from 'antd';
 import type { ReactNode } from 'react';
 import { EMPTY_TEXT } from '../utils/symbols';
 import '../../styles/components.css';
 
 export type StatisticStatus = 'healthy' | 'warning' | 'error' | 'normal' | 'important' | 'success';
+
+/** 列表页统计项的图标语义：成功 / 失败 / 进行中（对齐 LISA 任务列表的三类图标）。 */
+export type StatisticIconKind = 'success' | 'error' | 'loading';
 
 export type StatisticItem = {
   key: string;
@@ -21,6 +25,25 @@ export type StatisticCardsProps = {
   lg?: number;
   className?: string;
 };
+
+export type StatisticInlineProps = {
+  items: StatisticItem[];
+  className?: string;
+};
+
+/**
+ * LISA 任务列表的统计项图标：成功绿色对勾、失败红色叉、进行中蓝色 Loading。
+ * LISA 原始实现依赖 iconfont，这里改用 antd 图标保证离线可用。
+ */
+export function statisticIcon(kind: StatisticIconKind): ReactNode {
+  if (kind === 'success') {
+    return <CheckCircleFilled className="rbh-stat-icon rbh-stat-icon-success" aria-hidden />;
+  }
+  if (kind === 'error') {
+    return <CloseCircleFilled className="rbh-stat-icon rbh-stat-icon-error" aria-hidden />;
+  }
+  return <LoadingOutlined className="rbh-stat-icon rbh-stat-icon-loading" aria-hidden />;
+}
 
 /**
  * LISA 页头指标卡：Card + Statistic，统一边框/圆角/间距，数值 24px 粗体。
@@ -50,5 +73,24 @@ export default function StatisticCards({ items, lg, className }: StatisticCardsP
         </Col>
       ))}
     </Row>
+  );
+}
+
+/**
+ * LISA 任务列表的内联统计条：单行 flex、无卡片外壳、无 hover；
+ * 数字 20px 主色在上、标签 14px 在下，每项左侧 1px 竖线，整块底部一条分隔线。
+ * 规则全部收敛在 `.rbh-stat-inline` 作用域内，不影响详情页/预览页的 antd Statistic。
+ */
+export function StatisticInline({ items, className }: StatisticInlineProps) {
+  return (
+    <div className={className ? `rbh-stat-inline ${className}` : 'rbh-stat-inline'}>
+      {items.map(({ key, title, value, icon }) => (
+        <Statistic
+          key={key}
+          title={icon ? <span className="rbh-stat-inline-label">{icon}{title}</span> : title}
+          value={value ?? EMPTY_TEXT}
+        />
+      ))}
+    </div>
   );
 }
