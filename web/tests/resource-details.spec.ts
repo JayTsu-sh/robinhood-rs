@@ -401,7 +401,10 @@ test('updates the open resource on notification and follows an associated policy
   await expect(page.getByText('/mnt/lab', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '复制挂载路径' })).toBeVisible();
   await expect(page.getByText('10.1.2.3@tcp:/lustre')).toBeVisible();
+  await expect(page.getByRole('button', { name: '复制挂载来源' })).toBeVisible();
   await expect(page.getByText('读写挂载')).toBeVisible();
+  await expect(page.getByText('挂载所有权')).toHaveCount(0);
+  await expect(page.getByText('daemon 重启后恢复挂载')).toHaveCount(0);
   await page.getByRole('tab', { name: '概览', exact: true }).click();
   const healthRow = (label: string) => page.locator('.resource-health-list > li').filter({ hasText: label });
   await expect(healthRow('挂载点')).toContainText('已挂载');
@@ -409,6 +412,19 @@ test('updates the open resource on notification and follows an associated policy
   await expect(healthRow('存储池')).toContainText('异常');
   await expect(healthRow('存储池')).toContainText('incomplete · 仅取得 1/2 个 OST 的容量');
   await expect(healthRow('存储池')).toContainText('cold · OST 查询失败');
+  const healthTops = await page.locator('.resource-health-list > li').evaluateAll((items) =>
+    items.map((item) => Math.round(item.getBoundingClientRect().top)),
+  );
+  expect(new Set(healthTops).size).toBe(1);
+  await expect(page.getByRole('heading', { name: '容量摘要' })).toHaveCount(0);
+  const collection = page.locator('.resource-collection');
+  await expect(collection).toContainText('信息采集');
+  await expect(collection).toContainText('已采集');
+  await expect(collection).toContainText('最近观测');
+  const collectionLines = await collection.evaluate((el) =>
+    Array.from(el.children).map((child) => Math.round(child.getBoundingClientRect().top)),
+  );
+  expect(Math.max(...collectionLines) - Math.min(...collectionLines)).toBeLessThan(10);
   await expect(page.getByRole('button', { name: '编辑 Pool 层级' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: '已启用 0 条' })).toBeVisible();
   await page.getByRole('link', { name: '全部关联 1 条' }).click();
