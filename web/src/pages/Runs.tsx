@@ -1,5 +1,5 @@
 import { useNavigate, useParams } from '@umijs/max';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import InventoryPage from '@/components/InventoryPage';
 import InventoryStatistics from '@/components/InventoryStatistics';
 import RunDetailDrawer from '@/components/RunDetailDrawer';
@@ -29,6 +29,14 @@ export default function Runs() {
     refresh();
     setListRefreshKey((value) => value + 1);
   }, [refresh]);
+
+  // 关闭运行详情（点外/关闭按钮/品牌/侧栏导航）统一补偿一次列表刷新；
+  // 只在 id 从有值变为空时触发，同页切到另一条运行不会重置列表。
+  const wasRunOpen = useRef(false);
+  useEffect(() => {
+    if (wasRunOpen.current && !id) setListRefreshKey((value) => value + 1);
+    wasRunOpen.current = Boolean(id);
+  }, [id]);
 
   /**
    * 关闭运行详情：回 `/runs` 并保留列表筛选（如 policyId）。

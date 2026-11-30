@@ -50,6 +50,24 @@ const overlaySelector = [
 ].join(', ');
 
 /**
+ * 点击的链接是否正好指向当前地址：hash 路由下「点当前详情自己的链接」不会改变 hash，
+ * 若把它当成点外关闭，就会在毫无导航的情况下把抽屉关掉。
+ *
+ * 必须比较完整 hash（含 query），只比 pathname 会把同一详情的不同页签误判成同一条。
+ */
+function targetsCurrentHash(nodes: EventTarget[]): boolean {
+  const anchor = nodes.find((node): node is HTMLAnchorElement => node instanceof HTMLAnchorElement);
+  if (!anchor) return false;
+  const href = anchor.getAttribute('href');
+  if (!href) return false;
+  try {
+    return new URL(href, window.location.href).hash === window.location.hash;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * LISA `RightDrawerDetail` 的移植版本：右侧详情抽屉，承载「标题 + Tabs」。
  *
  * 与原实现的差异：
@@ -84,6 +102,9 @@ export default function RightDrawerDetail({
       // 同一次点击已经修改了地址栏（品牌链接、侧边栏菜单、列表里另一行详情、
       // 统计卡筛选等）：由那次导航说了算，不能再补一次「回列表」把它覆盖掉。
       if (navigated) return;
+      // 点击的是当前详情自身的链接（href 与地址栏完整 hash 相同）：地址栏不会变化，
+      // 不能因此把抽屉关掉。
+      if (targetsCurrentHash(nodes)) return;
       if (nodes.some((node) => node instanceof Element && node.matches(overlaySelector))) return;
       closeRef.current();
     }

@@ -2,7 +2,7 @@ import { RedoOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useLocation, useNavigate, useSearchParams } from '@umijs/max';
 import { Alert, Button, Flex, Popover, Tag, type TablePaginationConfig } from 'antd';
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import ActionColumn, { type ActionColumnItem } from '@/components/Display/ActionColumn';
 import NoData from '@/components/Display/NoData';
 import FilesystemRemoval, { FilesystemRemovalButton } from '@/components/FilesystemRemoval';
@@ -35,9 +35,6 @@ type ClusterRow = {
 };
 
 type ResourceFilter = 'normal' | 'abnormal' | 'unassigned';
-
-/** 详情路由下列表侧 SSE 订阅的占位刷新函数（保持 hook 调用无条件）。 */
-const noopRefresh = () => {};
 
 /** LISA 列表分页：右下、每页 10、不可改页大小，单页也展示总数文案。 */
 const pagination: TablePaginationConfig = {
@@ -215,8 +212,27 @@ export default function Resources() {
   const detailId = params.get('filesystem');
   const missingFilesystem = location.pathname === '/resources/detail' && !detailId;
   // 抽屉打开时列表仍在页面底层，但刷新由抽屉独占：同一批 SSE 通知只触发一次详情读取，
-  // 避免列表 + 详情各自请求形成重复风暴；关闭抽屉回列表时再主动刷新一次。
-  useResourceEvents(detailId ? noopRefresh : refresh, detailId ? noopRefresh : reloadManagement);
+  // 避免列表 + 详情各自请求形成重复风暴。这里用 ref 门闩而不是切换订阅函数，
+  // 否则关闭抽屉时 EventSource 会重连，open 事件又会补刷一次列表。
+  const detailOpenRef = useRef(false);
+  detailOpenRef.current = Boolean(detailId);
+  const refreshList = useCallback(() => {
+    if (!detailOpenRef.current) refresh();
+  }, [refresh]);
+  const refreshListManagement = useCallback(() => {
+    if (!detailOpenRef.current) reloadManagement();
+  }, [reloadManagement]);
+  useResourceEvents(refreshList, refreshListManagement);
+  // 关闭详情（点外/关闭按钮/统计卡/品牌/侧栏导航）统一在这里补偿一次列表刷新：
+  // detailId 从有值变为空就是一次「回到列表」，只刷一次，不在各关闭回调里重复。
+  const wasDetailOpen = useRef(false);
+  useEffect(() => {
+    if (wasDetailOpen.current && !detailId) {
+      refresh();
+      reloadManagement();
+    }
+    wasDetailOpen.current = Boolean(detailId);
+  }, [detailId, refresh, reloadManagement]);
 
   const allRows: ClusterRow[] = (state.status === 'ready' ? state.data : []).map((snapshot) => {
     const registration = registrations.get(snapshot.id);
@@ -283,9 +299,8 @@ export default function Resources() {
     navigate(`/resources${next.size ? `?${next}` : ''}`);
   }
 
-  /** 用户主动关闭（点外/关闭按钮/卸载成功）：先刷新列表再回列表，保证展示是最新数据。 */
+  /** 用户主动关闭（点外/关闭按钮/卸载成功）：回列表；列表刷新由 detailId 落空的统一副作用完成。 */
   function dismissDetail() {
-    refreshResources();
     closeDetail();
   }
 
