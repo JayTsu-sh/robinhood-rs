@@ -1,4 +1,4 @@
-import { CheckCircleFilled, CloseCircleFilled, LoadingOutlined } from '@ant-design/icons';
+import { CheckCircleFilled, CloseCircleFilled, ExclamationCircleFilled, LoadingOutlined } from '@ant-design/icons';
 import { Card, Col, Row, Space, Statistic } from 'antd';
 import type { ReactNode } from 'react';
 import { EMPTY_TEXT } from '../utils/symbols';
@@ -6,8 +6,8 @@ import '../../styles/components.css';
 
 export type StatisticStatus = 'healthy' | 'warning' | 'error' | 'normal' | 'important' | 'success';
 
-/** 列表页统计项的图标语义：成功 / 失败 / 进行中（对齐 LISA 任务列表的三类图标）。 */
-export type StatisticIconKind = 'success' | 'error' | 'loading';
+/** 列表页统计项的图标语义：成功 / 失败 / 警告与进行中 / 信息加载（对齐 LISA 任务列表）。 */
+export type StatisticIconKind = 'success' | 'error' | 'warning' | 'loading';
 
 export type StatisticItem = {
   key: string;
@@ -32,7 +32,7 @@ export type StatisticInlineProps = {
 };
 
 /**
- * LISA 任务列表的统计项图标：成功绿色对勾、失败红色叉、进行中蓝色 Loading。
+ * LISA 任务列表的统计项图标：成功绿色对勾、失败红色叉、进行中琥珀警示、加载蓝色 Loading。
  * LISA 原始实现依赖 iconfont，这里改用 antd 图标保证离线可用。
  */
 export function statisticIcon(kind: StatisticIconKind): ReactNode {
@@ -41,6 +41,9 @@ export function statisticIcon(kind: StatisticIconKind): ReactNode {
   }
   if (kind === 'error') {
     return <CloseCircleFilled className="rbh-stat-icon rbh-stat-icon-error" aria-hidden />;
+  }
+  if (kind === 'warning') {
+    return <ExclamationCircleFilled className="rbh-stat-icon rbh-stat-icon-warning" aria-hidden />;
   }
   return <LoadingOutlined className="rbh-stat-icon rbh-stat-icon-loading" aria-hidden />;
 }

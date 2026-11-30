@@ -1,5 +1,5 @@
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
-import { Link, useSearchParams } from '@umijs/max';
+import { Link, useNavigate, useSearchParams } from '@umijs/max';
 import { Button, Card, Flex, Input, Select, Typography } from 'antd';
 import { useCallback, useMemo, useState } from 'react';
 import CursorResults from '@/components/CursorResults';
@@ -101,6 +101,7 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
   refreshKey?: number;
 }) {
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const [sequence, setSequence] = useState(0);
   const policy = policyId ?? params.get('policyId');
   const policyName = policyId === undefined ? params.get('policyName') : null;
@@ -139,6 +140,14 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
       refreshable={variant === 'card'} resetOnRefresh={variant === 'plain'}>
       {(rows) => <ProTable columns={tableColumns} rowKey="idExact" dataSource={rows} search={false}
         options={false} toolBarRender={false} pagination={false} scroll={{ x: 1490 }}
+        onRow={variant === 'plain' ? (row) => ({
+          onClick: (event) => {
+            // 行内链接、按钮、下拉与分页保持各自语义，不触发整行导航。
+            const target = event.target as HTMLElement;
+            if (target.closest('a, button, input, select, textarea, [role="button"], .ant-dropdown-trigger, .ant-select, .ant-pagination')) return;
+            navigate(`${runDetailsPath(row.idExact)}${detailQuery ? `?${detailQuery}` : ''}`);
+          },
+        }) : undefined}
         locale={{
           emptyText: <NoData description={activeFilter ? '没有符合筛选条件的运行' : '暂无执行记录'} />,
         }} />}
@@ -147,7 +156,7 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
 
   if (variant === 'plain') {
     return (
-      <div className="rbh-table-panel rbh-runs-table">
+      <div className={`rbh-table-panel rbh-runs-table${variant === 'plain' ? ' rbh-runs-table-plain' : ''}`}>
         <div className="rbh-runs-toolbar">
           <RunFilterForm key={filterKey} filter={filter} policyId={policyId} apply={apply} inline />
         </div>

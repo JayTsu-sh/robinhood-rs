@@ -15,6 +15,9 @@ export type RightDrawerDetailProps = {
   onClose: () => void;
   /** 抽屉标题；同时作为 dialog 的可访问名称。 */
   title: ReactNode;
+  /** LISA 详情头部左侧 40×40 圆角图标；容器与配色由组件统一。 */
+  icon?: ReactNode;
+  /** 副标题：必须是真实字段（挂载路径、策略名/开始时间等），不得复读标题。 */
   subTitle?: ReactNode;
   /** 标题行右侧、关闭按钮之前的操作区。 */
   extra?: ReactNode;
@@ -76,7 +79,7 @@ function targetsCurrentHash(nodes: EventTarget[]): boolean {
  * - 宽度可配（默认 600），并限制不超过视口宽度。
  */
 export default function RightDrawerDetail({
-  open, onClose, title, subTitle, extra, banner, tabs, activeKey, onTabChange,
+  open, onClose, title, icon, subTitle, extra, banner, tabs, activeKey, onTabChange,
   width = 600, destroyInactiveTabs = false, drawerProps,
 }: RightDrawerDetailProps) {
   const titleId = useId();
@@ -142,10 +145,12 @@ export default function RightDrawerDetail({
     >
       <div className="rbh-drawer-detail-body">
         <div className="rbh-drawer-detail-header">
-          <Flex vertical gap={4} className="rbh-drawer-detail-heading">
-            <Typography.Title level={4} id={titleId} className="rbh-drawer-detail-title">{title}</Typography.Title>
+          {icon && <span className="rbh-drawer-detail-icon" aria-hidden="true">{icon}</span>}
+          <div className="rbh-drawer-detail-heading">
+            {/* 标题单行省略：390 宽不换行、不横向滚动；可访问名称仍是完整标题。 */}
+            <Typography.Title level={4} id={titleId} className="rbh-drawer-detail-title" ellipsis>{title}</Typography.Title>
             {subTitle && <Typography.Text type="secondary" className="rbh-drawer-detail-subtitle">{subTitle}</Typography.Text>}
-          </Flex>
+          </div>
           <Flex gap={8} align="center" wrap justify="flex-end" className="rbh-drawer-detail-actions">
             {extra}
             <Button type="text" aria-label="关闭抽屉" icon={<CloseOutlined aria-hidden />} onClick={onClose} />

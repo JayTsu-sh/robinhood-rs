@@ -45,31 +45,9 @@
   }
 }
 
-/* 容量摘要：四格指标，数值 20px 粗体 */
-.resource-capacity {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
-  gap: 12px;
-  margin: 16px 0 0;
-}
-
-.resource-capacity > div {
-  padding: 12px 14px;
-  border: 1px solid #f0f0f0;
-  border-radius: var(--rbh-radius);
-  background: #fafafa;
-}
-
-.resource-capacity dt {
-  color: rgba(0, 0, 0, 0.65);
-}
-
-.resource-capacity dd {
-  margin: 4px 0 0;
-  color: var(--rbh-text-color);
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 28px;
+/* 容量摘要：与列表 / OST / MDT 共用容量条，不再并排四格指标。 */
+.resource-capacity-summary {
+  margin-top: 12px;
 }
 
 /* 健康状态：逐行「标签 + 状态 + 说明」 */

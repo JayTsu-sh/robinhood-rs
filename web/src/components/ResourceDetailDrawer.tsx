@@ -1,12 +1,14 @@
+import { ClusterOutlined } from '@ant-design/icons';
 import { Link, useSearchParams } from '@umijs/max';
 import { Alert, Button, Card, Descriptions, Result, Space, Spin, Tag, Typography } from 'antd';
 import { useCallback, useState, type ReactNode } from 'react';
+import CapacityBar from '@/components/CapacityBar';
 import FilesystemRemoval, { FilesystemRemovalButton } from '@/components/FilesystemRemoval';
 import ResourceManagement, { useResourceManagement } from '@/components/ResourceManagement';
 import RightDrawerDetail from '@/components/RightDrawerDetail';
 import {
-  CapacityStatus, CollectionStatus, MountStatus, formatBytes,
-  formatObservationTime, formatUsage, useObservationClock,
+  CapacityStatus, CollectionStatus, MountStatus,
+  formatObservationTime, useObservationClock,
 } from '@/components/ResourceStatus';
 import { getFilesystem, listTieringPolicies, type FilesystemResource } from '@/services/tiering';
 import {
@@ -100,16 +102,14 @@ function Overview({ resource, now, mountError }: { resource: FilesystemResource;
       </Card>
       <Card className="rbh-card resource-overview-wide" title={<SectionHeading>容量摘要</SectionHeading>}>
         <CapacityStatus capacity={capacity} now={now} />
-        <dl className="resource-capacity">
-          {[
-            ['总容量', formatBytes(capacity.sample?.totalBytes)],
-            ['已用容量', formatBytes(capacity.sample?.usedBytes)],
-            ['可用容量', formatBytes(capacity.sample?.availableBytes)],
-            ['使用率', formatUsage(capacity.sample?.usedRatio)],
-          ].map(([label, value]) => (
-            <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
-          ))}
-        </dl>
+        {/* 与列表、OST、MDT 共用同一格式化与配色，概览不再并排四格。 */}
+        <CapacityBar variant="full" label="文件系统容量使用率" className="resource-capacity-summary"
+          sample={capacity.sample ? {
+            total: capacity.sample.totalBytes,
+            used: capacity.sample.usedBytes,
+            available: capacity.sample.availableBytes,
+            ratio: capacity.sample.usedRatio,
+          } : null} />
       </Card>
       <Card className="rbh-card resource-overview-wide" title={<SectionHeading>关联分层策略</SectionHeading>}>
         <RelatedPolicies filesystem={resource.id} />
@@ -192,7 +192,9 @@ export default function ResourceDetailDrawer({ id, onClose, onRemoved }: Props) 
         open
         width={850}
         title={registration?.name || resource?.id || id}
-        subTitle={registration ? registration.cluster?.name ?? '未归属集群' : undefined}
+        icon={<ClusterOutlined />}
+        // 副标题用真实挂载路径，避免与标题里的文件系统名重复。
+        subTitle={resource?.mountPath ? `挂载于 ${resource.mountPath}` : undefined}
         onClose={onClose}
         activeKey={tab}
         onTabChange={changeTab}

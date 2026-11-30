@@ -158,7 +158,7 @@ export default function Policies() {
     ['已启用策略', scopedRows.filter(({ enabled: policyEnabled }) => policyEnabled).length, 'success'],
     ...(filesystem ? [] : [['本地草稿', drafts.length] as [string, number]]),
     // 后端 summary 响应可能不含 awaitingApproval，用 ?? 0 兜底避免求和为 NaN。
-    ['全局活动执行', stats ? stats.queued + stats.running + stats.paused + (stats.awaitingApproval ?? 0) : '—', 'loading'],
+    ['全局活动执行', stats ? stats.queued + stats.running + stats.paused + (stats.awaitingApproval ?? 0) : '—', 'warning'],
     ['近 24 小时全局完成对象', stats?.completedLastDay ?? '—', 'success'],
   ];
 

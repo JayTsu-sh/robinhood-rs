@@ -28,7 +28,7 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     key: 'storage',
     title: '存储资源',
-    items: [{ key: '/resources', title: 'Lustre 集群' }],
+    items: [{ key: '/resources', title: 'Lustre 文件系统' }],
   },
   {
     key: 'tiering',

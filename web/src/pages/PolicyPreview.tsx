@@ -125,7 +125,7 @@ export default function PolicyPreview() {
     >
       {filesystems.length ? <PreviewForm filesystems={filesystems} /> : (
         <Alert type="info" showIcon message="暂无可预览池迁移的文件系统"
-          description={<Link to="/resources">查看 Lustre 集群和可用池</Link>} />
+          description={<Link to="/resources">查看 Lustre 文件系统和可用池</Link>} />
       )}
     </InventoryPage>
   );

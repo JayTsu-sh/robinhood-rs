@@ -69,8 +69,26 @@
   border-bottom: 1px solid #f0f0f0;
 }
 
+/* LISA 头部：40×40 浅色底圆角图标 + 主色图标。 */
+.rbh-drawer-detail-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: #eef4fd;
+  color: var(--rbh-color-primary);
+  font-size: 20px;
+}
+
 .rbh-drawer-detail-heading {
+  display: flex;
+  flex: 1 1 auto;
   min-width: 0;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .rbh-drawer-detail-title.ant-typography {
@@ -79,7 +97,6 @@
   font-size: 20px;
   font-weight: 600;
   line-height: 28px;
-  overflow-wrap: anywhere;
 }
 
 .rbh-drawer-detail-subtitle.ant-typography {
@@ -203,23 +220,38 @@
 
 /* ---------------- Statistic 内联统计条 ---------------- */
 /*
- * LISA 「监控管理 > 任务列表」页头统计：单行 flex、无卡片外壳、无 hover，
+ * LISA 「监控管理 > 任务列表」页头统计：无卡片外壳、无 hover，
  * 数字 20px 主色在上、标签 14px 在下，每项左侧 1px 竖线，整块底部一条分隔线。
  *
+ * 布局按一行 8 个等分槽位（grid），每项只占 1/8，不再固定 48px 紧排；
+ * 1200 以下 4 列、768 以下 2 列，390 下换行且不横向滚动。
  * 规则全部收敛在 .rbh-stat-inline 作用域内：详情页运行统计、预览与向导结果仍走
  * antd Statistic 默认样式，不会被这里的选择器命中。
  */
 .rbh-stat-inline {
-  display: flex;
-  /* 与 .rbh-page-content 的 16px gap 取其一，避免叠加成 32px */
-  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  align-items: flex-start;
+  /* 保留 LISA 列表口径的段后 16px；与 .rbh-page-content 的 gap 叠加即为统计条到列表的留白。 */
+  margin: 0 0 16px;
   padding: 0 0 24px;
   border-bottom: 1px solid rgba(0, 0, 0, 0.1);
 }
 
+@media (max-width: 1199.98px) {
+  .rbh-stat-inline {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767.98px) {
+  .rbh-stat-inline {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .rbh-stat-inline > .ant-statistic {
   display: flex;
-  flex: 1 1 0;
   /* DOM 顺序是 title → content，反向排列后数字在上、标签在下 */
   flex-direction: column-reverse;
   min-width: 0;
@@ -256,13 +288,141 @@
 }
 
 .rbh-stat-icon-success {
-  color: #52c41a;
+  color: var(--rbh-color-success);
 }
 
 .rbh-stat-icon-error {
-  color: #ff4d4f;
+  color: var(--rbh-color-error);
+}
+
+.rbh-stat-icon-warning {
+  color: var(--rbh-color-warning);
 }
 
 .rbh-stat-icon-loading {
   color: var(--rbh-color-primary);
+}
+
+/* ---------------- CapacityBar 容量条 ---------------- */
+/*
+ * 列表页、抽屉概览、OST 容量与 MDT inode 用量共用：
+ * 6px 圆角堆叠条 + 12px 次级文字。已用段按 >=70% / >=90% 切换语义色，
+ * 使用率 >0 时最小 2px，保证极小占比仍然可见；未知值统一 --。
+ */
+.rbh-capacity {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rbh-capacity-track {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #f0f0f0;
+}
+
+.rbh-capacity-fill {
+  display: block;
+  min-width: 2px;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--rbh-color-primary);
+}
+
+.rbh-capacity-fill-warning {
+  background: var(--rbh-color-warning);
+}
+
+.rbh-capacity-fill-error {
+  background: var(--rbh-color-error);
+}
+
+/* 三段式堆叠（存储池）：已用按阈值着色，可用浅蓝，不可用灰色。 */
+.rbh-capacity-seg {
+  display: block;
+  height: 100%;
+}
+
+.rbh-capacity-seg-primary {
+  background: var(--rbh-color-primary);
+}
+
+.rbh-capacity-seg-warning {
+  background: var(--rbh-color-warning);
+}
+
+.rbh-capacity-seg-error {
+  background: var(--rbh-color-error);
+}
+
+.rbh-capacity-seg-available {
+  background: #e8f0fb;
+}
+
+.rbh-capacity-seg-unavailable {
+  background: #bfbfbf;
+}
+
+.rbh-capacity-text,
+.rbh-capacity-summary {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 1px 6px;
+  color: rgba(0, 0, 0, 0.45);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.rbh-capacity-text > span,
+.rbh-capacity-summary > span {
+  white-space: nowrap;
+}
+
+.rbh-capacity-meter {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 条自适应剩余宽度（最小 60px），百分比固定右侧、不换行、不压条。 */
+.rbh-capacity-meter .rbh-capacity-track {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 60px;
+}
+
+.rbh-capacity-ratio {
+  flex: 0 0 auto;
+  color: var(--rbh-color-primary);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.rbh-capacity-ratio-warning {
+  color: var(--rbh-color-warning-text);
+}
+
+.rbh-capacity-ratio-error {
+  color: var(--rbh-color-error);
+}
+
+.rbh-capacity-empty {
+  color: rgba(0, 0, 0, 0.45);
+  font-size: 12px;
+}
+
+@media (max-width: 575px) {
+  .rbh-capacity-text,
+  .rbh-capacity-summary {
+    font-size: 11px;
+    line-height: 16px;
+  }
 }

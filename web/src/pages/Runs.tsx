@@ -61,7 +61,7 @@ export default function Runs() {
   return (
     <InventoryPage title="执行记录" status="ready" refresh={refreshAll} refreshing={refreshing}>
       <InventoryStatistics variant="inline" items={[
-        ['派发中', stats?.running ?? '—', 'loading'],
+        ['派发中', stats?.running ?? '—', 'warning'],
         ['已暂停', stats?.paused ?? '—'],
         ['待审批', stats?.awaitingApproval ?? '—'],
         ['派发已结束', stats?.ended ?? '—', 'success'],

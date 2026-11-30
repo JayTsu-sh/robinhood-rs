@@ -1,4 +1,4 @@
-import { RedoOutlined } from '@ant-design/icons';
+import { PlayCircleOutlined, RedoOutlined } from '@ant-design/icons';
 import { Link, useSearchParams } from '@umijs/max';
 import { Alert, Button, Card, Checkbox, Descriptions, Flex, Spin, Tooltip } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -112,7 +112,12 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
       open
       width={850}
       title={`运行 #${id}`}
-      subTitle={run ? `${run.policyName ?? `策略 #${run.policyIdExact}`} · 修订 ${run.revisionExact}` : '正在读取运行信息'}
+      icon={<PlayCircleOutlined />}
+      // 副标题只用真实字段：策略名与开始时间；读不到开始时间就只保留策略名。
+      subTitle={run ? [
+        run.policyName ?? `策略 #${run.policyIdExact}`,
+        run.startedAt != null ? `开始于 ${executionTime(run.startedAt)}` : undefined,
+      ].filter(Boolean).join(' · ') : undefined}
       onClose={onClose}
       activeKey={tab}
       onTabChange={(value) => setParams(executionFilters(params, { tab: value === 'overview' ? undefined : value }))}

@@ -34,6 +34,15 @@
   flex: 0 0 auto;
 }
 
+/* 整行可点击：仅 /runs 列表面板生效（见 RunHistoryTable 的 plain 变体）。 */
+.rbh-runs-table-plain .ant-table-tbody > tr.ant-table-row {
+  cursor: pointer;
+}
+
+.rbh-runs-table-plain .ant-table-tbody > tr.ant-table-row:hover > td {
+  background: #fafafa;
+}
+
 /* 游标分页：与表格同容器、右下对齐，去掉表卡时代的整条分隔线。 */
 .rbh-runs-table .console-pagination {
   margin: 0;

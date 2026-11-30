@@ -1,11 +1,12 @@
-import { Button, Empty, Table, Typography, theme, type TableColumnsType } from 'antd';
+import { Button, Empty, Table, Typography, type TableColumnsType } from 'antd';
 import { useState, type ReactNode } from 'react';
-import { CapacityStatus, formatBytes, formatUsage } from '@/components/ResourceStatus';
+import CapacityBar, {
+  capacityTone, formatCapacityBytes, formatCapacityRatio,
+} from '@/components/CapacityBar';
+import { CapacityStatus } from '@/components/ResourceStatus';
 import { Reason } from '@/services/resourceHealth';
 import type { Capacity, FilesystemResource, MdtResource, PoolResource } from '@/services/tiering';
 import './resource-storage.css';
-
-type CapacityMetric = Exclude<keyof NonNullable<Capacity['sample']>, 'observedAt'>;
 
 interface OstRow {
   index: number;
@@ -14,30 +15,31 @@ interface OstRow {
 }
 
 function PoolCapacity({ sample }: { sample: Capacity['sample'] }) {
-  const { token } = theme.useToken();
-  if (!sample) return '—';
+  if (!sample) return <span className="rbh-capacity-empty">--</span>;
   const { totalBytes, usedBytes, availableBytes, usedRatio } = sample;
   const otherBytes = Math.max(0, totalBytes - usedBytes - availableBytes);
+  // 与列表 / OST / MDT 共用格式化与阈值色，避免存储池容量出现第二套口径。
   const segments = [
-    { label: '已用', bytes: usedBytes, color: token.colorPrimary },
-    { label: '可用', bytes: availableBytes, color: token.colorFillSecondary },
-    { label: '不可用', bytes: otherBytes, color: token.colorTextTertiary },
+    { label: '已用', bytes: usedBytes, className: `rbh-capacity-seg-${capacityTone(usedRatio)}` },
+    { label: '可用', bytes: availableBytes, className: 'rbh-capacity-seg-available' },
+    { label: '不可用', bytes: otherBytes, className: 'rbh-capacity-seg-unavailable' },
   ];
   return (
     <div className="storage-capacity">
       <div className="storage-capacity-total">
-        <strong>{formatUsage(usedRatio)}</strong>
-        <span>总量 {formatBytes(totalBytes)}</span>
+        <strong>{formatCapacityRatio(usedRatio)}</strong>
+        <span>总量 {formatCapacityBytes(totalBytes)}</span>
       </div>
-      <div className="storage-capacity-track" aria-hidden="true" style={{ backgroundColor: token.colorFillQuaternary }}>
-        {segments.map(({ label, bytes, color }) => bytes > 0 && (
-          <span key={label} style={{ flexBasis: `${totalBytes > 0 ? bytes / totalBytes * 100 : 0}%`, backgroundColor: color }} />
+      <div className="rbh-capacity-track storage-capacity-track" aria-hidden="true">
+        {segments.map(({ label, bytes, className }) => bytes > 0 && (
+          <span key={label} className={`rbh-capacity-seg ${className}`}
+            style={{ flexBasis: `${totalBytes > 0 ? bytes / totalBytes * 100 : 0}%` }} />
         ))}
       </div>
       <div className="storage-capacity-values">
-        {segments.filter(({ label, bytes }) => label !== '不可用' || bytes > 0).map(({ label, bytes, color }) => (
+        {segments.filter(({ label, bytes }) => label !== '不可用' || bytes > 0).map(({ label, bytes, className }) => (
           <span key={label}>
-            <i aria-hidden="true" style={{ backgroundColor: color }} />{label} {formatBytes(bytes)}
+            <i aria-hidden="true" className={className} />{label} {formatCapacityBytes(bytes)}
           </span>
         ))}
       </div>
@@ -47,43 +49,6 @@ function PoolCapacity({ sample }: { sample: Capacity['sample'] }) {
 
 function StorageTableScroll({ label, children }: { label: string; children: ReactNode }) {
   return <div className="storage-table-scroll" role="group" aria-label={label} tabIndex={0}>{children}</div>;
-}
-
-function capacityColumn(title: string, metric: CapacityMetric): TableColumnsType<OstRow>[number] {
-  return {
-    title, key: metric, width: 110, align: 'right',
-    sorter: (a, b, order) => {
-      const left = a.capacity?.sample?.[metric];
-      const right = b.capacity?.sample?.[metric];
-      if (left !== undefined && right !== undefined) return left - right;
-      // Ant Design reverses the comparator for descending order.
-      return (Number(left === undefined) - Number(right === undefined)) * (order === 'descend' ? -1 : 1);
-    },
-    render: (_, { capacity }) => {
-      const value = capacity?.sample?.[metric];
-      return metric === 'usedRatio' ? formatUsage(value) : formatBytes(value);
-    },
-  };
-}
-
-type InodeMetric = Exclude<keyof NonNullable<MdtResource['inodes']['sample']>, 'observedAt'>;
-const inodeCount = new Intl.NumberFormat('zh-CN');
-
-function inodeColumn(title: string, metric: InodeMetric): TableColumnsType<MdtResource>[number] {
-  return {
-    title, key: metric, width: 110, align: 'right',
-    sorter: metric === 'availableInodes' || metric === 'usedRatio' ? (a, b, order) => {
-      const left = a.inodes.sample?.[metric];
-      const right = b.inodes.sample?.[metric];
-      if (left !== undefined && right !== undefined) return left - right;
-      return (Number(left === undefined) - Number(right === undefined)) * (order === 'descend' ? -1 : 1);
-    } : undefined,
-    render: (_, { inodes }) => {
-      const value = inodes.sample?.[metric];
-      if (value === undefined) return '—';
-      return metric === 'usedRatio' ? formatUsage(value) : inodeCount.format(value);
-    },
-  };
 }
 
 export default function ResourceStorage({ resource, now }: {
@@ -149,10 +114,25 @@ export default function ResourceStorage({ resource, now }: {
         </>
       ) : <Typography.Text type="secondary">{membershipUnknown ? '池成员未知' : '未加入存储池'}</Typography.Text>,
     },
-    capacityColumn('总容量', 'totalBytes'),
-    capacityColumn('已用容量', 'usedBytes'),
-    capacityColumn('可用容量', 'availableBytes'),
-    capacityColumn('使用率', 'usedRatio'),
+    {
+      title: '容量使用', width: 260,
+      // 原「总容量/已用/可用/使用率」四列合并为一条容量条，仍按使用率排序。
+      sorter: (a, b, order) => {
+        const left = a.capacity?.sample?.usedRatio;
+        const right = b.capacity?.sample?.usedRatio;
+        if (left !== undefined && right !== undefined) return left - right;
+        return (Number(left === undefined) - Number(right === undefined)) * (order === 'descend' ? -1 : 1);
+      },
+      render: (_, { capacity }) => {
+        const sample = capacity?.sample;
+        return <CapacityBar variant="full" label="OST 容量使用率" sample={sample ? {
+          total: sample.totalBytes,
+          used: sample.usedBytes,
+          available: sample.availableBytes,
+          ratio: sample.usedRatio,
+        } : null} />;
+      },
+    },
     {
       title: '采集状态', width: 230,
       render: (_, { index, capacity }) => (
@@ -170,10 +150,25 @@ export default function ResourceStorage({ resource, now }: {
   })) ?? [];
   const mdtColumns: TableColumnsType<MdtResource> = [
     { title: '目标名称', dataIndex: 'name', render: (name) => <span className="console-mono">{name}</span> },
-    inodeColumn('inode 总量', 'totalInodes'),
-    inodeColumn('已用', 'usedInodes'),
-    inodeColumn('可用', 'availableInodes'),
-    inodeColumn('使用率', 'usedRatio'),
+    {
+      title: '容量使用', width: 260,
+      // 与 OST 容量列同一组件与格式化；inode 用计数值而不是字节单位。
+      sorter: (a, b, order) => {
+        const left = a.inodes.sample?.usedRatio;
+        const right = b.inodes.sample?.usedRatio;
+        if (left !== undefined && right !== undefined) return left - right;
+        return (Number(left === undefined) - Number(right === undefined)) * (order === 'descend' ? -1 : 1);
+      },
+      render: (_, { inodes }) => {
+        const sample = inodes.sample;
+        return <CapacityBar variant="full" unit="count" label="MDT inode 使用率" sample={sample ? {
+          total: sample.totalInodes,
+          used: sample.usedInodes,
+          available: sample.availableInodes,
+          ratio: sample.usedRatio,
+        } : null} />;
+      },
+    },
     {
       title: '采集状态', width: 230,
       render: (_, { inodes }) => <CapacityStatus capacity={inodes} now={now} metric="inode 用量" />,
@@ -186,7 +181,7 @@ export default function ResourceStorage({ resource, now }: {
         {pools === null ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={
           <><div>未取得 OST 池信息</div><Reason reason={resource.reason} /></>
         } /> : (
-          <StorageTableScroll label="横向滚动存储池表格">
+          <StorageTableScroll label="存储池表格">
             <Table className="storage-pool-table"
               columns={poolColumns} dataSource={pools} rowKey="name" size="small" tableLayout="fixed"
               pagination={pools.length > 10 ? { defaultPageSize: 10 } : false}
@@ -202,7 +197,7 @@ export default function ResourceStorage({ resource, now }: {
             <Button size="small" onClick={() => setSelectedPool(null)}>清除筛选</Button>
           </div>}
         </div>
-        <StorageTableScroll label="横向滚动 OST 表格">
+        <StorageTableScroll label="OST 表格">
           <Table className="storage-ost-table" columns={ostColumns} dataSource={targets} rowKey="index"
             size="small" tableLayout="fixed" sortDirections={['descend', 'ascend']}
             pagination={targets.length > 10 ? { defaultPageSize: 10 } : false}
@@ -216,7 +211,7 @@ export default function ResourceStorage({ resource, now }: {
           <Typography.Title id="storage-mdt-heading" level={2} className="resource-subheading">MDT inode 用量</Typography.Title>
         </div>
         <Reason reason={mdtReason ?? null} />
-        <StorageTableScroll label="横向滚动 MDT 表格">
+        <StorageTableScroll label="MDT 表格">
           <Table className="storage-mdt-table" columns={mdtColumns} dataSource={mdtRows} rowKey="name"
             size="small" tableLayout="fixed" sortDirections={['descend', 'ascend']}
             pagination={mdtRows.length > 10 ? { defaultPageSize: 10 } : false}

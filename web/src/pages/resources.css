@@ -1,5 +1,5 @@
 /*
- * Lustre 集群页样式。
+ * Lustre 文件系统页样式。
  *
  * 白卡、表卡与筛选卡契约在 styles/page.css（随外壳加载），
  * 这里只保留本页独有的指标卡、表格内元素与标签规则。
@@ -24,18 +24,33 @@
 /*
  * 视觉对齐 LISA 任务列表页头统计：无卡片/边框/圆角，数字 20px 在上、
  * 标签 14px 在下，每项左侧 1px 竖线，整块底部一条分隔线。
+ * 布局与 .rbh-stat-inline 一致：一行 8 个等分槽位，1200 以下 4 列、768 以下 2 列。
  * 这仍是可点击的筛选按钮，故保留 hover/active/focus-visible 反馈与各自的语义色。
  */
 .lustre-metrics {
-  display: flex;
-  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  align-items: flex-start;
+  /* 与 .rbh-page-content 的 gap 叠加后保留 16px 段后间距（LISA 列表口径）。 */
+  margin: 0 0 16px;
   padding: 0 0 24px;
   border-bottom: 1px solid rgba(0, 0, 0, 0.1);
 }
 
+@media (max-width: 1199.98px) {
+  .lustre-metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767.98px) {
+  .lustre-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .lustre-metric {
   display: flex;
-  flex: 1 1 0;
   flex-direction: column;
   min-width: 0;
   padding: 0 0 0 10px;
@@ -46,28 +61,27 @@
   text-align: start;
   font: inherit;
   cursor: pointer;
+  /* 数字统一主色；语义色只用于图标与左竖线强调，避免三套数字色。 */
+  --lustre-metric-text: var(--rbh-color-primary);
 }
 
-/* 变体色分两层：accent 用于左竖线/悬停强调，text 用于白底上的可读数字（WCAG AA）。 */
+/* 变体色只负责 accent：左竖线 / 悬停强调；数字色统一走 --lustre-metric-text。 */
 .lustre-metric-blue {
   --lustre-metric-accent: var(--rbh-color-primary);
-  --lustre-metric-text: var(--rbh-color-primary);
 }
 
 .lustre-metric-green {
   --lustre-metric-accent: var(--rbh-color-success);
-  --lustre-metric-text: var(--rbh-color-success-text);
 }
 
 .lustre-metric-amber {
   --lustre-metric-accent: var(--rbh-color-warning);
-  --lustre-metric-text: var(--rbh-color-warning-text);
 }
 
 .lustre-metric-value {
   display: block;
   padding-bottom: 8px;
-  color: var(--lustre-metric-text);
+  color: var(--rbh-color-primary);
   font-size: 14px;
   line-height: 18px;
 }

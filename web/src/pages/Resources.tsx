@@ -9,11 +9,9 @@ import FilesystemRemoval, { FilesystemRemovalButton } from '@/components/Filesys
 import InventoryPage from '@/components/InventoryPage';
 import ResourceDetailDrawer from '@/components/ResourceDetailDrawer';
 import ResourceManagement, { useResourceManagement } from '@/components/ResourceManagement';
+import CapacityBar from '@/components/CapacityBar';
 import { statisticIcon } from '@/components/Statistic';
-import {
-  CapacityStatus, MountStatus, formatBytes,
-  formatUsage, useObservationClock,
-} from '@/components/ResourceStatus';
+import { CapacityStatus, MountStatus, useObservationClock } from '@/components/ResourceStatus';
 import {
   HealthWarning, PoolFailureList, failedPools, filesystemAbnormal, memberHealth, mountIssueDetail, reasonText,
   type ClusterHealth,
@@ -119,17 +117,19 @@ function resourceColumns(
       },
     },
     {
-      title: '总容量 / 使用率',
-      width: 150,
-      align: 'right',
+      title: '容量使用',
+      width: 180,
       render: (_, { resource }) => {
-        if (!resource) return '—';
+        if (!resource) return '--';
         const { capacity } = resource;
+        const sample = capacity.sample;
         return <>
-          <div>
-            {formatBytes(capacity.sample?.totalBytes)}
-            {capacity.sample && <span className="lustre-cell-note"> · {formatUsage(capacity.sample.usedRatio)}</span>}
-          </div>
+          <CapacityBar variant="compact" sample={sample ? {
+            total: sample.totalBytes,
+            used: sample.usedBytes,
+            available: sample.availableBytes,
+            ratio: sample.usedRatio,
+          } : null} />
           <CapacityStatus capacity={capacity} now={now} hideFresh />
         </>;
       },
@@ -271,11 +271,18 @@ export default function Resources() {
   });
   const clusterNames = [...new Set(management?.resources.flatMap(({ cluster }) => cluster ? [cluster.name] : []))]
     .sort((a, b) => a.localeCompare(b, 'zh-CN'));
-  const metrics = [
-    { label: '正常集群', value: healthCounts.normal, unit: '个集群', color: 'green', filter: 'normal' as const },
-    { label: '异常集群', value: healthCounts.abnormal, unit: '个集群', color: 'amber', filter: 'abnormal' as const },
-    { label: '未归属文件系统', value: unassigned, unit: '个文件系统', color: 'blue', filter: 'unassigned' as const },
+  // 计数只显示裸数值；单位由下方标签表达，避免「1 个集群」这类重复后缀。
+  const clusterStats = [
+    { label: '正常集群', value: healthCounts.normal, color: 'green', filter: 'normal' as const },
+    { label: '异常集群', value: healthCounts.abnormal, color: 'amber', filter: 'abnormal' as const },
   ];
+  const filesystemStats = [
+    { label: '未归属文件系统', value: unassigned, color: 'blue', filter: 'unassigned' as const },
+  ];
+  // 集群统计暂隐藏，待集群列表需求确认后恢复；定义与数据保留，便于后续集群列表复用。
+  const showClusterStats = false;
+  type Metric = (typeof clusterStats)[number] | (typeof filesystemStats)[number];
+  const metrics: Metric[] = showClusterStats ? [...clusterStats, ...filesystemStats] : filesystemStats;
 
   function refreshResources() {
     refresh();
@@ -307,26 +314,23 @@ export default function Resources() {
   return (
     <div className="lustre-resources">
       <InventoryPage
-        title="Lustre 集群"
+        title="Lustre 文件系统"
         status={status}
         error={state.status === 'error' ? state.message : undefined}
         refreshError={state.status === 'ready' ? state.refreshError : undefined}
         retry={refreshResources}
-        primaryAction={management?.canCreateMount && (
-          <ResourceManagement clusterNames={clusterNames} onRefresh={refreshResources} presentation="drawer" />
-        )}
       >
         {missingFilesystem && (
           <Alert type="warning" showIcon message="未指定文件系统"
             description="请从下方列表选择一个文件系统查看详情，或返回列表继续浏览。"
-            action={<Button onClick={() => navigate('/resources')}>返回 Lustre 集群列表</Button>} />
+            action={<Button onClick={() => navigate('/resources')}>返回 Lustre 文件系统列表</Button>} />
         )}
         {managementError && (
           <Alert type="warning" showIcon message="集群挂载信息读取失败" description={managementError}
             action={<Button onClick={reloadManagement}>重试</Button>} />
         )}
         <div className="lustre-metrics">
-          {metrics.map(({ label, value, unit, color, filter }) => {
+          {metrics.map(({ label, value, color, filter }) => {
             const active = healthFilter === filter;
             return (
               <button type="button" key={filter}
@@ -337,7 +341,7 @@ export default function Resources() {
                 onClick={() => navigate(active ? '/resources' : `/resources?health=${filter}`)}
               >
                 <span className="lustre-metric-value" id={`lustre-metric-${filter}`}>
-                  <strong>{value}</strong> {unit}
+                  <strong>{value}</strong>
                 </span>
                 <span className="lustre-metric-label">
                   {filter === 'normal' && statisticIcon('success')}
@@ -356,8 +360,13 @@ export default function Resources() {
             search={false}
             options={false}
             headerTitle={(
-              <Flex align="center" gap={12} wrap>
-                <h2 className="lustre-table-title">Lustre 文件系统</h2>
+              <Flex align="center" gap={12} wrap className="lustre-table-heading">
+                {/* LISA 惯例：创建按钮是工具栏行最左元素，标题紧随其后（12px），刷新留在最右。 */}
+                {management?.canCreateMount && (
+                  <ResourceManagement key="add" clusterNames={clusterNames}
+                    onRefresh={refreshResources} presentation="drawer" />
+                )}
+                <h2 className="lustre-table-title">文件系统列表</h2>
                 {healthFilter && (
                   <Button type="link" className="lustre-filter-clear" onClick={() => navigate('/resources')}>
                     清除筛选
@@ -370,7 +379,7 @@ export default function Resources() {
                 icon={<RedoOutlined aria-hidden />} loading={refreshing} onClick={refreshResources} />,
             ]}
             pagination={pagination}
-            scroll={{ x: 1150 }}
+            scroll={{ x: 1210 }}
             locale={{
               emptyText: <NoData description={allRows.length ? '没有符合筛选条件的文件系统' : '暂无 Lustre 资源'} />,
             }}
