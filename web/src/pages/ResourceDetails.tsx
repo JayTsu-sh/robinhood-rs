@@ -15,7 +15,7 @@ import {
 } from '@/services/resourceHealth';
 import { useInventory } from '@/services/useInventory';
 import { useResourceEvents } from '@/services/useResourceEvents';
-import { resourceOwnerLabels, withLiveMountStatus, type ResourceRegistration } from '@/services/resourceManagement';
+import { withLiveMountStatus, type ResourceRegistration } from '@/services/resourceManagement';
 import ResourceStorage from './ResourceStorage';
 import './resource-details.css';
 
@@ -89,13 +89,14 @@ function Overview({ resource, now, mountError }: { resource: FilesystemResource;
   return (
     <>
       <HealthSummary resource={resource} mountError={mountError} />
-      <Typography.Title level={2} className="resource-subheading">信息采集</Typography.Title>
-      <Space wrap>
+      <div className="resource-collection">
+        <Typography.Title level={2} className="resource-subheading">信息采集</Typography.Title>
         <CollectionStatus status={collectionStatus} observedAt={observedAt} now={now} />
         {observedAt !== null && <Typography.Text type="secondary">最近观测 {formatObservationTime(observedAt)}</Typography.Text>}
-      </Space>
-      <Typography.Title level={2} className="resource-subheading">容量摘要</Typography.Title>
-      <CapacityStatus capacity={capacity} now={now} />
+      </div>
+      <div className="resource-capacity-status">
+        <CapacityStatus capacity={capacity} now={now} hideFresh />
+      </div>
       <dl className="resource-capacity">
         {[
           ['总容量', formatBytes(capacity.sample?.totalBytes)],
@@ -115,22 +116,35 @@ function Overview({ resource, now, mountError }: { resource: FilesystemResource;
 function MountInformation({ resource, registration }: { resource: FilesystemResource; registration?: ResourceRegistration }) {
   const { id, mountStatus, mount } = resource;
   const source = mount?.source || (mountStatus === 'mounted' ? registration?.source : undefined);
-  let autoMount = '由外部负责';
-  if (registration?.owner === 'daemon') {
-    autoMount = registration.autoMount ? '开启' : '关闭';
-    if (registration.autoMount && !registration.desiredMounted) autoMount = '手动挂载后启用';
-  }
-  return <Descriptions column={{ xs: 1, md: 2 }} items={[
-    { key: 'id', label: '文件系统 ID', children: <span className="console-mono">{id}</span> },
-    { key: 'state', label: '挂载状态', children: <MountStatus status={mountStatus} /> },
-    { key: 'source', label: '挂载来源', children: <span className="console-mono">{source || '未取得'}</span> },
-    { key: 'mode', label: '访问模式', children: mount === null ? '未取得' : mount.readOnly ? '只读挂载' : '读写挂载' },
-    ...(registration ? [
-      { key: 'owner', label: '挂载所有权', children: resourceOwnerLabels[registration.owner] },
-      { key: 'options', label: '挂载参数', children: registration.options.join(', ') || '默认' },
-      { key: 'auto', label: 'daemon 重启后恢复挂载', children: autoMount },
-    ] : []),
-  ]} />;
+  const accessMode = mount === null ? '未取得' : mount.readOnly ? '只读挂载' : '读写挂载';
+  const options = registration?.options ?? [];
+  return (
+    <Descriptions className="resource-mount-table" column={1} colon={false} items={[
+      { key: 'state', label: '挂载状态', children: <MountStatus status={mountStatus} /> },
+      { key: 'mode', label: '访问模式', children: accessMode },
+      { key: 'id', label: '文件系统 ID', children: <span className="console-mono">{id}</span> },
+      {
+        key: 'source',
+        label: '挂载来源',
+        children: source ? (
+          <Typography.Text className="console-mono" copyable={{ text: source, tooltips: ['复制挂载来源', '已复制挂载来源'] }}>
+            {source}
+          </Typography.Text>
+        ) : '未取得',
+      },
+      ...(registration ? [{
+        key: 'options',
+        label: '挂载参数',
+        children: options.length ? (
+          <div className="resource-mount-options">
+            {options.map((option) => (
+              <span key={option} className="resource-mount-option console-mono">{option}</span>
+            ))}
+          </div>
+        ) : '默认',
+      }] : []),
+    ]} />
+  );
 }
 
 function ResourceDetails({ id }: { id: string }) {

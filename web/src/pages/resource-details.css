@@ -27,7 +27,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
   gap: 10px;
-  margin: 20px 0 26px;
+  margin: 12px 0 24px;
 }
 
 .resource-capacity > div {
@@ -39,23 +39,32 @@
 
 .resource-capacity dt {
   color: #536780;
+  font-size: 13px;
 }
 
 .resource-capacity dd {
   margin: 4px 0 0;
+  color: #263a52;
   font-size: 21px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .resource-panel h2.resource-subheading {
-  font-size: 18px;
+  margin: 0 0 12px;
+  color: #263a52;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .resource-health {
-  margin-bottom: 18px;
+  margin-bottom: 24px;
 }
 
 .resource-health-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -63,20 +72,164 @@
 
 .resource-health-list > li {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  align-content: flex-start;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 8px 0;
-  border-bottom: 1px solid #eaf0f6;
+  gap: 6px 8px;
+  padding: 12px 14px;
+  border: 1px solid #eaf0f6;
+  border-radius: 8px;
+  background: #f7f9fc;
+}
+
+.resource-health-list .ant-tag,
+.resource-collection .ant-tag,
+.resource-capacity-status .ant-tag,
+.resource-mount-table .ant-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  padding: 2px 8px;
+  border-color: transparent;
+  border-radius: 5px;
+  background: #edf1f6;
+  color: #506176;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.resource-health-list .ant-tag::before,
+.resource-collection .ant-tag::before,
+.resource-capacity-status .ant-tag::before,
+.resource-mount-table .ant-tag::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  content: '';
+}
+
+.resource-health-list .ant-tag-success,
+.resource-collection .ant-tag-success,
+.resource-capacity-status .ant-tag-success,
+.resource-mount-table .ant-tag-success {
+  background: #e5f5ed;
+  color: #16764f;
+}
+
+.resource-health-list .ant-tag-warning,
+.resource-collection .ant-tag-warning,
+.resource-capacity-status .ant-tag-warning,
+.resource-mount-table .ant-tag-warning {
+  background: #fff3d9;
+  color: #87580b;
+}
+
+.resource-health-list .ant-tag-error,
+.resource-collection .ant-tag-error,
+.resource-capacity-status .ant-tag-error,
+.resource-mount-table .ant-tag-error {
+  background: #fdebea;
+  color: #a33833;
 }
 
 .resource-health-label {
-  min-width: 96px;
+  margin-right: auto;
+  color: #536780;
   font-weight: 600;
 }
 
 .resource-health-detail {
+  flex-basis: 100%;
   color: #536780;
+  font-size: 13px;
+}
+
+.resource-collection {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.resource-collection h2.resource-subheading {
+  margin: 0;
+}
+
+.resource-collection .ant-typography {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.resource-capacity-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 8px;
+}
+
+.resource-capacity-status:empty {
+  display: none;
+}
+
+.resource-mount-table {
+  margin-top: 2px;
+}
+
+.resource-mount-table .ant-descriptions-item {
+  padding: 12px 0;
+}
+
+.resource-mount-table .ant-descriptions-row:not(:last-child) .ant-descriptions-item {
+  border-bottom: 1px solid #eef2f7;
+}
+
+.resource-mount-table .ant-descriptions-item-container {
+  align-items: center;
+}
+
+.resource-mount-table .ant-descriptions-item-label {
+  width: 120px;
+  flex-shrink: 0;
+  color: #64758b;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.resource-mount-table .ant-descriptions-item-content {
+  color: #263a52;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.resource-mount-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.resource-mount-option {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 1px solid #e0e7ef;
+  border-radius: 5px;
+  background: #f7f9fc;
+  color: #263a52;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+@media (max-width: 575px) {
+  .resource-health-list {
+    grid-template-columns: 1fr;
+  }
+
+  .resource-mount-table .ant-descriptions-item-label {
+    width: 96px;
+  }
 }
 
 .resource-health-detail .lustre-pool-list {
