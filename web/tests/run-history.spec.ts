@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import { pageTitle } from './page-title';
+import { drawerTitle, pageTitle } from './page-title';
 
 const run = {
   idExact: '9007199254740993', policyIdExact: '42', revisionExact: '3', policyName: '执行时的策略',
@@ -71,37 +71,45 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await expect(page.getByRole('link', { name: '#401', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '上一页' }).click();
   await page.getByRole('link', { name: `#${run.idExact}`, exact: true }).click();
-  await expect(pageTitle(page, `运行 #${run.idExact}`)).toBeVisible();
-  await expect(page.getByText('派发已结束', { exact: true })).toBeVisible();
-  await expect(page.getByText('仍有文件操作待核对')).toBeVisible();
-  await expect(page.getByRole('link', { name: '执行时的策略 · 修订 3' }))
+  // 运行详情不再是整页：列表之上打开 850 抽屉，URL 落到 /runs/<id> 并保留列表筛选（policyName）。
+  const detail = drawerTitle(page, `运行 #${run.idExact}`);
+  await expect(detail).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`#/runs/${run.idExact}\\?policyName=`));
+  await expect(detail.getByText('派发已结束', { exact: true })).toBeVisible();
+  await expect(detail.getByText('仍有文件操作待核对')).toBeVisible();
+  await expect(detail.getByRole('link', { name: '执行时的策略 · 修订 3' }))
     .toHaveAttribute('href', '#/policies/42/revisions/3');
-  await expect(page.getByText('9,007,199,254,740,993 B')).toBeVisible();
-  await page.getByRole('tab', { name: '逐文件明细' }).click();
-  await page.getByLabel('文件 FID').fill(file.fid);
-  await page.getByRole('button', { name: '查询', exact: true }).click();
-  await expect(page.getByRole('row').filter({ hasText: file.fid })).toContainText('结果未知');
-  await expect(page.getByText('migration_reconcile_pending', { exact: true })).toBeVisible();
+  await expect(detail.getByText('9,007,199,254,740,993 B')).toBeVisible();
+  await detail.getByRole('tab', { name: '逐文件明细' }).click();
+  await expect(page).toHaveURL(new RegExp(`#/runs/${run.idExact}\\?policyName=.*tab=operations`));
+  await detail.getByLabel('文件 FID').fill(file.fid);
+  await detail.getByRole('button', { name: '查询', exact: true }).click();
+  await expect(detail.getByRole('row').filter({ hasText: file.fid })).toContainText('结果未知');
+  await expect(detail.getByText('migration_reconcile_pending', { exact: true })).toBeVisible();
 
   await page.reload();
-  await expect(page.getByLabel('文件 FID')).toHaveValue(file.fid);
-  await page.getByRole('button', { name: '重置筛选' }).click();
-  await page.getByRole('button', { name: '下一页' }).click();
-  await expect(page.getByRole('row').filter({ hasText: file.fid })).toContainText('结果未知');
+  await expect(detail).toBeVisible();
+  await expect(detail.getByRole('tab', { name: '逐文件明细' })).toHaveAttribute('aria-selected', 'true');
+  await expect(detail.getByLabel('文件 FID')).toHaveValue(file.fid);
+  await detail.getByRole('button', { name: '重置筛选' }).click();
+  await detail.getByRole('button', { name: '下一页' }).click();
+  await expect(detail.getByRole('row').filter({ hasText: file.fid })).toContainText('结果未知');
   const initialReads = runQueries;
   reconciled = true;
   failMetadata = true;
-  await page.getByRole('button', { name: '刷新', exact: true }).click();
-  await expect(page.getByText('刷新运行状态失败')).toBeVisible();
-  await expect(page.getByRole('row').filter({ hasText: file.fid })).toContainText('已完成');
-  await expect(page.getByText('第 2 页')).toBeVisible();
+  // 页头「刷新」是列表页唯一的刷新入口（点在抽屉外会关抽屉）；
+  // 运行自身的刷新由抽屉标题行的「刷新运行」承担，且保持在当前分页。
+  await detail.getByRole('button', { name: '刷新运行' }).click();
+  await expect(detail.getByText('刷新运行状态失败')).toBeVisible();
+  await expect(detail.getByRole('row').filter({ hasText: file.fid })).toContainText('已完成');
+  await expect(detail.getByText('第 2 页')).toBeVisible();
   failMetadata = false;
-  await page.getByRole('button', { name: '刷新', exact: true }).click();
-  await expect(page.getByRole('row').filter({ hasText: file.fid })).toContainText('已完成');
-  await expect(page.getByText('第 2 页')).toBeVisible();
+  await detail.getByRole('button', { name: '刷新运行' }).click();
+  await expect(detail.getByRole('row').filter({ hasText: file.fid })).toContainText('已完成');
+  await expect(detail.getByText('第 2 页')).toBeVisible();
   expect(runQueries).toBeGreaterThan(initialReads);
-  await expect(page.getByText('仍有文件操作待核对')).toHaveCount(0);
-  await page.getByRole('button', { name: '查看证据' }).click();
+  await expect(detail.getByText('仍有文件操作待核对')).toHaveCount(0);
+  await detail.getByRole('button', { name: '查看证据' }).click();
   const details = page.getByRole('dialog', { name: '逐文件证据' });
   await expect(details).toContainText('计划目标池');
   await expect(details).toContainText('实际目标池');
@@ -119,20 +127,24 @@ test('the built console reads a recorded run and file evidence from the daemon',
 
   await page.goto(`/console/#/runs?policyId=${record.policyIdExact}`);
   await page.getByRole('link', { name: `#${record.idExact}`, exact: true }).click();
-  const revisionLink = page.getByRole('link', { name: `${record.policyName} · 修订 ${record.revisionExact}` });
+  const detail = drawerTitle(page, `运行 #${record.idExact}`);
+  await expect(detail).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`#/runs/${record.idExact}\\?policyId=${record.policyIdExact}`));
+  const revisionLink = detail.getByRole('link', { name: `${record.policyName} · 修订 ${record.revisionExact}` });
   await expect(revisionLink).toBeVisible();
-  await page.getByRole('tab', { name: '逐文件明细' }).click();
-  await page.getByRole('button', { name: '下一页' }).click();
-  await expect(page.getByText('第 2 页')).toBeVisible();
-  await page.getByLabel('文件 FID').fill('0x200000401:0x66:0x0');
-  await page.getByLabel('原因包含').fill('layout_swap');
-  await page.getByRole('button', { name: '查询', exact: true }).click();
-  await expect(page.getByRole('row').filter({ hasText: '[0x200000401:0x66:0x0]' })).toContainText('失败');
-  await expect(page.getByText('第 1 页')).toBeVisible();
+  await detail.getByRole('tab', { name: '逐文件明细' }).click();
+  await detail.getByRole('button', { name: '下一页' }).click();
+  await expect(detail.getByText('第 2 页')).toBeVisible();
+  await detail.getByLabel('文件 FID').fill('0x200000401:0x66:0x0');
+  await detail.getByLabel('原因包含').fill('layout_swap');
+  await detail.getByRole('button', { name: '查询', exact: true }).click();
+  await expect(detail.getByRole('row').filter({ hasText: '[0x200000401:0x66:0x0]' })).toContainText('失败');
+  await expect(detail.getByText('第 1 页')).toBeVisible();
   await page.reload();
-  await expect(page.getByLabel('原因包含')).toHaveValue('layout_swap');
-  await page.getByRole('button', { name: '重置筛选' }).click();
-  await page.getByRole('row').filter({ hasText: '[0x200000401:0x1:0x0]' })
+  await expect(detail).toBeVisible();
+  await expect(detail.getByLabel('原因包含')).toHaveValue('layout_swap');
+  await detail.getByRole('button', { name: '重置筛选' }).click();
+  await detail.getByRole('row').filter({ hasText: '[0x200000401:0x1:0x0]' })
     .getByRole('button', { name: '查看证据' }).click();
   const drawer = page.getByRole('dialog', { name: '逐文件证据' });
   await expect(drawer).toContainText('计划源池');
@@ -140,33 +152,33 @@ test('the built console reads a recorded run and file evidence from the daemon',
   await expect(drawer).toContainText('8、9');
   await drawer.press('Escape');
 
-  await page.getByRole('tab', { name: '异常明细' }).click();
-  await expect(page.getByRole('row').filter({ hasText: '[0x200000401:0x66:0x0]' })).toContainText('失败');
-  await expect(page.getByRole('row').filter({ hasText: '[0x200000401:0x1:0x0]' })).toHaveCount(0);
-  const reason = page.getByRole('row').filter({ hasText: 'layout_swap_failed' }).filter({ hasNotText: 'lustre.pool_migrate' });
+  await detail.getByRole('tab', { name: '异常明细' }).click();
+  await expect(detail.getByRole('row').filter({ hasText: '[0x200000401:0x66:0x0]' })).toContainText('失败');
+  await expect(detail.getByRole('row').filter({ hasText: '[0x200000401:0x1:0x0]' })).toHaveCount(0);
+  const reason = detail.getByRole('row').filter({ hasText: 'layout_swap_failed' }).filter({ hasNotText: 'lustre.pool_migrate' });
   await expect(reason).toContainText('1');
-  await page.getByLabel('原因包含').fill('layout_swap');
-  await page.getByRole('button', { name: '查询', exact: true }).click();
+  await detail.getByLabel('原因包含').fill('layout_swap');
+  await detail.getByRole('button', { name: '查询', exact: true }).click();
   const anomalyDownload = page.waitForEvent('download');
-  await page.getByRole('link', { name: '导出异常报告' }).click();
+  await detail.getByRole('link', { name: '导出异常报告' }).click();
   const anomalies = await anomalyDownload;
   expect(anomalies.suggestedFilename()).toBe(`run-${record.idExact}-exceptions.json`);
   const anomalyReport = JSON.parse(await readFile(await anomalies.path(), 'utf8'));
   expect(anomalyReport.scope.filters).toMatchObject({ exceptionsOnly: true, reasonContains: 'layout_swap' });
   expect(anomalyReport.operations).toHaveLength(1);
   expect(anomalyReport.operations[0]).toMatchObject({ fid: '[0x200000401:0x66:0x0]', state: 'failed', finishedAt: null });
-  await page.getByRole('tab', { name: '报告', exact: true }).click();
-  await expect(page.getByText('原因包含「layout_swap」')).toHaveCount(2);
-  await expect(page.getByRole('link', { name: '导出运行报告' }))
+  await detail.getByRole('tab', { name: '报告', exact: true }).click();
+  await expect(detail.getByText('原因包含「layout_swap」')).toHaveCount(2);
+  await expect(detail.getByRole('link', { name: '导出运行报告' }))
     .toHaveAttribute('href', `/api/runs/${record.idExact}/reports/run?reason=layout_swap`);
-  await expect(page.getByRole('cell', { name: '操作记录数 : 1', exact: true })).toHaveCount(2);
-  await page.getByRole('tab', { name: '异常明细' }).click();
-  await page.getByRole('button', { name: '重置筛选' }).click();
+  await expect(detail.getByRole('cell', { name: '操作记录数 : 1', exact: true })).toHaveCount(2);
+  await detail.getByRole('tab', { name: '异常明细' }).click();
+  await detail.getByRole('button', { name: '重置筛选' }).click();
 
-  await page.getByRole('tab', { name: '报告', exact: true }).click();
-  await expect(page.getByText('918,734,323,983,581,286 B')).toBeVisible();
+  await detail.getByRole('tab', { name: '报告', exact: true }).click();
+  await expect(detail.getByText('918,734,323,983,581,286 B')).toBeVisible();
   const fullDownload = page.waitForEvent('download');
-  await page.getByRole('link', { name: '导出运行报告' }).click();
+  await detail.getByRole('link', { name: '导出运行报告' }).click();
   const full = await fullDownload;
   expect(full.suggestedFilename()).toBe(`run-${record.idExact}.json`);
   const report = JSON.parse(await readFile(await full.path(), 'utf8'));

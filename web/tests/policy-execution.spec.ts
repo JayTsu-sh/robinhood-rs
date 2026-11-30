@@ -185,7 +185,9 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   const manualRun = page.url().split('/').at(-1)!;
   await expect.poll(async () => (await readRun(request, manualRun)).state).toBe('finished');
   await page.getByRole('tab', { name: '逐文件明细' }).click();
-  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  // 运行详情现在开在列表之上的抽屉：页头「刷新」在抽屉外，会先关抽屉，
+  // 运行自身的刷新由抽屉标题行的「刷新运行」承担。
+  await page.getByRole('button', { name: '刷新运行' }).click();
   await expect(page.getByRole('row').filter({ hasText: ids[0] })).toContainText('已完成');
   await expect(page.getByRole('row').filter({ hasText: ids[1] })).toContainText('link_outside_scope');
 

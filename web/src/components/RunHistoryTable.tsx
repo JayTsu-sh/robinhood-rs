@@ -1,4 +1,3 @@
-import { RedoOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useSearchParams } from '@umijs/max';
 import { Button, Card, Flex, Input, Select, Typography } from 'antd';
@@ -9,8 +8,10 @@ import { ExecutionStatus, executionElapsed, executionMode, executionTime, execut
 import { executionFilters, listRuns, runDetailsPath, type RunFilters, type RunHistory } from '@/services/executions';
 import { policyDetailsPath } from '@/services/policies';
 
-const columns: ProColumns<RunHistory>[] = [
-  { title: '运行 ID', width: 100, render: (_, row) => <Link to={runDetailsPath(row.idExact)}>#{row.idExact}</Link> },
+const columns = (detailQuery: string): ProColumns<RunHistory>[] => [
+  { title: '运行 ID', width: 100, render: (_, row) => (
+    <Link to={`${runDetailsPath(row.idExact)}${detailQuery ? `?${detailQuery}` : ''}`}>#{row.idExact}</Link>
+  ) },
   { title: '执行时的策略', width: 260, render: (_, row) => (
     <Link to={policyDetailsPath(row.policyIdExact, row.revisionExact)}>
       {row.policyName ?? `策略 #${row.policyIdExact}`} · 修订 {row.revisionExact}
@@ -92,16 +93,15 @@ function RunFilterForm({
   );
 }
 
-export default function RunHistoryTable({ policyId, variant = 'card', onRefresh }: {
+export default function RunHistoryTable({ policyId, variant = 'card', refreshKey }: {
   policyId?: string;
-  /** card：详情页沿用卡片外壳；plain：列表页去卡片，筛选条与刷新按钮同排 */
+  /** card：详情页沿用卡片外壳；plain：列表页去卡片，筛选条与页头刷新同页 */
   variant?: 'card' | 'plain';
-  /** plain 变体刷新列表时同步刷新页面统计 */
-  onRefresh?: () => void;
+  /** 列表页受控刷新信号：页头「刷新」变化时列表回到第 1 页重新读取。 */
+  refreshKey?: number;
 }) {
   const [params, setParams] = useSearchParams();
   const [sequence, setSequence] = useState(0);
-  const [listRefreshKey, setListRefreshKey] = useState(0);
   const policy = policyId ?? params.get('policyId');
   const policyName = policyId === undefined ? params.get('policyName') : null;
   const runId = params.get('runId');
@@ -113,6 +113,17 @@ export default function RunHistoryTable({ policyId, variant = 'card', onRefresh 
   }), [policy, policyName, runId, state, activationMode]);
   const load = useCallback((cursor: string | undefined, signal: AbortSignal) => listRuns(filter, cursor, signal), [filter]);
   const filterKey = JSON.stringify(filter);
+  // 运行详情的链接带上当前列表筛选，关闭抽屉回到 /runs 后列表保持同一筛选（如 policyId）。
+  const detailQuery = useMemo(() => {
+    const next = new URLSearchParams();
+    if (policy) next.set('policyId', policy);
+    if (policyName) next.set('policyName', policyName);
+    if (runId) next.set('runId', runId);
+    if (state) next.set('runState', state);
+    if (activationMode) next.set('activationMode', activationMode);
+    return next.toString();
+  }, [policy, policyName, runId, state, activationMode]);
+  const tableColumns = useMemo(() => columns(detailQuery), [detailQuery]);
 
   function apply(values: RunFilters) {
     setParams(executionFilters(params, {
@@ -124,8 +135,9 @@ export default function RunHistoryTable({ policyId, variant = 'card', onRefresh 
 
   const activeFilter = filter.policyName || filter.runId || filter.state || filter.activationMode || (filter.policyId && !policyId);
   const results = (
-    <CursorResults key={`${filterKey}/${sequence}`} refreshKey={listRefreshKey} load={load} refreshable>
-      {(rows) => <ProTable columns={columns} rowKey="idExact" dataSource={rows} search={false}
+    <CursorResults key={`${filterKey}/${sequence}`} refreshKey={refreshKey} load={load}
+      refreshable={variant === 'card'} resetOnRefresh={variant === 'plain'}>
+      {(rows) => <ProTable columns={tableColumns} rowKey="idExact" dataSource={rows} search={false}
         options={false} toolBarRender={false} pagination={false} scroll={{ x: 1490 }}
         locale={{
           emptyText: <NoData description={activeFilter ? '没有符合筛选条件的运行' : '暂无执行记录'} />,
@@ -138,16 +150,6 @@ export default function RunHistoryTable({ policyId, variant = 'card', onRefresh 
       <div className="rbh-table-panel rbh-runs-table">
         <div className="rbh-runs-toolbar">
           <RunFilterForm key={filterKey} filter={filter} policyId={policyId} apply={apply} inline />
-          <Button
-            className="rbh-table-refresh"
-            type="default"
-            aria-label="刷新"
-            icon={<RedoOutlined aria-hidden />}
-            onClick={() => {
-              setListRefreshKey((value) => value + 1);
-              onRefresh?.();
-            }}
-          />
         </div>
         {results}
       </div>
