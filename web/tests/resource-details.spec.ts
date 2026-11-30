@@ -3,6 +3,16 @@ import type { Capacity, FilesystemResource } from '../src/services/tiering';
 import { drawerTitle } from './page-title';
 import { controlResourceEvents } from './resource-events';
 
+/** 500ms 稳定窗口：确认没有迟到的重复请求。 */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 500));
+
+/** 两段式计数：先等到达期望值，再用稳定窗口确认没有被后续请求改写。 */
+async function expectSettledCount(read: () => number, expected: number) {
+  await expect.poll(read).toBe(expected);
+  await settle();
+  expect(read()).toBe(expected);
+}
+
 test('creates a Lustre mount even when a background read fails during editing', async ({ page }) => {
   const send = await controlResourceEvents(page);
   let registered = false;
@@ -240,7 +250,9 @@ test('lists an externally discovered mount without registering it', async ({ pag
 });
 
 test('updates the open resource on notification and follows an associated policy', async ({ page }) => {
-  const send = await controlResourceEvents(page);
+  // 该用例只验证通知驱动的刷新并精确断言详情读取次数：显式冻结连接 open，
+  // 避免连接时序混入计数（生产连接语义由「复用列表实例」探针用例覆盖）。
+  const send = await controlResourceEvents(page, { openOnConnect: false });
   const now = Math.floor(Date.now() / 1000);
   const sample = { observedAt: now, totalBytes: 1024, usedBytes: 512, availableBytes: 256, usedRatio: 0.5 };
   const zeroSample = { ...sample, totalBytes: 0, usedBytes: 0, availableBytes: 0, usedRatio: 0 };
@@ -526,7 +538,8 @@ test('sorts MDT inode usage and distinguishes missing samples from zero on narro
 
 /** 两个已挂载、均正常的文件系统，供「抽屉导航优先级」类用例复用。 */
 async function mockClusters(page: Page) {
-  // 冻结 SSE：关闭抽屉不应因 EventSource 重连/事件额外刷新列表，刷新次数才可精确断言。
+  // 可控 EventSource 桩：默认按生产语义在建连时派发 open（组件侧首次 open 已去重），
+  // 避免 e2e 连接真实后端的 SSE，同时让打开/关闭的计数在真实连接语义下成立。
   await controlResourceEvents(page);
   const now = Math.floor(Date.now() / 1000);
   const filesystem = (id: string): FilesystemResource => ({
@@ -569,20 +582,38 @@ test('drawer clicks never replace the navigation that triggered them', async ({ 
   // 850 抽屉遮住右侧：用更宽的视口让统计卡落在可见区，断言的是点击语义而不是遮罩几何。
   await page.setViewportSize({ width: 1920, height: 900 });
   await page.goto('/console/#/resources?health=normal');
+  await expect(page.getByRole('row').filter({ hasText: 'lab-a' })).toBeVisible();
+  await settle();
+  const listReadsBeforeOpen = listReads;
+  const managementReadsBeforeOpen = managementReads;
+  // 列表节点句柄：打开详情后若页面被卸载重挂，这个节点会从文档里消失。
+  const listPanel = await page.locator('.rbh-table-panel').elementHandle();
+  const loadingOutsideDrawer = () => page.evaluate(() => [...document.querySelectorAll('.console-loading')]
+    .filter((element) => !element.closest('.ant-drawer')).length);
+
   await page.getByRole('link', { name: 'lab-a', exact: true }).click();
   await expect(drawerTitle(page, 'lab-a')).toBeVisible();
   await expect(page).toHaveURL(/#\/resources\/detail\?filesystem=lab-a&health=normal$/);
+  // 打开详情不重取列表（路由复用同一实例），抽屉自己读一次挂载信息。
+  await expectSettledCount(() => listReads, listReadsBeforeOpen);
+  await expectSettledCount(() => managementReads, managementReadsBeforeOpen + 1);
+  // 列表没有被卸载重挂，也没有出现全屏「正在读取」（抽屉内的局部 loading 不算）。
+  expect(await listPanel!.evaluate((element) => element.isConnected)).toBe(true);
+  expect(await loadingOutsideDrawer()).toBe(0);
 
-  // 点当前详情自己的行链接：完整 hash 不变，不能被当成点外关闭。
+  // 点当前详情自己的行链接：完整 hash 不变，不能被当成点外关闭，也不新增历史记录。
+  const historyAfterOpen = await page.evaluate(() => window.history.length);
   await page.getByRole('link', { name: 'lab-a', exact: true }).click();
   await expect(drawerTitle(page, 'lab-a')).toBeVisible();
   await expect(page).toHaveURL(/#\/resources\/detail\?filesystem=lab-a&health=normal$/);
+  expect(await page.evaluate(() => window.history.length)).toBe(historyAfterOpen);
 
-  // 点同一页另一行：切换到那一条详情，而不是被关闭逻辑打回列表。
+  // 点同一页另一行：切换到那一条详情，而不是被关闭逻辑打回列表；列表仍不重取。
   await page.getByRole('link', { name: 'lab-b', exact: true }).click();
   await expect(drawerTitle(page, 'lab-b')).toBeVisible();
   await expect(drawerTitle(page, 'lab-a')).toHaveCount(0);
   await expect(page).toHaveURL(/#\/resources\/detail\?filesystem=lab-b&health=normal$/);
+  await expectSettledCount(() => listReads, listReadsBeforeOpen);
 
   // 统计卡筛选：抽屉关闭且 URL 归一为列表路由 + 新筛选。
   const listReadsBeforeClose = listReads;
@@ -591,9 +622,9 @@ test('drawer clicks never replace the navigation that triggered them', async ({ 
   await expect(page).toHaveURL(/#\/resources\?health=abnormal$/);
   await expect(page.getByRole('dialog', { name: 'lab-b' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '筛选异常集群' })).toHaveAttribute('aria-pressed', 'true');
-  // 关闭后统一补偿刷新：SSE 已冻结，列表与挂载信息各恰好一次。
-  await expect.poll(() => listReads).toBe(listReadsBeforeClose + 1);
-  await expect.poll(() => managementReads).toBe(managementReadsBeforeClose + 1);
+  // 关闭后统一补偿刷新：列表与挂载信息各恰好一次，稳定窗口内不得再有迟到请求。
+  await expectSettledCount(() => listReads, listReadsBeforeClose + 1);
+  await expectSettledCount(() => managementReads, managementReadsBeforeClose + 1);
 
   // 品牌链接：导航到 /policies，不被关闭逻辑覆盖。
   await page.getByRole('button', { name: '筛选正常集群' }).click();
@@ -614,6 +645,90 @@ test('drawer clicks never replace the navigation that triggered them', async ({ 
   await nav.getByRole('link', { name: 'Lustre 集群' }).click();
   await expect(page).toHaveURL(/#\/resources$/);
   await expect(page.getByRole('dialog', { name: 'lab-a' })).toHaveCount(0);
+
+  // 跨页侧栏：详情打开时点「数据分层 → 执行记录」，导航优先，抽屉随路由切换关闭。
+  await page.goto('/console/#/resources?health=normal');
+  await page.getByRole('link', { name: 'lab-a', exact: true }).click();
+  await expect(drawerTitle(page, 'lab-a')).toBeVisible();
+  const tiering = nav.locator('.ant-menu-submenu-title').filter({ hasText: '数据分层' });
+  if (await tiering.getAttribute('aria-expanded') !== 'true') await tiering.click();
+  await nav.getByRole('link', { name: '执行记录' }).click();
+  await expect(page).toHaveURL(/#\/runs$/);
+  await expect(page.getByRole('dialog', { name: 'lab-a' })).toHaveCount(0);
+});
+
+test('detail routes reuse the list instance and refresh lists exactly once on close', async ({ page }) => {
+  // 生产语义探针：EventSource 建连即派发 open（openOnConnect 默认 true）。
+  await mockClusters(page);
+  const probeRun = {
+    idExact: '7', policyIdExact: '42', revisionExact: '3', policyName: '探测策略',
+    state: 'finished', reason: null, candidateCount: 0, estimatedBytesExact: '0', requestedBy: 'operator',
+    createdAt: '2026-11-28T06:15:00Z', startedAt: null, finishedAt: null,
+    activationMode: 'enforced', policyMode: 'continuous', hasPendingOperations: false,
+    operationResults: { matchedCount: 0, pendingCount: 0, completedLogicalBytes: '0', byState: {} },
+  };
+  await page.route(/\/api\/runs(?:\?|$)/, (route) => route.fulfill({ json: { items: [probeRun], nextCursor: null } }));
+  await page.route('**/api/runs/7', (route) => route.fulfill({ json: probeRun }));
+  await page.route('**/api/runs/7/telemetry', (route) => route.fulfill({ json: { controls: [], completions: [] } }));
+  let listReads = 0;
+  let managementReads = 0;
+  let runListReads = 0;
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/filesystems') listReads += 1;
+    if (path === '/api/filesystems/management') managementReads += 1;
+    if (path === '/api/runs') runListReads += 1;
+  });
+  await page.setViewportSize({ width: 1920, height: 900 });
+
+  await page.goto('/console/#/resources?health=normal');
+  await expect(page.getByRole('row').filter({ hasText: 'lab-a' })).toBeVisible();
+  await settle();
+  const base = { list: listReads, management: managementReads };
+  await page.getByRole('link', { name: 'lab-a', exact: true }).click();
+  const detail = drawerTitle(page, 'lab-a');
+  await expect(detail).toBeVisible();
+  // mockClusters 的挂载路径是 `/mnt/<id>`：确认抽屉已经拿到详情，而不是加载态。
+  await expect(detail.getByText('/mnt/lab-a', { exact: true })).toBeVisible();
+  // 打开：列表 +0；挂载信息 +1（抽屉自己那一次首读，页面侧不再重取）。
+  await expectSettledCount(() => listReads, base.list);
+  await expectSettledCount(() => managementReads, base.management + 1);
+  const opened = {
+    list: listReads - base.list,
+    management: managementReads - base.management,
+  };
+
+  const beforeClose = { list: listReads, management: managementReads };
+  await detail.getByRole('button', { name: '关闭抽屉' }).click();
+  await expect(detail).toHaveCount(0);
+  // 关闭：列表与挂载信息各恰好 +1。
+  await expectSettledCount(() => listReads, beforeClose.list + 1);
+  await expectSettledCount(() => managementReads, beforeClose.management + 1);
+  const closed = {
+    list: listReads - beforeClose.list,
+    management: managementReads - beforeClose.management,
+  };
+
+  // /runs：打开详情不重取列表，关闭恰好 +1。
+  await page.goto('/console/#/runs');
+  await expect(page.getByRole('link', { name: '#7', exact: true })).toBeVisible();
+  await settle();
+  const runsBase = runListReads;
+  await page.getByRole('link', { name: '#7', exact: true }).click();
+  const runDrawer = drawerTitle(page, '运行 #7');
+  await expect(runDrawer).toBeVisible();
+  await expectSettledCount(() => runListReads, runsBase);
+  await runDrawer.getByRole('button', { name: '关闭抽屉' }).click();
+  await expect(runDrawer).toHaveCount(0);
+  await expectSettledCount(() => runListReads, runsBase + 1);
+  const runsClose = runListReads - runsBase;
+
+  const probe = {
+    openList: opened.list, openManagement: opened.management,
+    closeList: closed.list, closeManagement: closed.management, runsCloseList: runsClose,
+  };
+  console.log('[probe] detail refresh deltas', probe);
+  expect(probe).toEqual({ openList: 0, openManagement: 1, closeList: 1, closeManagement: 1, runsCloseList: 1 });
 });
 
 test('closing from outside keeps the list filter and a detail route without a filesystem explains itself', async ({ page }) => {

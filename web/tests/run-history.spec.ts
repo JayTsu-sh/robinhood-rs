@@ -2,6 +2,16 @@ import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { drawerTitle, pageTitle } from './page-title';
 
+/** 500ms 稳定窗口：确认没有迟到的重复请求。 */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 500));
+
+/** 两段式计数：先等到达期望值，再用稳定窗口确认没有被后续请求改写。 */
+async function expectSettledCount(read: () => number, expected: number) {
+  await expect.poll(read).toBe(expected);
+  await settle();
+  expect(read()).toBe(expected);
+}
+
 const run = {
   idExact: '9007199254740993', policyIdExact: '42', revisionExact: '3', policyName: '执行时的策略',
   state: 'finished', reason: null, candidateCount: 105,
@@ -23,7 +33,7 @@ test('execution history opens a pinned run and refreshes operations after dispat
   let runQueries = 0;
   let summaryQueries = 0;
   let listQueries = 0;
-  let lastListParams = new URLSearchParams();
+  const listRequests: URLSearchParams[] = [];
   const results = () => ({
     matchedCount: 2,
     pendingCount: reconciled ? 0 : 1,
@@ -41,7 +51,7 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await page.route(/\/api\/runs(?:\?|$)/, (route) => {
     listQueries += 1;
     const filters = new URL(route.request().url()).searchParams;
-    lastListParams = filters;
+    listRequests.push(filters);
     if (filters.has('beforeId')) {
       expect(filters.get('beforeId')).toBe(run.idExact);
       expect(filters.get('policyName')).toBe('执行时');
@@ -91,7 +101,7 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await page.getByRole('button', { name: '下一页' }).click();
   await expect(page.getByText('第 2 页')).toBeVisible();
   await expect(page.getByRole('link', { name: '#401', exact: true })).toBeVisible();
-  await expect.poll(() => listQueries).toBe(firstPageReads + 1);
+  await expectSettledCount(() => listQueries, firstPageReads + 1);
 
   const secondPageReads = listQueries;
   await page.getByRole('button', { name: '上一页' }).click();
@@ -99,8 +109,8 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await expect(page.getByRole('link', { name: `#${run.idExact}`, exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: '#401', exact: true })).toHaveCount(0);
   // 回退只补一次首页请求（不是重复请求首页）+ 不带 beforeId。
-  await expect.poll(() => listQueries).toBe(secondPageReads + 1);
-  expect(lastListParams.has('beforeId')).toBe(false);
+  await expectSettledCount(() => listQueries, secondPageReads + 1);
+  expect(listRequests.at(-1)?.has('beforeId')).toBe(false);
 
   // 回到第 2 页，供「页头刷新回第 1 页」的断言使用。
   await page.getByRole('button', { name: '下一页' }).click();
@@ -116,14 +126,17 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await expect(page.getByRole('link', { name: `#${run.idExact}`, exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: '#401', exact: true })).toHaveCount(0);
   await expect(page.getByText('第 1 页')).toBeVisible();
-  await expect.poll(() => summaryQueries).toBe(summaryReads + 1);
-  await expect.poll(() => listQueries).toBe(listReads + 1);
+  await expectSettledCount(() => summaryQueries, summaryReads + 1);
+  await expectSettledCount(() => listQueries, listReads + 1);
 
+  const listReadsBeforeOpen = listQueries;
   await page.getByRole('link', { name: `#${run.idExact}`, exact: true }).click();
   // 运行详情不再是整页：列表之上打开 850 抽屉，URL 落到 /runs/<id> 并保留列表筛选（policyName）。
   const detail = drawerTitle(page, `运行 #${run.idExact}`);
   await expect(detail).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`#/runs/${run.idExact}\\?policyName=`));
+  // 列表与详情路由复用同一实例：打开详情不重取列表。
+  await expectSettledCount(() => listQueries, listReadsBeforeOpen);
   await expect(detail.getByText('派发已结束', { exact: true })).toBeVisible();
   await expect(detail.getByText('仍有文件操作待核对')).toBeVisible();
   await expect(detail.getByRole('link', { name: '执行时的策略 · 修订 3' }))
@@ -166,12 +179,12 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await details.press('Escape');
 
   const listReadsBeforeClose = listQueries;
-  await page.getByRole('button', { name: '关闭抽屉' }).click();
+  await detail.getByRole('button', { name: '关闭抽屉' }).click();
   await expect(detail).toHaveCount(0);
   // 关闭只剔除抽屉自己的 query，列表筛选（policyName=执行时）完整保留。
   await expect(page).toHaveURL(/#\/runs\?policyName=[^&]+$/);
-  // 关闭详情统一补偿一次列表刷新（页头刷新之外不重复）。
-  await expect.poll(() => listQueries).toBe(listReadsBeforeClose + 1);
+  // 关闭详情统一补偿一次列表刷新（页头刷新之外不重复），稳定窗口内不得再有迟到请求。
+  await expectSettledCount(() => listQueries, listReadsBeforeClose + 1);
 });
 
 test('the built console reads a recorded run and file evidence from the daemon', { tag: '@daemon' }, async ({ page, request }) => {
