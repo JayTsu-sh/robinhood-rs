@@ -1,60 +1,66 @@
-.resource-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 14px;
+/*
+ * Lustre 资源详情页（/resources/detail）。
+ * 类名沿用 .resource-*，颜色改用设计令牌，卡片描边与列表页保持同一口径。
+ */
+
+/* 基本信息与标签页纵向排布 */
+.resource-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
-.resource-panel {
-  padding: 0 20px 20px;
-  border: 1px solid #e0e7ef;
-  border-radius: 12px;
-  background: #fff;
-}
-
-.resource-detail .console-title h1,
 .resource-identity .ant-descriptions-item-content,
 .resource-health-detail {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.resource-identity {
-  padding-top: 16px;
+/* 概览：健康状态与信息采集并排，容量与关联策略整行铺开 */
+.resource-overview {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
 }
 
+.resource-overview-wide {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 991px) {
+  .resource-overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 容量摘要：四格指标，数值 20px 粗体 */
 .resource-capacity {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
-  gap: 10px;
-  margin: 20px 0 26px;
+  gap: 12px;
+  margin: 16px 0 0;
 }
 
 .resource-capacity > div {
-  padding: 14px;
-  border: 1px solid #eaf0f6;
-  border-radius: 8px;
-  background: #f7f9fc;
+  padding: 12px 14px;
+  border: 1px solid #f0f0f0;
+  border-radius: var(--rbh-radius);
+  background: #fafafa;
 }
 
 .resource-capacity dt {
-  color: #536780;
+  color: rgba(0, 0, 0, 0.65);
 }
 
 .resource-capacity dd {
   margin: 4px 0 0;
-  font-size: 21px;
+  color: var(--rbh-text-color);
+  font-size: 20px;
   font-weight: 600;
+  line-height: 28px;
 }
 
-.resource-panel h2.resource-subheading {
-  font-size: 18px;
-}
-
-.resource-health {
-  margin-bottom: 18px;
-}
-
+/* 健康状态：逐行「标签 + 状态 + 说明」 */
 .resource-health-list {
   margin: 0;
   padding: 0;
@@ -67,19 +73,32 @@
   flex-wrap: wrap;
   gap: 8px;
   padding: 8px 0;
-  border-bottom: 1px solid #eaf0f6;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.resource-health-list > li:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 
 .resource-health-label {
   min-width: 96px;
+  color: var(--rbh-text-color);
   font-weight: 600;
 }
 
 .resource-health-detail {
-  color: #536780;
+  color: rgba(0, 0, 0, 0.65);
 }
 
 .resource-health-detail .lustre-pool-list {
   margin: 0;
   padding-left: 18px;
+}
+
+/* 存储池分组标题（ResourceStorage 内的 h2）：沿用页面小标题口径 */
+.resource-detail .ant-typography.resource-subheading {
+  color: var(--rbh-text-color);
+  font-size: 18px;
+  font-weight: 600;
 }

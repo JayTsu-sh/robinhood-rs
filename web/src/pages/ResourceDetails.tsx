@@ -1,6 +1,6 @@
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { Link, useNavigate, useSearchParams } from '@umijs/max';
-import { Alert, Button, Descriptions, Empty, Result, Space, Spin, Tabs, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Descriptions, Result, Space, Spin, Tabs, Tag, Typography } from 'antd';
 import { useCallback, useState } from 'react';
 import FilesystemRemoval, { FilesystemRemovalButton } from '@/components/FilesystemRemoval';
 import InventoryPage from '@/components/InventoryPage';
@@ -69,46 +69,48 @@ function HealthSummary({ resource, mountError }: { resource: FilesystemResource;
     },
   ];
   return (
-    <div className="resource-health">
-      <Typography.Title level={2} className="resource-subheading">健康状态</Typography.Title>
-      <ul className="resource-health-list">
-        {rows.map(({ label, status, detail }) => (
-          <li key={label}>
-            <span className="resource-health-label">{label}</span>
-            {status}
-            {detail && <div className="resource-health-detail">{detail}</div>}
-          </li>
-        ))}
-      </ul>
-    </div>
+    <ul className="resource-health-list">
+      {rows.map(({ label, status, detail }) => (
+        <li key={label}>
+          <span className="resource-health-label">{label}</span>
+          {status}
+          {detail && <div className="resource-health-detail">{detail}</div>}
+        </li>
+      ))}
+    </ul>
   );
 }
 
 function Overview({ resource, now, mountError }: { resource: FilesystemResource; now: number; mountError?: string }) {
   const { collectionStatus, observedAt, capacity } = resource;
   return (
-    <>
-      <HealthSummary resource={resource} mountError={mountError} />
-      <Typography.Title level={2} className="resource-subheading">信息采集</Typography.Title>
-      <Space wrap>
-        <CollectionStatus status={collectionStatus} observedAt={observedAt} now={now} />
-        {observedAt !== null && <Typography.Text type="secondary">最近观测 {formatObservationTime(observedAt)}</Typography.Text>}
-      </Space>
-      <Typography.Title level={2} className="resource-subheading">容量摘要</Typography.Title>
-      <CapacityStatus capacity={capacity} now={now} />
-      <dl className="resource-capacity">
-        {[
-          ['总容量', formatBytes(capacity.sample?.totalBytes)],
-          ['已用容量', formatBytes(capacity.sample?.usedBytes)],
-          ['可用容量', formatBytes(capacity.sample?.availableBytes)],
-          ['使用率', formatUsage(capacity.sample?.usedRatio)],
-        ].map(([label, value]) => (
-          <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
-        ))}
-      </dl>
-      <Typography.Title level={2} className="resource-subheading">关联分层策略</Typography.Title>
-      <RelatedPolicies filesystem={resource.id} />
-    </>
+    <div className="resource-overview">
+      <Card className="rbh-card" title="健康状态">
+        <HealthSummary resource={resource} mountError={mountError} />
+      </Card>
+      <Card className="rbh-card" title="信息采集">
+        <Space direction="vertical" size={4}>
+          <CollectionStatus status={collectionStatus} observedAt={observedAt} now={now} />
+          {observedAt !== null && <Typography.Text type="secondary">最近观测 {formatObservationTime(observedAt)}</Typography.Text>}
+        </Space>
+      </Card>
+      <Card className="rbh-card resource-overview-wide" title="容量摘要">
+        <CapacityStatus capacity={capacity} now={now} />
+        <dl className="resource-capacity">
+          {[
+            ['总容量', formatBytes(capacity.sample?.totalBytes)],
+            ['已用容量', formatBytes(capacity.sample?.usedBytes)],
+            ['可用容量', formatBytes(capacity.sample?.availableBytes)],
+            ['使用率', formatUsage(capacity.sample?.usedRatio)],
+          ].map(([label, value]) => (
+            <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+          ))}
+        </dl>
+      </Card>
+      <Card className="rbh-card resource-overview-wide" title="关联分层策略">
+        <RelatedPolicies filesystem={resource.id} />
+      </Card>
+    </div>
   );
 }
 
@@ -163,32 +165,42 @@ function ResourceDetails({ id }: { id: string }) {
 
   return (
     <div className="resource-detail">
-      <Link to={backPath} className="resource-back"><ArrowLeftOutlined /> 返回 Lustre 集群列表</Link>
       <InventoryPage title={registration?.name || id} status={state.status}
         error={state.status === 'error' ? state.message : undefined}
         refreshError={state.status === 'ready' ? state.refreshError : undefined} retry={refreshResources}
-        action={registration && <>
-          {resource && !registration.removePending && <ResourceManagement resource={registration}
-            mounted={resource.mountStatus === 'mounted'}
-            onRefresh={refreshResources} />}
-          {registration.owner === 'daemon' && <FilesystemRemovalButton onClick={() => selectRemoval(registration)} />}
+        action={<>
+          <Link to={backPath} className="rbh-header-link">
+            <ArrowLeftOutlined aria-hidden /> 返回 Lustre 集群列表
+          </Link>
+          {registration && <>
+            {resource && !registration.removePending && <ResourceManagement resource={registration}
+              mounted={resource.mountStatus === 'mounted'}
+              onRefresh={refreshResources} />}
+            {registration.owner === 'daemon' && <FilesystemRemovalButton onClick={() => selectRemoval(registration)} />}
+          </>}
         </>}>
         {managementError && <Alert type="warning" showIcon message="集群挂载信息读取失败" description={managementError}
           action={<Button onClick={reloadManagement}>重试</Button>} />}
         {state.status === 'ready' && !resource && <Result status="404" title="Lustre 文件系统未注册" />}
         {resource && (
-          <div className="resource-panel">
-            <Descriptions className="resource-identity" column={1} size="small" items={[
-              { key: 'cluster', label: '所属集群', children: registration?.cluster?.name ?? (management ? '未归属' : '—') },
-              { key: 'path', label: '挂载路径', children: <Typography.Text className="console-mono"
-                copyable={{ text: resource.mountPath, tooltips: ['复制挂载路径', '已复制挂载路径'] }}>
-                {resource.mountPath}
-              </Typography.Text> },
-            ]} />
-            <Tabs activeKey={tab} onChange={changeTab} items={[
+          <div className="rbh-details resource-detail-body">
+            <Card className="rbh-card" title="基本信息">
+              <Descriptions className="resource-identity" column={{ xs: 1, md: 2 }} items={[
+                { key: 'cluster', label: '所属集群', children: registration?.cluster?.name ?? (management ? '未归属' : '—') },
+                { key: 'path', label: '挂载路径', children: <Typography.Text className="console-mono"
+                  copyable={{ text: resource.mountPath, tooltips: ['复制挂载路径', '已复制挂载路径'] }}>
+                  {resource.mountPath}
+                </Typography.Text> },
+              ]} />
+            </Card>
+            <Tabs className="rbh-tabs" activeKey={tab} onChange={changeTab} items={[
               { key: 'overview', label: '概览', children: <Overview resource={resource} now={now} mountError={registration?.lastMountError} /> },
-              { key: 'storage', label: '存储池', children: <ResourceStorage resource={resource} now={now} /> },
-              { key: 'mount', label: '挂载信息', children: <MountInformation resource={resource} registration={registration} /> },
+              { key: 'storage', label: '存储池', children: <Card className="rbh-card">
+                <ResourceStorage resource={resource} now={now} />
+              </Card> },
+              { key: 'mount', label: '挂载信息', children: <Card className="rbh-card" title="挂载信息">
+                <MountInformation resource={resource} registration={registration} />
+              </Card> },
             ]} />
           </div>
         )}
