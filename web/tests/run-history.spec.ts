@@ -134,6 +134,12 @@ test('execution history opens a pinned run and refreshes operations after dispat
   // 运行详情不再是整页：列表之上打开 850 抽屉，URL 落到 /runs/<id> 并保留列表筛选（policyName）。
   const detail = drawerTitle(page, `运行 #${run.idExact}`);
   await expect(detail).toBeVisible();
+  // LISA 头部：运行图标 + 唯一标题 + 策略名副标题（fixture 无 startedAt，不拼假时间）。
+  const detailHeader = detail.locator('.rbh-drawer-detail-header');
+  await expect(detailHeader.locator('.rbh-drawer-detail-icon')).toHaveCount(1);
+  await expect(detailHeader.getByRole('heading', { name: `运行 #${run.idExact}`, exact: true })).toHaveCount(1);
+  await expect(detailHeader.locator('.rbh-drawer-detail-title')).toHaveText(`运行 #${run.idExact}`);
+  await expect(detailHeader.locator('.rbh-drawer-detail-subtitle')).toHaveText('执行时的策略');
   await expect(page).toHaveURL(new RegExp(`#/runs/${run.idExact}\\?policyName=`));
   // 列表与详情路由复用同一实例：打开详情不重取列表。
   await expectSettledCount(() => listQueries, listReadsBeforeOpen);
@@ -185,6 +191,73 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await expect(page).toHaveURL(/#\/runs\?policyName=[^&]+$/);
   // 关闭详情统一补偿一次列表刷新（页头刷新之外不重复），稳定窗口内不得再有迟到请求。
   await expectSettledCount(() => listQueries, listReadsBeforeClose + 1);
+});
+
+test('clicking a run row opens the detail drawer once and keeps inline links intact', async ({ page }) => {
+  const second = { ...run, idExact: '401', policyIdExact: '43', revisionExact: '1', policyName: '第二条策略' };
+  let detailReads = 0;
+  await page.route('**/api/runs/summary', (route) => route.fulfill({ json: {
+    total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
+    exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
+  } }));
+  await page.route(/\/api\/runs(?:\?|$)/, (route) => route.fulfill({ json: { items: [run, second], nextCursor: null } }));
+  await page.route(`**/api/runs/${run.idExact}`, (route) => {
+    detailReads += 1;
+    return route.fulfill({ json: { ...run, hasPendingOperations: false, operationResults: {
+      matchedCount: 0, pendingCount: 0, completedLogicalBytes: '0', byState: {},
+    } } });
+  });
+  await page.route(`**/api/runs/${run.idExact}/operations/summary`, (route) => route.fulfill({ json: {
+    matchedCount: 0, pendingCount: 0, completedLogicalBytes: '0', byState: {}, byReason: [],
+  } }));
+  await page.route(`**/api/runs/${run.idExact}/operations`, (route) => route.fulfill({ json: { items: [], nextCursor: null } }));
+  // 行内策略链接会离开执行记录页；这里只 mock 404，避免打到真实后端。
+  await page.route('**/api/policies/43/revisions/1', (route) => route.fulfill({ status: 404, json: { error: '未模拟' } }));
+  await page.route('**/api/policies/43', (route) => route.fulfill({ status: 404, json: { error: '未模拟' } }));
+
+  await page.goto('/console/#/runs?policyName=执行时');
+  const panel = page.locator('.rbh-runs-table-plain');
+  const row = (id: string) => panel.getByRole('row').filter({ hasText: `#${id}` });
+  const first = row(run.idExact);
+  await expect(first).toHaveCSS('cursor', 'pointer');
+  await first.hover();
+  await expect(first.getByRole('cell').first()).toHaveCSS('background-color', 'rgb(250, 250, 250)');
+
+  // 统计条：8 槽位栅格（每项占 1/8），语义色只用于图标，数字统一主色。
+  const stats = page.locator('.rbh-stat-inline');
+  await expect(stats).toHaveCSS('display', 'grid');
+  const statColumns = await stats.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' '));
+  expect(statColumns).toHaveLength(8);
+  const statSlot = await stats.locator('.ant-statistic').first().evaluate((el) => el.getBoundingClientRect().width);
+  expect(Math.abs(statSlot - parseFloat(statColumns[0]))).toBeLessThan(1);
+  await expect(stats.locator('.ant-statistic-content').first()).toHaveCSS('color', 'rgb(42, 104, 191)');
+  await expect(stats.locator('.rbh-stat-icon-warning')).toHaveCSS('color', 'rgb(242, 175, 0)');
+  await expect(stats.locator('.rbh-stat-icon-success')).toHaveCSS('color', 'rgb(134, 156, 77)');
+  await expect(stats.locator('.rbh-stat-icon-error')).toHaveCSS('color', 'rgb(206, 17, 38)');
+
+  // 点非链接单元格（调度状态列）→ 整行打开 850 抽屉，URL 带 id 并保留列表筛选。
+  await first.getByRole('cell').nth(3).click();
+  const detail = drawerTitle(page, `运行 #${run.idExact}`);
+  await expect(detail).toBeVisible();
+  // LISA 头部：运行图标 + 唯一标题 + 策略名副标题（fixture 无 startedAt，不拼假时间）。
+  const detailHeader = detail.locator('.rbh-drawer-detail-header');
+  await expect(detailHeader.locator('.rbh-drawer-detail-icon')).toHaveCount(1);
+  await expect(detailHeader.getByRole('heading', { name: `运行 #${run.idExact}`, exact: true })).toHaveCount(1);
+  await expect(detailHeader.locator('.rbh-drawer-detail-title')).toHaveText(`运行 #${run.idExact}`);
+  await expect(detailHeader.locator('.rbh-drawer-detail-subtitle')).toHaveText('执行时的策略');
+  await expect.poll(() => detailReads).toBe(1);
+  const target = await page.evaluate(() => window.location.hash);
+  expect(target.startsWith(`#/runs/${run.idExact}?`)).toBe(true);
+  expect(new URLSearchParams(target.split('?')[1]).get('policyName')).toBe('执行时');
+  await expect.poll(() => detailReads).toBe(1);
+
+  await detail.getByRole('button', { name: '关闭抽屉' }).click();
+  await expect(detail).toHaveCount(0);
+
+  // 点行内策略链接：由链接自己的导航生效，整行 handler 不得再补一次运行详情导航。
+  await row('401').getByRole('link', { name: /第二条策略/ }).click();
+  await expect(page).toHaveURL(/#\/policies\/43\/revisions\/1/);
+  expect(detailReads).toBe(1);
 });
 
 test('the built console reads a recorded run and file evidence from the daemon', { tag: '@daemon' }, async ({ page, request }) => {

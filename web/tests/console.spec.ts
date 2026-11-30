@@ -11,22 +11,22 @@ test('sidebar groups Lustre resources above data tiering without collapsing', as
   // 新外壳把两个分组渲染成 SubMenu 标题，旧的分组标题节点不再存在。
   await expect(nav.locator('.ant-menu-submenu-title')).toHaveText(['存储资源', '数据分层']);
   await expect(nav.locator('.ant-menu-item-group-title')).toHaveCount(0);
-  // 未展开的 SubMenu 不显示子项，展开后才出现「Lustre 集群」。
-  await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeHidden();
+  // 未展开的 SubMenu 不显示子项，展开后才出现「Lustre 文件系统」。
+  await expect(nav.getByRole('link', { name: 'Lustre 文件系统' })).toBeHidden();
   await expect(nav.getByRole('link', { name: '分层策略' })).toBeVisible();
   await expect(nav.getByRole('link', { name: '执行记录' })).toBeVisible();
   const submenu = (name: string) => nav.locator('.ant-menu-submenu-title').filter({ hasText: name });
   await submenu('存储资源').click();
-  await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeVisible();
-  await nav.getByRole('link', { name: 'Lustre 集群' }).click();
-  await expect(pageTitle(page, 'Lustre 集群')).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Lustre 文件系统' })).toBeVisible();
+  await nav.getByRole('link', { name: 'Lustre 文件系统' }).click();
+  await expect(pageTitle(page, 'Lustre 文件系统')).toBeVisible();
 
   // 移动端：侧栏收进抽屉，先打开抽屉菜单再导航。
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeHidden();
+  await expect(nav.getByRole('link', { name: 'Lustre 文件系统' })).toBeHidden();
   await page.locator('.ant-pro-global-header-collapsed-button').click();
-  await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeVisible();
-  await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toHaveAttribute('aria-current', 'page');
+  await expect(nav.getByRole('link', { name: 'Lustre 文件系统' })).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Lustre 文件系统' })).toHaveAttribute('aria-current', 'page');
   await submenu('数据分层').click();
   await nav.getByRole('link', { name: '分层策略' }).click();
   await expect(pageTitle(page, '分层策略')).toBeVisible();
@@ -81,9 +81,9 @@ test('the daemon serves the compiled console and its real read APIs', { tag: '@d
   }
   const nav = page.getByRole('navigation', { name: '控制台导航' });
   await nav.locator('.ant-menu-submenu-title').filter({ hasText: '存储资源' }).click();
-  await nav.getByRole('link', { name: 'Lustre 集群' }).click();
+  await nav.getByRole('link', { name: 'Lustre 文件系统' }).click();
   await page.reload();
-  await expect(pageTitle(page, 'Lustre 集群')).toBeVisible();
+  await expect(pageTitle(page, 'Lustre 文件系统')).toBeVisible();
   const detailLink = (id: string) => {
     const query = new URLSearchParams({ filesystem: id });
     return page.getByRole('link', { name: '详情', exact: true }).and(page.locator(`a[href$="?${query}"]`));
@@ -246,18 +246,36 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
     }],
   }));
   await page.goto('/console/#/resources');
-  await expect(page.getByText('管理已接入的 Lustre 集群、文件系统和存储池。')).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Lustre 文件系统' })).toBeVisible();
+  await expect(page.getByText('管理已接入的 Lustre 文件系统、文件系统和存储池。')).toHaveCount(0);
+  await expect(pageTitle(page, 'Lustre 文件系统')).toBeVisible();
+  // 页标题已是「Lustre 文件系统」，表格小节标题改为「文件系统列表」避免重复。
+  await expect(page.getByRole('heading', { name: '文件系统列表' })).toBeVisible();
   await expect(page.getByRole('columnheader')).toHaveText([
     '文件系统', '集群名称', '挂载路径', '挂载状态', '健康状态',
-    '总容量 / 使用率', '存储池数', '操作',
+    '容量使用', '存储池数', '操作',
   ]);
   const metrics = page.locator('.lustre-metrics');
-  await expect(metrics.locator('.lustre-metric-label')).toHaveText(['正常集群', '异常集群', '未归属文件系统']);
-  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0 个集群', '1 个集群', '0 个文件系统']);
-  await page.getByRole('button', { name: '筛选正常集群' }).click();
-  await expect(page.getByText('没有符合筛选条件的文件系统')).toBeVisible();
-  await page.getByRole('button', { name: '筛选正常集群' }).click();
+  // 集群统计暂隐藏（showClusterStats=false）：只渲染文件系统归属一项。
+  await expect(metrics.locator('.lustre-metric-label')).toHaveText(['未归属文件系统']);
+  await expect(metrics.locator('.lustre-metric')).toHaveCount(1);
+  await expect(metrics.getByText('正常集群')).toHaveCount(0);
+  await expect(metrics.getByText('异常集群')).toHaveCount(0);
+  // 8 槽位栅格：每项占 1/8、左对齐，项内保留竖线；数字统一主色，语义色只用于图标。
+  await expect(metrics).toHaveCSS('display', 'grid');
+  await expect(metrics).toHaveCSS('margin-bottom', '16px');
+  await expect(metrics).toHaveCSS('padding-bottom', '24px');
+  const columns = await metrics.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' '));
+  expect(columns).toHaveLength(8);
+  const metric = metrics.locator('.lustre-metric').first();
+  await expect(metric).toHaveCSS('padding-left', '10px');
+  await expect(metric).toHaveCSS('border-left-width', '1px');
+  const slotWidth = await metric.evaluate((el) => el.getBoundingClientRect().width);
+  expect(Math.abs(slotWidth - parseFloat(columns[0]))).toBeLessThan(1);
+  const metricNumber = metrics.locator('.lustre-metric-value strong').first();
+  await expect(metricNumber).toHaveCSS('color', 'rgb(42, 104, 191)');
+  await expect(metricNumber).toHaveCSS('font-size', '20px');
+  await expect(metricNumber).toHaveCSS('font-weight', '700');
+  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0']);
   await expect(page.getByText('本机 Lustre Client · 当前节点', { exact: true })).toHaveCount(0);
   const row = page.getByRole('row').filter({ hasText: '测试集群' });
   const cells = row.getByRole('cell');
@@ -282,15 +300,15 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   await expect(cells.nth(3)).toHaveText('已挂载');
   await expect(cells.nth(4).getByText('异常', { exact: true })).toBeVisible();
   await expect(cells.nth(4)).toContainText('挂载为只读');
-  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0 个集群', '1 个集群', '0 个文件系统']);
+  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0']);
 
   mountMissing = true;
   await send('snapshot', 'lab-a');
   await expect(row).toContainText('未挂载');
-  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0 个集群', '1 个集群', '0 个文件系统']);
+  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0']);
   await expect(cells.nth(0)).toHaveText('lab');
   await expect(cells.nth(1)).toHaveText('测试集群');
-  await expect(cells.nth(5)).toContainText('—');
+  await expect(cells.nth(5)).toContainText('--');
   await expect(cells.nth(6)).toHaveText('—');
   await expect(row.getByRole('button', { name: '存储池异常' })).toHaveCount(0);
   await expect(row).toContainText('配置路径未挂载 Lustre');
@@ -307,16 +325,11 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   mountMissing = false;
   await send('disconnect');
   await expect(page.getByText('/mnt/external', { exact: true })).toBeVisible({ timeout: 8_000 });
-  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0 个集群', '1 个集群', '1 个文件系统']);
+  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['1']);
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(collections).toEqual([]);
 
-  await page.getByRole('button', { name: '筛选异常集群' }).click();
-  await expect(page.getByRole('button', { name: '筛选异常集群' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('.lustre-metric-active')).toContainText('异常集群');
-  await expect(page.getByRole('button', { name: '筛选正常集群' })).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.getByRole('row').filter({ hasText: '测试集群' })).toBeVisible();
-  await expect(page.getByText('/mnt/external', { exact: true })).toHaveCount(0);
+  // 集群统计已隐藏：直接从「全部」验证文件系统归属筛选。
   await page.getByRole('button', { name: '筛选未归属文件系统' }).click();
   await expect(page.getByText('/mnt/external', { exact: true })).toBeVisible();
   await expect(page.getByRole('row').filter({ hasText: '测试集群' })).toHaveCount(0);
@@ -332,7 +345,7 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   await expect(row.getByRole('button', { name: '文件系统异常' })).toBeVisible();
   await row.getByRole('button', { name: '文件系统异常' }).click();
   await expect(page.getByRole('tooltip').getByText('采集任务失败', { exact: true })).toBeVisible();
-  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0 个集群', '1 个集群', '1 个文件系统']);
+  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['1']);
 });
 
 test('an unsaved tiering preview uses the selected pool pair and invalidates old results', async ({ page }) => {
@@ -416,4 +429,44 @@ test('an unsaved tiering preview uses the selected pool pair and invalidates old
   await expect(page.getByText('预览失败')).toHaveCount(0);
   await expect(page.getByText('选择源池', { exact: true })).toBeVisible();
   await expect(page.getByText('选择目标池', { exact: true })).toBeVisible();
+});
+
+test('hosts the add action in the table toolbar and keeps statistics compact at 390px', async ({ page }) => {
+  await controlResourceEvents(page);
+  await page.route('**/api/filesystems/management', (route) => route.fulfill({ json: {
+    canCreateMount: true, availableMounts: [], resources: [],
+  } }));
+  await page.route('**/api/filesystems', (route) => route.fulfill({ json: [] }));
+  await page.setViewportSize({ width: 390, height: 850 });
+  await page.goto('/console/#/resources');
+  await expect(pageTitle(page, 'Lustre 文件系统')).toBeVisible();
+
+  const metrics = page.locator('.lustre-metrics');
+  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0']);
+  await expect(metrics).toHaveCSS('display', 'grid');
+  expect(await metrics.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  const panel = page.locator('.rbh-table-panel');
+  const toolbar = panel.locator('.ant-pro-table-list-toolbar');
+  const add = toolbar.getByRole('button', { name: '添加文件系统' });
+  const heading = toolbar.getByRole('heading', { name: '文件系统列表' });
+  const refresh = toolbar.getByRole('button', { name: '刷新' });
+  await expect(add).toBeVisible();
+  await expect(heading).toBeVisible();
+  await expect(refresh).toBeVisible();
+  // 页头不再保留同名按钮：整页只有一个入口，且创建按钮是工具栏左组第一项、标题紧随其后。
+  await expect(page.getByRole('button', { name: '添加文件系统' })).toHaveCount(1);
+  expect(await add.evaluate((el) => el.closest('.ant-pro-table-list-toolbar-title')?.querySelector('button') === el)).toBe(true);
+  const [addBox, headingBox, refreshBox] = await Promise.all([add.boundingBox(), heading.boundingBox(), refresh.boundingBox()]);
+  expect(addBox).not.toBeNull();
+  expect(headingBox).not.toBeNull();
+  expect(refreshBox).not.toBeNull();
+  expect(addBox!.x).toBeLessThan(headingBox!.x);
+  const gapToHeading = headingBox!.x - (addBox!.x + addBox!.width);
+  expect(gapToHeading).toBeGreaterThanOrEqual(12);
+  expect(gapToHeading).toBeLessThanOrEqual(16);
+  // 标题是块级元素会占满左组剩余宽度，这里用起点排序 + 右组归属断言「刷新在最右」。
+  expect(headingBox!.x).toBeLessThan(refreshBox!.x);
+  expect(await refresh.evaluate((el) => Boolean(el.closest('.ant-pro-table-list-toolbar-right')))).toBe(true);
 });

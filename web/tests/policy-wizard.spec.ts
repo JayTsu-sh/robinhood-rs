@@ -42,15 +42,15 @@ test('a tiering draft can be resumed and revalidated after changing the filesyst
   await page.getByRole('button', { name: '保存草稿' }).click();
   await expect(page.getByText('草稿已保存到当前浏览器')).toBeVisible();
   const nav = page.getByRole('navigation', { name: '控制台导航' });
-  const lustreLink = () => nav.getByRole('link', { name: 'Lustre 集群' });
-  // 分组在 SubMenu 里，先展开才能点到「Lustre 集群」。
+  const lustreLink = () => nav.getByRole('link', { name: 'Lustre 文件系统' });
+  // 分组在 SubMenu 里，先展开才能点到「Lustre 文件系统」。
   await nav.locator('.ant-menu-submenu-title').filter({ hasText: '存储资源' }).click();
   page.once('dialog', (dialog) => dialog.dismiss());
   await lustreLink().click();
   await expect(pageTitle(page, '新建策略')).toBeVisible();
   page.once('dialog', (dialog) => dialog.accept());
   await lustreLink().click();
-  await expect(pageTitle(page, 'Lustre 集群')).toBeVisible();
+  await expect(pageTitle(page, 'Lustre 文件系统')).toBeVisible();
   await page.goto('/console/#/policies/new');
   await page.getByRole('button', { name: '恢复草稿' }).click();
   await expect(page.getByLabel('策略名称')).toHaveValue('daily-tiering');
