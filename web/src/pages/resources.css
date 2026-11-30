@@ -7,6 +7,17 @@
 .lustre-resources {
   --lustre-muted: #64758b;
   --lustre-line: #f0f0f0;
+
+  /* 包裹层要接住内容区高度再传给 .rbh-page：否则 min-height:100% 失去参照，
+     白底只铺到内容高度，下方露出外壳的灰色底。 */
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.lustre-resources > .rbh-page {
+  flex: 1 1 auto;
 }
 
 /* ---------------- 3 个彩色指标卡（按钮语义，颜色走设计令牌） ---------------- */

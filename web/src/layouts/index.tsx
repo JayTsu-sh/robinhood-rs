@@ -88,7 +88,15 @@ export default function ConsoleLayout() {
         menuHeaderRender={isMobile ? () => brand : undefined}
         menuRender={(_props, dom) => <nav aria-label="控制台导航">{dom}</nav>}
         menuItemRender={(item, dom) => (
-          <Link to={item.path ?? '/'} aria-current={pathname === item.path ? 'page' : undefined}>
+          <Link
+            to={item.path ?? '/'}
+            onClick={() => {
+              // 移动端侧栏由 ProLayout 渲染成 Drawer，自定义 Link 需转调 item.onClick
+              //（内部 onCollapse(true)）才会随导航收起；桌面端不转调，侧栏展开/收起行为不变。
+              if (isMobile) item.onClick();
+            }}
+            aria-current={pathname === item.path ? 'page' : undefined}
+          >
             {dom}
           </Link>
         )}

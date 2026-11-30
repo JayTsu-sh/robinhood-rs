@@ -3,6 +3,18 @@
  * 类名沿用 .resource-*，颜色改用设计令牌，卡片描边与列表页保持同一口径。
  */
 
+/* 包裹层与列表页一致：继承内容区高度并传给 .rbh-page，保证白底铺满。 */
+.resource-detail {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.resource-detail > .rbh-page {
+  flex: 1 1 auto;
+}
+
 /* 基本信息与标签页纵向排布 */
 .resource-detail-body {
   display: flex;
