@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { pageTitle } from './page-title';
 
 test.use({ actionTimeout: 8_000, navigationTimeout: 12_000 });
 const token = process.env.RBH_CONSOLE_LUSTRE_TEST_TOKEN;
@@ -37,7 +38,7 @@ test('creates and manages a real Lustre mount through the GUI', { tag: '@daemon'
   const row = managedRow(page);
   await expect(row.getByRole('cell', { name: label, exact: true })).toBeVisible();
   await row.getByRole('link', { name: filesystem, exact: true }).click();
-  await expect(page.getByRole('heading', { name: filesystem, exact: true })).toBeVisible();
+  await expect(pageTitle(page, filesystem!)).toBeVisible();
   await expect(page.getByRole('button', { name: '卸载并移除', exact: true })).toBeVisible();
   await expect.poll(async () => {
     const collections = await (await request.get('/api/filesystems')).json();
@@ -68,7 +69,7 @@ test('restores after container restart and removes the last cluster mount', { ta
   await confirm(removal, '卸载并移除');
   await expect.poll(async () => (await (await request.get(api)).json()).resources
     .some((item: { id: string }) => item.id === id)).toBe(false);
-  await expect(page.getByRole('heading', { name: 'Lustre 集群', exact: true })).toBeVisible();
+  await expect(pageTitle(page, 'Lustre 集群')).toBeVisible();
   await expect(row).toHaveCount(0);
 });
 

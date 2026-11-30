@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Capacity, FilesystemResource } from '../src/services/tiering';
+import { pageTitle } from './page-title';
 import { controlResourceEvents } from './resource-events';
 
 test('creates a Lustre mount even when a background read fails during editing', async ({ page }) => {
@@ -125,7 +126,7 @@ test('shows a restored mount and shares managed removal between the list and det
 
   // Carry the list filter into details and return to it after successful removal.
   await page.goto('/console/#/resources/detail?filesystem=restored-fs&health=abnormal');
-  await expect(page.getByRole('heading', { name })).toBeVisible();
+  await expect(pageTitle(page, name)).toBeVisible();
   await expect(page.getByRole('button', { name: '卸载', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '设置自动恢复', exact: true })).toHaveCount(0);
   blocked = false;
@@ -322,7 +323,7 @@ test('updates the open resource on notification and follows an associated policy
 
   await page.goto('/console/#/resources/detail?filesystem=lab-a&tab=storage');
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'lab-a', exact: true })).toBeVisible();
+  await expect(pageTitle(page, 'lab-a')).toBeVisible();
   const poolTable = page.getByRole('region', { name: '存储池容量' });
   const pool = (name: string) => poolTable.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }) });
   await expect(poolTable.getByRole('columnheader')).toHaveText(['池名称', 'OST 数量', '容量', '最近成功采集']);
@@ -428,7 +429,11 @@ test('updates the open resource on notification and follows an associated policy
   await editor.getByRole('button', { name: '确认' }).click();
   await expect(tierRow('hot')).toContainText('温层');
 
-  await page.getByRole('link', { name: 'Lustre 集群' }).click();
+  const nav = page.getByRole('navigation', { name: '控制台导航' });
+  const storageGroup = nav.locator('.ant-menu-submenu-title').filter({ hasText: '存储资源' });
+  // 新外壳把「Lustre 集群」收进 SubMenu，未展开时链接不可点。
+  if (await storageGroup.getAttribute('aria-expanded') !== 'true') await storageGroup.click();
+  await nav.getByRole('link', { name: 'Lustre 集群' }).click();
   const row = (id: string) => page.getByRole('row').filter({
     has: page.locator(`a[href="#/resources/detail?filesystem=${id}"]`),
   });
@@ -436,7 +441,7 @@ test('updates the open resource on notification and follows an associated policy
   await expect(row('lab-b')).toContainText('异常');
   await expect(page.getByRole('combobox', { name: '分层可用性' })).toHaveCount(0);
   await row('lab-b').getByRole('link', { name: '详情' }).click();
-  await expect(page.getByRole('heading', { name: 'lab-b', exact: true })).toBeVisible();
+  await expect(pageTitle(page, 'lab-b')).toBeVisible();
   removed = true;
   await send('management', 'lab-b');
   await expect(page.getByText('Lustre 文件系统未注册', { exact: true })).toBeVisible();
@@ -484,10 +489,14 @@ test('sorts MDT inode usage and distinguishes missing samples from zero on narro
   await expect(row('lab-MDT0000').getByRole('cell').nth(2)).toHaveText('80');
   await expect(row('lab-MDT0001')).toHaveCount(0);
 
-  const scroll = mdts.getByRole('group', { name: '横向滚动 MDT 表格' });
-  await scroll.focus();
-  await expect(scroll).toBeFocused();
-  expect(await scroll.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  // 新外壳在卡片里把 antd 表格自身的 wrapper 变成横向滚动容器（page.css），
+  // 可聚焦的 role="group" 容器不再滚动，因此按真实滚动容器断言并验证确实能滚动。
+  const group = mdts.getByRole('group', { name: '横向滚动 MDT 表格' });
+  await group.focus();
+  await expect(group).toBeFocused();
+  const scroller = mdts.locator('.ant-table-wrapper');
+  expect(await scroller.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  expect(await scroller.evaluate((el) => { el.scrollLeft = 120; return el.scrollLeft; })).toBeGreaterThan(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
 
   const ratio = mdts.getByRole('columnheader', { name: '使用率' });

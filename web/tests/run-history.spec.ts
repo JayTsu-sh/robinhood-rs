@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
+import { pageTitle } from './page-title';
 
 const run = {
   idExact: '9007199254740993', policyIdExact: '42', revisionExact: '3', policyName: '执行时的策略',
@@ -70,7 +71,7 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await expect(page.getByRole('link', { name: '#401', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '上一页' }).click();
   await page.getByRole('link', { name: `#${run.idExact}`, exact: true }).click();
-  await expect(page.getByRole('heading', { name: `运行 #${run.idExact}` })).toBeVisible();
+  await expect(pageTitle(page, `运行 #${run.idExact}`)).toBeVisible();
   await expect(page.getByText('派发已结束', { exact: true })).toBeVisible();
   await expect(page.getByText('仍有文件操作待核对')).toBeVisible();
   await expect(page.getByRole('link', { name: '执行时的策略 · 修订 3' }))
@@ -174,9 +175,9 @@ test('the built console reads a recorded run and file evidence from the daemon',
   expect(report.operations).toHaveLength(103);
   expect(report.operations.at(-1).completionEvidence).toEqual(evidence);
   await revisionLink.click();
-  await expect(page.getByRole('heading', { name: record.policyName, exact: true })).toBeVisible();
+  await expect(pageTitle(page, record.policyName)).toBeVisible();
   await page.getByRole('link', { name: '查看当前修订' }).click();
-  await expect(page.getByRole('heading', { name: `${record.policyName}-current`, exact: true })).toBeVisible();
+  await expect(pageTitle(page, `${record.policyName}-current`)).toBeVisible();
   await expect(page.getByRole('link', { name: `#${record.idExact}`, exact: true })).toBeVisible();
   await page.getByRole('button', { name: '查看执行历史' }).click();
   await expect(page.getByRole('link', { name: '在执行记录中查看' }))

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { FilesystemResource } from '../src/services/tiering';
+import { pageTitle } from './page-title';
 import { controlResourceEvents } from './resource-events';
 
 test('sidebar groups Lustre resources above data tiering without collapsing', async ({ page }) => {
@@ -7,21 +8,28 @@ test('sidebar groups Lustre resources above data tiering without collapsing', as
   await expect(page.getByRole('link', { name: 'Robinhood', exact: true })).toBeVisible();
 
   const nav = page.getByRole('navigation', { name: '控制台导航' });
-  const groups = nav.locator('.ant-menu-item-group-title');
-  await expect(groups).toHaveText(['存储资源', '数据分层']);
-  await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeVisible();
+  // 新外壳把两个分组渲染成 SubMenu 标题，旧的分组标题节点不再存在。
+  await expect(nav.locator('.ant-menu-submenu-title')).toHaveText(['存储资源', '数据分层']);
+  await expect(nav.locator('.ant-menu-item-group-title')).toHaveCount(0);
+  // 未展开的 SubMenu 不显示子项，展开后才出现「Lustre 集群」。
+  await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeHidden();
   await expect(nav.getByRole('link', { name: '分层策略' })).toBeVisible();
   await expect(nav.getByRole('link', { name: '执行记录' })).toBeVisible();
-  await groups.first().click();
+  const submenu = (name: string) => nav.locator('.ant-menu-submenu-title').filter({ hasText: name });
+  await submenu('存储资源').click();
   await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeVisible();
   await nav.getByRole('link', { name: 'Lustre 集群' }).click();
-  await expect(page.getByRole('heading', { name: 'Lustre 集群' })).toBeVisible();
+  await expect(pageTitle(page, 'Lustre 集群')).toBeVisible();
 
+  // 移动端：侧栏收进抽屉，先打开抽屉菜单再导航。
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(nav.getByRole('link')).toHaveText(['Lustre 集群', '分层策略', '执行记录']);
+  await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeHidden();
+  await page.locator('.ant-pro-global-header-collapsed-button').click();
+  await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeVisible();
   await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toHaveAttribute('aria-current', 'page');
+  await submenu('数据分层').click();
   await nav.getByRole('link', { name: '分层策略' }).click();
-  await expect(page.getByRole('heading', { name: '分层策略' })).toBeVisible();
+  await expect(pageTitle(page, '分层策略')).toBeVisible();
 });
 
 test('the daemon serves the compiled console and its real read APIs', { tag: '@daemon' }, async ({ page, request }) => {
@@ -50,7 +58,7 @@ test('the daemon serves the compiled console and its real read APIs', { tag: '@d
     };
   }[] = await policyResponse.json();
   await page.goto('/console/');
-  await expect(page.getByRole('heading', { name: '分层策略' })).toBeVisible();
+  await expect(pageTitle(page, '分层策略')).toBeVisible();
   const sample = policies.find(({ definition }) => definition.spec.rules.entries.some(
     (rule) => rule.decision !== 'skip' && rule.action?.type === 'lustre.pool_migrate' &&
       rule.action.params?.sourcePool && rule.action.params?.targetPool,
@@ -71,9 +79,11 @@ test('the daemon serves the compiled console and its real read APIs', { tag: '@d
     await expect(row.getByRole('cell').nth(1)).toHaveText(String(id));
     await expect(row.getByRole('cell').nth(2)).toHaveText(String(revision));
   }
-  await page.getByRole('link', { name: 'Lustre 集群' }).click();
+  const nav = page.getByRole('navigation', { name: '控制台导航' });
+  await nav.locator('.ant-menu-submenu-title').filter({ hasText: '存储资源' }).click();
+  await nav.getByRole('link', { name: 'Lustre 集群' }).click();
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Lustre 集群' })).toBeVisible();
+  await expect(pageTitle(page, 'Lustre 集群')).toBeVisible();
   const detailLink = (id: string) => {
     const query = new URLSearchParams({ filesystem: id });
     return page.getByRole('link', { name: '详情', exact: true }).and(page.locator(`a[href$="?${query}"]`));
@@ -106,7 +116,7 @@ test('the daemon serves the compiled console and its real read APIs', { tag: '@d
     }
     await page.getByRole('tab', { name: '挂载信息' }).click();
     await page.reload();
-    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+    await expect(pageTitle(page, name)).toBeVisible();
     await expect(page.getByText(mounted.mount?.source ?? '未取得', { exact: true })).toBeVisible();
   }
 });
@@ -370,7 +380,7 @@ test('an unsaved tiering preview uses the selected pool pair and invalidates old
 
   await page.goto('/console/#/policies');
   await page.getByRole('link', { name: '预览迁移' }).click();
-  await expect(page.getByRole('heading', { name: '预览池迁移' })).toBeVisible();
+  await expect(pageTitle(page, '预览池迁移')).toBeVisible();
   const filesystemChoices = await openChoices('Lustre 文件系统');
   await expect(filesystemChoices.getByRole('option', { name: 'lab-offline' })).toHaveCount(0);
   await filesystemChoices.getByRole('option', { name: 'lab-a' }).click();
