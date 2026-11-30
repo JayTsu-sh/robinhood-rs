@@ -1,0 +1,49 @@
+/*
+ * 执行记录详情页（/runs/:id）。
+ * .console-* 类名与语义保持不变，这里只收敛作用域内的间距、描边与颜色。
+ */
+
+/* 页头 meta 行：调度状态、策略修订、关联入口与自动刷新排在同一行 */
+.rbh-run-details .rbh-detail-meta {
+  gap: 12px 16px;
+}
+
+/* 逐文件明细的筛选区：字段按可用宽度自动分列，操作区贴右 */
+.rbh-run-details .console-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px 16px;
+  align-items: end;
+  padding: 16px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.rbh-run-details .console-controls > :last-child {
+  justify-self: end;
+}
+
+/* 表卡：与列表页表卡同一描边与圆角口径 */
+.rbh-run-details .console-table {
+  border-color: #f0f0f0;
+  border-radius: var(--rbh-radius);
+}
+
+/* 表卡内的汇总卡与表卡同底色，避免卡片套卡片 */
+.rbh-run-details .console-table > .ant-card {
+  border: 0;
+  border-radius: 0;
+}
+
+.rbh-run-details .console-pagination {
+  border-top-color: #f0f0f0;
+}
+
+@media (max-width: 575px) {
+  .rbh-run-details .console-controls {
+    padding: 12px;
+  }
+
+  .rbh-run-details .console-controls > :last-child {
+    justify-self: stretch;
+  }
+}

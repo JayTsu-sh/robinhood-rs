@@ -11,12 +11,13 @@ import { FilteredOperationResults, ReportDownload, RunDirectoryScope, RunResults
 import { executionFilters, getRun, operationFilters, runHistoryPath, type RunDetail } from '@/services/executions';
 import { policyDetailsPath } from '@/services/policies';
 import { useInventory } from '@/services/useInventory';
+import './run-details.css';
 
 function RunOverview({ run, refreshKey }: { run: RunDetail; refreshKey: number }) {
   const mode = run.policyMode === 'one_shot' ? '一次性' : run.policyMode === 'continuous' ? '持续运行' : run.policyMode;
   return (
     <Flex gap={12} vertical>
-      <Card>
+      <Card className="rbh-card" title="运行信息">
         <Descriptions column={{ xs: 1, md: 2 }} items={[
           { key: 'reason', label: '调度原因', children: <span className="console-mono">{run.reason ?? '—'}</span> },
           { key: 'trigger', label: '触发来源', children: executionTrigger(run) },
@@ -96,37 +97,39 @@ function RunDetailsPage({ id }: { id: string }) {
       error={state.status === 'error' ? state.message : undefined} refreshing={refreshing}
       refresh={refreshRun}
       action={<>
-        <Link to="/runs">返回执行记录</Link>
+        <Link to="/runs" className="rbh-header-link">返回执行记录</Link>
         {run && <RunControls run={run} refresh={refreshRun} />}
       </>}>
-      {run && <Flex gap={12} vertical>
-        {state.status === 'ready' && state.refreshError && <Alert showIcon type="warning"
-          message="刷新运行状态失败" description={state.refreshError} />}
-        <Flex gap={16} align="center" wrap>
-          <Flex gap={8} align="center">
-            <span>调度状态</span>
-            <ExecutionStatus state={run.state} />
-          </Flex>
-          <Link to={policyDetailsPath(run.policyIdExact, run.revisionExact)}>
-            {run.policyName ?? `策略 #${run.policyIdExact}`} · 修订 {run.revisionExact}
-          </Link>
-          <Link to={runHistoryPath(run.policyIdExact)}>该策略的执行记录</Link>
-          {updating && <Checkbox checked={autoRefresh} onChange={(event) => setAutoRefresh(event.target.checked)}>自动刷新</Checkbox>}
+      {run && <div className="rbh-details rbh-run-details">
+        <Flex gap={16} vertical>
+          {state.status === 'ready' && state.refreshError && <Alert showIcon type="warning"
+            message="刷新运行状态失败" description={state.refreshError} />}
+          <div className="rbh-detail-meta">
+            <Flex gap={8} align="center">
+              <span>调度状态</span>
+              <ExecutionStatus state={run.state} />
+            </Flex>
+            <Link to={policyDetailsPath(run.policyIdExact, run.revisionExact)}>
+              {run.policyName ?? `策略 #${run.policyIdExact}`} · 修订 {run.revisionExact}
+            </Link>
+            <Link to={runHistoryPath(run.policyIdExact)}>该策略的执行记录</Link>
+            {updating && <Checkbox checked={autoRefresh} onChange={(event) => setAutoRefresh(event.target.checked)}>自动刷新</Checkbox>}
+          </div>
+          {run.hasPendingOperations && <Alert type="warning" showIcon message="仍有文件操作待核对"
+            description="刷新可读取后端最新的核对结果。" />}
+          <Tabs className="rbh-tabs" activeKey={tab} destroyOnHidden onChange={(value) => {
+            setParams(executionFilters(params, { tab: value === 'overview' ? undefined : value }));
+          }} items={[
+            { key: 'overview', label: '执行总览', children: <RunOverview run={run} refreshKey={refreshKey} /> },
+            { key: 'operations', label: '逐文件明细', children: <RunOperations id={id} refreshKey={refreshKey} /> },
+            { key: 'exceptions', label: '异常明细', children: <Flex vertical gap={12}>
+              <RunDirectoryScope run={run} />
+              <RunOperations id={id} refreshKey={refreshKey} exceptionsOnly />
+            </Flex> },
+            { key: 'report', label: '报告', children: <RunReport run={run} params={params} refreshKey={refreshKey} /> },
+          ]} />
         </Flex>
-        {run.hasPendingOperations && <Alert type="warning" showIcon message="仍有文件操作待核对"
-          description="刷新可读取后端最新的核对结果。" />}
-        <Tabs activeKey={tab} destroyOnHidden onChange={(value) => {
-          setParams(executionFilters(params, { tab: value === 'overview' ? undefined : value }));
-        }} items={[
-          { key: 'overview', label: '执行总览', children: <RunOverview run={run} refreshKey={refreshKey} /> },
-          { key: 'operations', label: '逐文件明细', children: <RunOperations id={id} refreshKey={refreshKey} /> },
-          { key: 'exceptions', label: '异常明细', children: <Flex vertical gap={12}>
-            <RunDirectoryScope run={run} />
-            <RunOperations id={id} refreshKey={refreshKey} exceptionsOnly />
-          </Flex> },
-          { key: 'report', label: '报告', children: <RunReport run={run} params={params} refreshKey={refreshKey} /> },
-        ]} />
-      </Flex>}
+      </div>}
     </InventoryPage>
   );
 }
