@@ -173,3 +173,141 @@
   color: var(--rbh-color-primary);
   text-decoration: underline;
 }
+
+/*
+ * LISA 卡片契约：页面白卡与表卡。
+ *
+ * 原先只定义在 pages/policies.css，其它页面直接访问时该文件不会加载，
+ * 因此上移到全局页面样式（随外壳加载），类名与规则保持原样。
+ */
+.rbh-card {
+  background: #fff;
+  border: 1px solid #f0f0f0;
+  border-radius: var(--rbh-radius);
+  box-shadow: none;
+}
+
+.rbh-card > .ant-card-head {
+  min-height: 0;
+  padding: 12px 16px;
+  border-bottom: 1px solid #f0f0f0;
+  border-radius: var(--rbh-radius) var(--rbh-radius) 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.rbh-card > .ant-card-head .ant-card-head-title {
+  padding: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.rbh-card > .ant-card-body {
+  padding: 16px;
+}
+
+/* 普通卡片里的表格：窄屏只在卡片内滚动 */
+.rbh-card:not(.rbh-table-card) .ant-table-wrapper {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* ---------------- 表卡：卡头 + 无内边距表体 + 表内滚动 ---------------- */
+.rbh-table-card > .ant-card-body {
+  padding: 0;
+}
+
+.rbh-table-card .ant-pro-table,
+.rbh-table-card .ant-table-wrapper,
+.rbh-table-card .ant-table,
+.rbh-table-card .ant-table-container,
+.rbh-table-card .ant-table-content {
+  min-width: 0;
+}
+
+.rbh-table-card .ant-table {
+  border-radius: 0 0 var(--rbh-radius) var(--rbh-radius);
+}
+
+/* 表头：LISA 口径（浅灰底、600 字重、去掉列分隔竖线） */
+.rbh-table-card .ant-table-thead > tr > th {
+  background: #fafafa;
+  color: var(--rbh-text-color);
+  font-weight: 600;
+}
+
+.rbh-table-card .ant-table-thead > tr > th::before {
+  display: none;
+}
+
+.rbh-table-card .ant-table-tbody > tr > td {
+  border-bottom-color: #f0f0f0;
+}
+
+/* 空态：统一走 NoData（Empty simple），给占位行留出呼吸感 */
+.rbh-table-card .ant-table-placeholder .ant-table-cell {
+  padding: 32px 16px;
+}
+
+/* 表内文字按钮：与链接同高，不撑行高 */
+.rbh-table-action.ant-btn {
+  height: auto;
+  padding: 0;
+  line-height: inherit;
+}
+
+@media (max-width: 575px) {
+  .rbh-card > .ant-card-head {
+    padding: 10px 12px;
+  }
+
+  .rbh-card > .ant-card-body {
+    padding: 12px;
+  }
+
+  .rbh-table-card > .ant-card-body {
+    padding: 0;
+  }
+}
+
+/*
+ * 筛选卡契约：卡片内的筛选表单统一「字段网格 + 右对齐操作区」。
+ *
+ * RunHistoryTable 同时在 /runs 与策略详情页使用，故与卡片契约一起放在全局样式里；
+ * 字段网格按可用宽度自动增减列，窄屏自然堆叠，不产生页面横向滚动。
+ */
+.rbh-filter-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.rbh-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px;
+}
+
+.rbh-filter-item {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--rbh-text-color);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.rbh-filter-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 575px) {
+  .rbh-filter-actions .ant-btn {
+    flex: 1 1 0;
+  }
+}

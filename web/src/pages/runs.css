@@ -1,0 +1,19 @@
+/*
+ * 执行记录页样式。
+ *
+ * 卡片、表卡与筛选卡契约在 styles/page.css（随外壳加载），
+ * 这里只保留本页独有规则。
+ */
+
+/* ---------------- 5 个指标卡：宽屏一行等分 ---------------- */
+@media (min-width: 1200px) {
+  .rbh-runs-stats .ant-col {
+    flex: 1 1 0;
+    max-width: none;
+  }
+}
+
+/* 游标分页贴在表卡底部：细线上沿、右下对齐，只在卡片内滚动。 */
+.rbh-runs-table .console-pagination {
+  margin: 0;
+}

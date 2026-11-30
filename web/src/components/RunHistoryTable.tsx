@@ -1,8 +1,9 @@
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useSearchParams } from '@umijs/max';
-import { Button, Empty, Flex, Input, Select, Typography } from 'antd';
+import { Button, Card, Flex, Input, Select, Typography } from 'antd';
 import { useCallback, useMemo, useState } from 'react';
 import CursorResults from '@/components/CursorResults';
+import NoData from '@/components/Display/NoData';
 import { ExecutionStatus, executionElapsed, executionMode, executionTime, executionTrigger, logicalBytes, runStateOptions } from '@/components/ExecutionStatus';
 import { executionFilters, listRuns, runDetailsPath, type RunFilters, type RunHistory } from '@/services/executions';
 import { policyDetailsPath } from '@/services/policies';
@@ -54,40 +55,36 @@ function RunFilterForm({
   const hasFilter = (input: RunFilters) => Boolean(input.runId || input.state || input.activationMode || input.policyName ||
     (policyId === undefined && input.policyId));
   return (
-    <form className="console-controls" onSubmit={(event) => {
+    <form className="rbh-filter-form" onSubmit={(event) => {
       event.preventDefault();
       apply(values);
     }}>
-      {!policyId && <>
-        <label>
-          <Flex vertical gap={4}>策略 ID<Input value={values.policyId ?? ''} inputMode="numeric"
-            pattern="[1-9][0-9]*" maxLength={20} onChange={(event) => setValues({ ...values, policyId: event.target.value })} /></Flex>
-        </label>
-        <label>
-          <Flex vertical gap={4}>执行时的策略名称<Input value={values.policyName ?? ''} maxLength={255}
-            onChange={(event) => setValues({ ...values, policyName: event.target.value })} /></Flex>
-        </label>
-      </>}
-      <label>
-        <Flex vertical gap={4}>运行 ID<Input value={values.runId ?? ''} inputMode="numeric"
-          pattern="[1-9][0-9]*" maxLength={20} onChange={(event) => setValues({ ...values, runId: event.target.value })} /></Flex>
-      </label>
-      <Flex vertical gap={4} className="console-execution-filter">
-        <span>调度状态</span>
-        <Select aria-label="调度状态" placeholder="全部调度状态" allowClear virtual={false}
-          options={runStateOptions} value={values.state} onChange={(state) => setValues({ ...values, state })} />
-      </Flex>
-      <Flex vertical gap={4} className="console-execution-filter">
-        <span>执行模式</span>
-        <Select aria-label="执行模式" placeholder="全部执行模式" allowClear virtual={false}
-          options={[{ value: 'preview', label: '仅评估' }, { value: 'enforced', label: '正式执行' }]}
-          value={values.activationMode} onChange={(activationMode) => setValues({ ...values, activationMode })} />
-      </Flex>
-      <Flex gap={8} align="center" style={{ alignSelf: 'end' }}>
+      <div className="rbh-filter-grid">
+        {!policyId && <>
+          <label className="rbh-filter-item">策略 ID<Input value={values.policyId ?? ''} inputMode="numeric"
+            pattern="[1-9][0-9]*" maxLength={20} onChange={(event) => setValues({ ...values, policyId: event.target.value })} /></label>
+          <label className="rbh-filter-item">执行时的策略名称<Input value={values.policyName ?? ''} maxLength={255}
+            onChange={(event) => setValues({ ...values, policyName: event.target.value })} /></label>
+        </>}
+        <label className="rbh-filter-item">运行 ID<Input value={values.runId ?? ''} inputMode="numeric"
+          pattern="[1-9][0-9]*" maxLength={20} onChange={(event) => setValues({ ...values, runId: event.target.value })} /></label>
+        <div className="rbh-filter-item">
+          <span>调度状态</span>
+          <Select aria-label="调度状态" placeholder="全部调度状态" allowClear virtual={false}
+            options={runStateOptions} value={values.state} onChange={(state) => setValues({ ...values, state })} />
+        </div>
+        <div className="rbh-filter-item">
+          <span>执行模式</span>
+          <Select aria-label="执行模式" placeholder="全部执行模式" allowClear virtual={false}
+            options={[{ value: 'preview', label: '仅评估' }, { value: 'enforced', label: '正式执行' }]}
+            value={values.activationMode} onChange={(activationMode) => setValues({ ...values, activationMode })} />
+        </div>
+      </div>
+      <div className="rbh-filter-actions">
         <Button type="primary" htmlType="submit">查询</Button>
         <Button disabled={!hasFilter(filter) && !hasFilter(values)}
           onClick={() => { setValues({}); apply({}); }}>重置筛选</Button>
-      </Flex>
+      </div>
     </form>
   );
 }
@@ -117,14 +114,19 @@ export default function RunHistoryTable({ policyId }: { policyId?: string }) {
 
   const activeFilter = filter.policyName || filter.runId || filter.state || filter.activationMode || (filter.policyId && !policyId);
   return (
-    <div className="console-table">
-      <RunFilterForm key={filterKey} filter={filter} policyId={policyId} apply={apply} />
-      <CursorResults key={`${filterKey}/${sequence}`} load={load} refreshable>
-        {(rows) => <ProTable columns={columns} rowKey="idExact" dataSource={rows} search={false}
-          toolBarRender={false} pagination={false} scroll={{ x: 1490 }}
-          locale={{ emptyText: <Empty className="console-empty" image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={activeFilter ? '没有符合筛选条件的运行' : '暂无执行记录'} /> }} />}
-      </CursorResults>
-    </div>
+    <>
+      <Card className="rbh-card rbh-runs-filter" title="筛选条件">
+        <RunFilterForm key={filterKey} filter={filter} policyId={policyId} apply={apply} />
+      </Card>
+      <Card className="rbh-card rbh-table-card rbh-runs-table" title="运行列表">
+        <CursorResults key={`${filterKey}/${sequence}`} load={load} refreshable>
+          {(rows) => <ProTable columns={columns} rowKey="idExact" dataSource={rows} search={false}
+            toolBarRender={false} pagination={false} scroll={{ x: 1490 }}
+            locale={{
+              emptyText: <NoData description={activeFilter ? '没有符合筛选条件的运行' : '暂无执行记录'} />,
+            }} />}
+        </CursorResults>
+      </Card>
+    </>
   );
 }

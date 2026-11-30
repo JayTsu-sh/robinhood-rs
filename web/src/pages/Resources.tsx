@@ -1,6 +1,9 @@
+import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useSearchParams } from '@umijs/max';
-import { Alert, Button, Popover, Table, Tag, type TableColumnsType } from 'antd';
+import { Alert, Button, Card, Popover, Tag } from 'antd';
 import { useState } from 'react';
+import ActionColumn, { type ActionColumnItem } from '@/components/Display/ActionColumn';
+import NoData from '@/components/Display/NoData';
 import FilesystemRemoval, { FilesystemRemovalButton } from '@/components/FilesystemRemoval';
 import InventoryPage from '@/components/InventoryPage';
 import ResourceManagement, { useResourceManagement } from '@/components/ResourceManagement';
@@ -33,7 +36,7 @@ type ResourceFilter = 'normal' | 'abnormal' | 'unassigned';
 function resourceColumns(
   now: number, filter: ResourceFilter | null, refresh: () => void,
   selectRemoval: (resource: ResourceRegistration) => void,
-): TableColumnsType<ClusterRow> {
+): ProColumns<ClusterRow>[] {
   return [
     {
       title: '文件系统',
@@ -59,7 +62,7 @@ function resourceColumns(
     },
     {
       title: '挂载路径',
-      width: 220,
+      width: 200,
       render: (_, { mountPath }) => <span className="console-mono lustre-long-value">{mountPath}</span>,
     },
     {
@@ -107,7 +110,7 @@ function resourceColumns(
     },
     {
       title: '总容量 / 使用率',
-      width: 155,
+      width: 150,
       align: 'right',
       render: (_, { resource }) => {
         if (!resource) return '—';
@@ -153,17 +156,32 @@ function resourceColumns(
     },
     {
       title: '操作',
-      width: 120,
-      render: (_, { resource, registration, mountStatus }) => resource && (
-        <div className="lustre-row-actions">
-          <Link to={filesystemDetailsPath(resource.id, filter)} className="lustre-table-link">详情</Link>
-          {registration?.owner === 'daemon' && <>
-            {mountStatus !== 'mounted' && registration.lastMountError && !registration.removePending &&
-              <ResourceManagement resource={registration} retryOnly onRefresh={refresh} />}
-            <FilesystemRemovalButton compact onClick={() => selectRemoval(registration)} />
-          </>}
-        </div>
-      ),
+      width: 175,
+      render: (_, { resource, registration, mountStatus }) => {
+        if (!resource) return null;
+        // 前两项内联（详情保留 Link 语义、重试挂载保留 Button 语义），其余收进「更多」下拉。
+        const actions: ActionColumnItem[] = [{
+          key: 'detail',
+          title: '详情',
+          node: <Link to={filesystemDetailsPath(resource.id, filter)} className="lustre-table-link">详情</Link>,
+        }];
+        if (registration?.owner === 'daemon') {
+          if (mountStatus !== 'mounted' && registration.lastMountError && !registration.removePending) {
+            actions.push({
+              key: 'retry',
+              title: '重试挂载',
+              node: <ResourceManagement resource={registration} retryOnly onRefresh={refresh} />,
+            });
+          }
+          actions.push({
+            key: 'remove',
+            title: '卸载并移除',
+            node: <FilesystemRemovalButton compact onClick={() => selectRemoval(registration)} />,
+            handle: () => selectRemoval(registration),
+          });
+        }
+        return <ActionColumn actions={actions} />;
+      },
     },
   ];
 }
@@ -236,8 +254,9 @@ export default function Resources() {
         error={state.status === 'error' ? state.message : undefined}
         refreshError={state.status === 'ready' ? state.refreshError : undefined}
         retry={refreshResources}
+        refresh={refreshResources}
         primaryAction={management?.canCreateMount && (
-          <ResourceManagement clusterNames={clusterNames} onRefresh={refreshResources} />
+          <ResourceManagement clusterNames={clusterNames} onRefresh={refreshResources} presentation="drawer" />
         )}
       >
         {managementError && (
@@ -260,24 +279,24 @@ export default function Resources() {
             </button>
           ))}
         </div>
-        <div className="lustre-table-heading">
-          <h2 className="lustre-table-title">Lustre 文件系统</h2>
-          {healthFilter && <Button type="link" onClick={() => setParams({})}>清除筛选</Button>}
-        </div>
-        <div className="console-table">
-          <Table
+        <Card
+          className="rbh-card rbh-table-card"
+          title={<h2 className="lustre-table-title">Lustre 文件系统</h2>}
+          extra={healthFilter ? <Button type="link" onClick={() => setParams({})}>清除筛选</Button> : null}
+        >
+          <ProTable
             columns={resourceColumns(now, healthFilter, refreshResources, selectRemoval)}
             dataSource={rows}
             rowKey="key"
-            pagination={false}
+            search={false}
+            toolBarRender={false}
+            pagination={rows.length > 10 ? { defaultPageSize: 10, showSizeChanger: true } : false}
             scroll={{ x: 1150 }}
             locale={{
-              emptyText: <div className="lustre-empty">
-                {allRows.length ? '没有符合筛选条件的文件系统' : '暂无 Lustre 资源'}
-              </div>,
+              emptyText: <NoData description={allRows.length ? '没有符合筛选条件的文件系统' : '暂无 Lustre 资源'} />,
             }}
           />
-        </div>
+        </Card>
       </InventoryPage>
       <FilesystemRemoval resource={removalTarget} resources={management?.resources}
         onClose={() => selectRemoval(undefined)} onRemoved={refreshResources} />

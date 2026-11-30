@@ -18,7 +18,13 @@ export type ActionColumnItem = {
   show?: boolean;
   /** 外部控制的 loading（内部 async 自动 loading 之外的补充） */
   loading?: boolean;
-  handle: (event?: React.MouseEvent<HTMLElement>) => void | Promise<unknown>;
+  /**
+   * 内联项的现成节点（如带 href 的 Link、danger Button）。
+   * 传了 node 时内联位直接渲染该节点，下拉位仍走 handle；
+   * 不传则沿用 Typography.Link + handle 的文本操作。
+   */
+  node?: ReactNode;
+  handle?: (event?: React.MouseEvent<HTMLElement>) => void | Promise<unknown>;
 };
 
 export type ActionColumnProps = {
@@ -36,6 +42,7 @@ export type ActionColumnProps = {
  *
  * 移植自 LISA `Display/ActionColumn`：去掉 Access/permissionCode，改用 action.hidden 控制显隐；
  * 保留 loading 与异步 handle 语义（返回 Promise 时按钮自 loading，且防重复点击）。
+ * 内联项可用 `node` 提供现成节点，便于保留链接/按钮语义。
  */
 export default function ActionColumn({ actions, showNum = 2, moreNode, spaceSize = 16 }: ActionColumnProps) {
   const [open, setOpen] = useState(false);
@@ -48,7 +55,7 @@ export default function ActionColumn({ actions, showNum = 2, moreNode, spaceSize
   const isLoading = (item: ActionColumnItem) => Boolean(item.loading || pending[item.key]);
 
   async function run(item: ActionColumnItem) {
-    if (item.disabled || isLoading(item)) {
+    if (item.disabled || isLoading(item) || !item.handle) {
       return;
     }
     setOpen(false);
@@ -81,7 +88,9 @@ export default function ActionColumn({ actions, showNum = 2, moreNode, spaceSize
   return (
     <div className="rbh-action-column">
       <Space size={spaceSize} wrap>
-        {inlineActions.map((item) => (
+        {inlineActions.map((item) => (item.node ? (
+          <span key={item.key} className="rbh-action-inline">{item.node}</span>
+        ) : (
           <Tooltip key={item.key} title={item.tooltipTitle}>
             <Spin
               spinning={isLoading(item)}
@@ -93,7 +102,7 @@ export default function ActionColumn({ actions, showNum = 2, moreNode, spaceSize
               </Typography.Link>
             </Spin>
           </Tooltip>
-        ))}
+        )))}
         {dropdownActions.length > 0 && (
           <Dropdown
             trigger={['click']}
