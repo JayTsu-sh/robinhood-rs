@@ -72,12 +72,18 @@ export default function RightDrawerDetail({
     // `target.closest()` 只能查到自己，会被误判成「点击抽屉外」并关掉详情；
     // 因此改为在 capture 阶段留存派发时固定的 composedPath()，冒泡阶段据此判断。
     let path: EventTarget[] = [];
+    let hashBefore = '';
     function rememberPath(event: MouseEvent) {
       path = event.composedPath();
+      hashBefore = window.location.hash;
     }
     function handleClick() {
       const nodes = path;
+      const navigated = hashBefore !== window.location.hash;
       path = [];
+      // 同一次点击已经修改了地址栏（品牌链接、侧边栏菜单、列表里另一行详情、
+      // 统计卡筛选等）：由那次导航说了算，不能再补一次「回列表」把它覆盖掉。
+      if (navigated) return;
       if (nodes.some((node) => node instanceof Element && node.matches(overlaySelector))) return;
       closeRef.current();
     }

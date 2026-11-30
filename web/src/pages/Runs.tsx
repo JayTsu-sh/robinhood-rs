@@ -33,11 +33,14 @@ export default function Runs() {
   /**
    * 关闭运行详情：回 `/runs` 并保留列表筛选（如 policyId）。
    *
-   * 「点击抽屉外关闭」与同一次点击触发的列表筛选导航会先后执行，
-   * 所以这里以地址栏的最新 query 为准，只剔除抽屉自己的 key。
+   * 同一次点击可能已经导航到别处（品牌链接、侧边栏菜单、列表里另一条运行），
+   * 所以只有地址栏仍停留「当前这条运行详情」时才由关闭逻辑回列表，
+   * 否则直接返回，让那次导航生效。
    */
   function closeRun() {
     const hash = window.location.hash;
+    const route = hash.replace(/^#/, '').split('?')[0];
+    if (route !== `/runs/${id}`) return;
     const next = new URLSearchParams(hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '');
     for (const key of drawerKeys) next.delete(key);
     navigate(`/runs${next.size ? `?${next}` : ''}`);

@@ -1,6 +1,6 @@
 import { RedoOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
-import { Link, useNavigate, useSearchParams } from '@umijs/max';
+import { Link, useLocation, useNavigate, useSearchParams } from '@umijs/max';
 import { Alert, Button, Flex, Popover, Tag, type TablePaginationConfig } from 'antd';
 import { useState } from 'react';
 import ActionColumn, { type ActionColumnItem } from '@/components/Display/ActionColumn';
@@ -35,6 +35,9 @@ type ClusterRow = {
 };
 
 type ResourceFilter = 'normal' | 'abnormal' | 'unassigned';
+
+/** 详情路由下列表侧 SSE 订阅的占位刷新函数（保持 hook 调用无条件）。 */
+const noopRefresh = () => {};
 
 /** LISA 列表分页：右下、每页 10、不可改页大小，单页也展示总数文案。 */
 const pagination: TablePaginationConfig = {
@@ -201,15 +204,19 @@ export default function Resources() {
   const { state, refresh, refreshing } = useInventory(listFilesystems, listFilesystems, { keepPrevious: true, queueRefresh: true });
   const { management, error: managementError, refresh: reloadManagement } = useResourceManagement();
   const [removalTarget, selectRemoval] = useState<ResourceRegistration>();
-  useResourceEvents(refresh, reloadManagement);
   const status = state.status === 'ready' && !management && !managementError ? 'loading' : state.status;
   const registrations = new Map(management?.resources.map((resource) => [resource.id, resource]));
   const now = useObservationClock();
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const filter = params.get('health');
   const healthFilter = filter === 'normal' || filter === 'abnormal' || filter === 'unassigned' ? filter : null;
   const detailId = params.get('filesystem');
+  const missingFilesystem = location.pathname === '/resources/detail' && !detailId;
+  // 抽屉打开时列表仍在页面底层，但刷新由抽屉独占：同一批 SSE 通知只触发一次详情读取，
+  // 避免列表 + 详情各自请求形成重复风暴；关闭抽屉回列表时再主动刷新一次。
+  useResourceEvents(detailId ? noopRefresh : refresh, detailId ? noopRefresh : reloadManagement);
 
   const allRows: ClusterRow[] = (state.status === 'ready' ? state.data : []).map((snapshot) => {
     const registration = registrations.get(snapshot.id);
@@ -262,18 +269,22 @@ export default function Resources() {
   /**
    * 关闭详情抽屉：回列表并保留 health 筛选（浏览器返回同样落在这里）。
    *
-   * 「点击抽屉外关闭」与同一次点击触发的其它导航（如统计卡筛选）会先后执行，
-   * 所以这里以地址栏的最新 query 为准，避免旧闭包把刚设置的筛选覆盖掉。
+   * 同一次点击可能已经触发了别的导航（品牌链接、侧边栏、列表里另一行详情、
+   * 统计卡筛选），所以只有地址栏仍停留在「当前这条详情」时才由关闭逻辑回列表，
+   * 否则直接返回，让那次导航生效。
    */
   function closeDetail() {
     const hash = window.location.hash;
+    const route = hash.replace(/^#/, '').split('?')[0];
     const next = new URLSearchParams(hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '');
+    if (route !== '/resources/detail' || next.get('filesystem') !== detailId) return;
     next.delete('filesystem');
     next.delete('tab');
     navigate(`/resources${next.size ? `?${next}` : ''}`);
   }
 
-  function removeDetail() {
+  /** 用户主动关闭（点外/关闭按钮/卸载成功）：先刷新列表再回列表，保证展示是最新数据。 */
+  function dismissDetail() {
     refreshResources();
     closeDetail();
   }
@@ -290,6 +301,11 @@ export default function Resources() {
           <ResourceManagement clusterNames={clusterNames} onRefresh={refreshResources} presentation="drawer" />
         )}
       >
+        {missingFilesystem && (
+          <Alert type="warning" showIcon message="未指定文件系统"
+            description="请从下方列表选择一个文件系统查看详情，或返回列表继续浏览。"
+            action={<Button onClick={() => navigate('/resources')}>返回 Lustre 集群列表</Button>} />
+        )}
         {managementError && (
           <Alert type="warning" showIcon message="集群挂载信息读取失败" description={managementError}
             action={<Button onClick={reloadManagement}>重试</Button>} />
@@ -303,7 +319,7 @@ export default function Resources() {
                 aria-pressed={active}
                 aria-label={`筛选${label}`}
                 aria-describedby={`lustre-metric-${filter}`}
-                onClick={() => setParams(active ? {} : { health: filter })}
+                onClick={() => navigate(active ? '/resources' : `/resources?health=${filter}`)}
               >
                 <span className="lustre-metric-value" id={`lustre-metric-${filter}`}>
                   <strong>{value}</strong> {unit}
@@ -328,7 +344,7 @@ export default function Resources() {
               <Flex align="center" gap={12} wrap>
                 <h2 className="lustre-table-title">Lustre 文件系统</h2>
                 {healthFilter && (
-                  <Button type="link" className="lustre-filter-clear" onClick={() => setParams({})}>
+                  <Button type="link" className="lustre-filter-clear" onClick={() => navigate('/resources')}>
                     清除筛选
                   </Button>
                 )}
@@ -348,7 +364,7 @@ export default function Resources() {
       </InventoryPage>
       <FilesystemRemoval resource={removalTarget} resources={management?.resources}
         onClose={() => selectRemoval(undefined)} onRemoved={refreshResources} />
-      {detailId && <ResourceDetailDrawer id={detailId} onClose={closeDetail} onRemoved={removeDetail} />}
+      {detailId && <ResourceDetailDrawer id={detailId} onClose={dismissDetail} onRemoved={dismissDetail} />}
     </div>
   );
 }
