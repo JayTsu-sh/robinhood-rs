@@ -248,8 +248,9 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   await page.goto('/console/#/resources');
   await expect(page.getByText('管理已接入的 Lustre 文件系统、文件系统和存储池。')).toHaveCount(0);
   await expect(pageTitle(page, 'Lustre 文件系统')).toBeVisible();
-  // 页标题已是「Lustre 文件系统」，表格小节标题改为「文件系统列表」避免重复。
-  await expect(page.getByRole('heading', { name: '文件系统列表' })).toBeVisible();
+  // LISA 列表：表格上方不再放小节标题，toolbar 只保留创建与刷新。
+  await expect(page.getByRole('heading', { name: '文件系统列表' })).toHaveCount(0);
+  await expect(page.locator('.rbh-table-panel .ant-pro-table-list-toolbar').getByRole('heading')).toHaveCount(0);
   await expect(page.getByRole('columnheader')).toHaveText([
     '文件系统', '集群名称', '挂载路径', '挂载状态', '健康状态',
     '容量使用', '存储池数', '操作',
@@ -450,23 +451,20 @@ test('hosts the add action in the table toolbar and keeps statistics compact at 
   const panel = page.locator('.rbh-table-panel');
   const toolbar = panel.locator('.ant-pro-table-list-toolbar');
   const add = toolbar.getByRole('button', { name: '添加文件系统' });
-  const heading = toolbar.getByRole('heading', { name: '文件系统列表' });
   const refresh = toolbar.getByRole('button', { name: '刷新' });
   await expect(add).toBeVisible();
-  await expect(heading).toBeVisible();
   await expect(refresh).toBeVisible();
-  // 页头不再保留同名按钮：整页只有一个入口，且创建按钮是工具栏左组第一项、标题紧随其后。
+  // 表格上方没有标题：toolbar 左组只有创建入口，右组是刷新。
+  await expect(toolbar.getByRole('heading')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '文件系统列表' })).toHaveCount(0);
+  // 页头不再保留同名按钮：整页只有一个入口。
   await expect(page.getByRole('button', { name: '添加文件系统' })).toHaveCount(1);
-  expect(await add.evaluate((el) => el.closest('.ant-pro-table-list-toolbar-title')?.querySelector('button') === el)).toBe(true);
-  const [addBox, headingBox, refreshBox] = await Promise.all([add.boundingBox(), heading.boundingBox(), refresh.boundingBox()]);
+  expect(await add.evaluate((el) => Boolean(el.closest('.ant-pro-table-list-toolbar-title')))).toBe(true);
+  const [addBox, refreshBox] = await Promise.all([add.boundingBox(), refresh.boundingBox()]);
   expect(addBox).not.toBeNull();
-  expect(headingBox).not.toBeNull();
   expect(refreshBox).not.toBeNull();
-  expect(addBox!.x).toBeLessThan(headingBox!.x);
-  const gapToHeading = headingBox!.x - (addBox!.x + addBox!.width);
-  expect(gapToHeading).toBeGreaterThanOrEqual(12);
-  expect(gapToHeading).toBeLessThanOrEqual(16);
-  // 标题是块级元素会占满左组剩余宽度，这里用起点排序 + 右组归属断言「刷新在最右」。
-  expect(headingBox!.x).toBeLessThan(refreshBox!.x);
+  expect(addBox!.x).toBeLessThan(refreshBox!.x);
   expect(await refresh.evaluate((el) => Boolean(el.closest('.ant-pro-table-list-toolbar-right')))).toBe(true);
+  // toolbar 与表格间距按 LISA 参考收紧到 8-12px。
+  await expect(panel.locator('.ant-pro-table-list-toolbar-container')).toHaveCSS('padding-bottom', '10px');
 });
