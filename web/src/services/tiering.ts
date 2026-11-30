@@ -70,7 +70,6 @@ export interface FilesystemResource {
   mdts?: MdtResource[] | null;
   mdtReason?: string | null;
   tieringAvailable: boolean;
-  previewAvailable: boolean;
   reason: string | null;
 }
 

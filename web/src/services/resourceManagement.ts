@@ -58,7 +58,6 @@ export function withLiveMountStatus(resource: FilesystemResource, registration?:
     mdts: null,
     mdtReason: null,
     tieringAvailable: false,
-    previewAvailable: false,
     reason,
   };
 }
