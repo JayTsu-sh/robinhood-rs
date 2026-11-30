@@ -68,6 +68,28 @@ status() { curl --noproxy '*' -sS --max-time 5 -o "$scratch/body" -w '%{http_cod
 [[ $(status "$base/api/filesystems/management" -H 'Origin: http://different.invalid' --json "$payload") == 403 ]]
 [[ $(status "$base/api/filesystems/management" -H "Origin: $base" --json "$payload") == 201 ]]
 curl --noproxy '*' -fsS --max-time 5 "$base/api/filesystems/management" | jq -e 'any(.resources[]; .id=="preflight" and .cluster.name=="Preflight")' >/dev/null
+seeds=$(sql --batch --skip-column-names fixture <<'SQL'
+SET @definition = '{"metadata":{"name":"preflight-policy"},"spec":{"target":{"filesystem":"preflight"}}}';
+INSERT INTO policies (name, definition, enabled, revision) VALUES ('preflight-policy', @definition, TRUE, 1);
+SET @policy = LAST_INSERT_ID();
+INSERT INTO policy_revisions (policy_id, revision, definition) VALUES (@policy, 1, @definition);
+INSERT INTO policy_runs (policy_id, revision, state) VALUES (@policy, 1, 'paused');
+SELECT @policy, LAST_INSERT_ID();
+SQL
+)
+read -r policy run <<<"$seeds"
+policy_url="$base/api/policies/$policy"
+[[ $(status "$policy_url" -X DELETE -H 'Origin: http://different.invalid') == 403 ]]
+delete_status=$(status "$policy_url" -X DELETE -H "Origin: $base" -H 'If-Match: "1"')
+if [[ $delete_status != 409 ]]; then
+  printf 'Expected HTTP 409 when deleting a policy with an active run through the gateway, got %s.\n' "$delete_status" >&2
+  exit 1
+fi
+jq -e --arg run "$run" '.activeRunIdExact == $run' "$scratch/body" >/dev/null
+[[ $(status "$base/api/runs/$run/control" -H "Origin: $base" --json '{"action":"cancel"}') == 204 ]]
+[[ $(status "$policy_url" -X DELETE -H "Origin: $base" -H 'If-Match: "1"') == 204 ]]
+[[ $(status "$policy_url") == 404 ]]
+[[ $(status "$policy_url/revisions/1") == 200 ]]
 [[ $(status "$base/api/filesystems/management/preflight" -H "Origin: $base" --json '{"action":"unmount_and_remove"}') == 204 ]]
 curl --noproxy '*' -fsS --max-time 5 "$base/api/filesystems/management" | jq -e 'all(.resources[]; .id!="preflight")' >/dev/null
 python3 - "$gateway_port" <<'PY'
@@ -80,4 +102,4 @@ with closing(http.client.HTTPConnection('127.0.0.1', int(sys.argv[1]), timeout=5
         assert stream.headers.get_content_type() == 'text/event-stream'
         assert stream.readline().strip() == b': connected'
 PY
-printf 'Image %s passed packaged UI, tokenless HTTP writes, request controls, and SSE.\n' "$image"
+printf 'Image %s passed packaged UI, tokenless HTTP writes, policy deletion, request controls, and SSE.\n' "$image"
