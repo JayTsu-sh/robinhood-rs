@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import type { Capacity, FilesystemResource } from '../src/services/tiering';
 import { drawerTitle } from './page-title';
 import { controlResourceEvents } from './resource-events';
@@ -390,6 +390,7 @@ test('updates the open resource on notification and follows an associated policy
   // 抽屉本身没有刷新按钮（列表页的「刷新」不属于详情），详情只靠 SSE 与打开时读取。
   await expect(detail.getByRole('button', { name: '刷新', exact: true })).toHaveCount(0);
   const previousReads = detailRequests;
+  const listReads = listRequests;
   const mountsRead = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/filesystems/management');
   newerSnapshot = true;
   await send('snapshot', 'lab-b');
@@ -404,8 +405,9 @@ test('updates the open resource on notification and follows an associated policy
   await expect(pool('cold')).toContainText('OST 查询失败');
   await expect(pool('cold')).toContainText('1 KiB');
   await expect(ost('OST000b').getByRole('cell').nth(1)).toHaveText('未加入存储池');
-  // 抽屉化后详情路由渲染「列表 + 抽屉」：列表页始终加载并被页面级 SSE 刷新，
-  // 所以这里只要求列表确实请求过；详情刷新次数仍由 detailRequests 精确约束。
+  // 抽屉化后列表仍铺在页面底层，但详情路由下的 SSE 订阅由抽屉独占：
+  // 同一批通知不会额外触发列表请求（无请求风暴），详情读取次数仍精确 +1。
+  expect(listRequests).toBe(listReads);
   expect(listRequests).toBeGreaterThan(0);
   expect(detailRequests).toBe(previousReads + 1);
   await expect(page.getByRole('tab', { name: '存储池' })).toHaveAttribute('aria-selected', 'true');
@@ -520,4 +522,94 @@ test('sorts MDT inode usage and distinguishes missing samples from zero on narro
   await available.press('Enter');
   await expect(mdts.getByRole('row').nth(1)).toContainText('lab-MDT0005');
   await expect(mdts.getByRole('row').last()).toContainText('lab-MDT0002');
+});
+
+/** 两个已挂载、均正常的文件系统，供「抽屉导航优先级」类用例复用。 */
+async function mockClusters(page: Page) {
+  const now = Math.floor(Date.now() / 1000);
+  const filesystem = (id: string): FilesystemResource => ({
+    id, mountPath: `/mnt/${id}`, mountStatus: 'mounted', collectionStatus: 'collected', observedAt: now,
+    tieringAvailable: false, previewAvailable: false, reason: null,
+    capacity: { status: 'collected', attemptedAt: now, reason: null,
+      sample: { observedAt: now, totalBytes: 1024, usedBytes: 512, availableBytes: 512, usedRatio: 0.5 } },
+    mount: { source: '10.1.2.3@tcp:/lustre', readOnly: false }, pools: [], osts: [], mdtNames: [],
+  });
+  await page.route('**/api/filesystems', (route) => route.fulfill({ json: [filesystem('lab-a'), filesystem('lab-b')] }));
+  await page.route('**/api/filesystems/management', (route) => route.fulfill({ json: {
+    canCreateMount: false, availableMounts: [],
+    resources: ['lab-a', 'lab-b'].map((id) => ({
+      id, name: id, path: `/mnt/${id}`, source: '10.1.2.3@tcp:/lustre', owner: 'deployment',
+      // 健康筛选按 registration.cluster.id 聚合，缺 cluster 会全部落到「未归属文件系统」。
+      cluster: { id: 'cluster-a', name: '测试集群' },
+      options: [], autoMount: false, desiredMounted: true, mounted: true,
+    })),
+  } }));
+  for (const id of ['lab-a', 'lab-b']) {
+    await page.route(`**/api/filesystems/detail?filesystem=${id}`, (route) => route.fulfill({ json: filesystem(id) }));
+  }
+  await page.route('**/api/policies*', (route) => route.fulfill({ json: [] }));
+  await page.route('**/api/runs/summary', (route) => route.fulfill({ json: {
+    total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
+    exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
+  } }));
+  await page.route(/\/api\/runs(?:\?|$)/, (route) => route.fulfill({ json: { items: [], nextCursor: null } }));
+}
+
+test('drawer clicks never replace the navigation that triggered them', async ({ page }) => {
+  await mockClusters(page);
+  // 850 抽屉遮住右侧：用更宽的视口让统计卡落在可见区，断言的是点击语义而不是遮罩几何。
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await page.goto('/console/#/resources?health=normal');
+  await page.getByRole('link', { name: 'lab-a', exact: true }).click();
+  await expect(drawerTitle(page, 'lab-a')).toBeVisible();
+  await expect(page).toHaveURL(/#\/resources\/detail\?filesystem=lab-a&health=normal$/);
+
+  // 点同一页另一行：切换到那一条详情，而不是被关闭逻辑打回列表。
+  await page.getByRole('link', { name: 'lab-b', exact: true }).click();
+  await expect(drawerTitle(page, 'lab-b')).toBeVisible();
+  await expect(drawerTitle(page, 'lab-a')).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/resources\/detail\?filesystem=lab-b&health=normal$/);
+
+  // 统计卡筛选：抽屉关闭且 URL 归一为列表路由 + 新筛选。
+  await page.getByRole('button', { name: '筛选异常集群' }).click();
+  await expect(page).toHaveURL(/#\/resources\?health=abnormal$/);
+  await expect(page.getByRole('dialog', { name: 'lab-b' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '筛选异常集群' })).toHaveAttribute('aria-pressed', 'true');
+
+  // 品牌链接：导航到 /policies，不被关闭逻辑覆盖。
+  await page.getByRole('button', { name: '筛选正常集群' }).click();
+  await page.getByRole('link', { name: 'lab-a', exact: true }).click();
+  await expect(drawerTitle(page, 'lab-a')).toBeVisible();
+  await page.getByRole('link', { name: 'Robinhood' }).click();
+  await expect(page).toHaveURL(/#\/policies$/);
+  await expect(page.getByRole('dialog', { name: 'lab-a' })).toHaveCount(0);
+
+  // 侧边栏「执行记录」：导航到 /runs，同样不能被覆盖。
+  await page.goBack();
+  await expect(drawerTitle(page, 'lab-a')).toBeVisible();
+  const nav = page.getByRole('navigation', { name: '控制台导航' });
+  const tiering = nav.locator('.ant-menu-submenu-title').filter({ hasText: '数据分层' });
+  if (await tiering.getAttribute('aria-expanded') !== 'true') await tiering.click();
+  await nav.getByRole('link', { name: '执行记录' }).click();
+  await expect(page).toHaveURL(/#\/runs$/);
+  await expect(page.getByRole('dialog', { name: 'lab-a' })).toHaveCount(0);
+});
+
+test('closing from outside keeps the list filter and a detail route without a filesystem explains itself', async ({ page }) => {
+  await mockClusters(page);
+  await page.goto('/console/#/resources?health=normal');
+  await page.getByRole('link', { name: 'lab-a', exact: true }).click();
+  await expect(drawerTitle(page, 'lab-a')).toBeVisible();
+
+  // 点抽屉外的页头标题：关闭抽屉，回列表并保留 health 筛选。
+  await page.locator('.ant-page-header-heading-title').filter({ hasText: 'Lustre 集群' }).click();
+  await expect(page.getByRole('dialog', { name: 'lab-a' })).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/resources\?health=normal$/);
+  await expect(page.getByRole('button', { name: '筛选正常集群' })).toHaveAttribute('aria-pressed', 'true');
+
+  // 直接访问缺少 filesystem 的详情路由：明确提示 + 返回入口。
+  await page.goto('/console/#/resources/detail');
+  await expect(page.getByText('未指定文件系统')).toBeVisible();
+  await page.getByRole('button', { name: '返回 Lustre 集群列表' }).click();
+  await expect(page).toHaveURL(/#\/resources$/);
 });

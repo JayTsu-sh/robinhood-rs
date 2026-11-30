@@ -15,6 +15,7 @@ import { FilteredOperationResults, ReportDownload, RunDirectoryScope, RunResults
 import { executionFilters, getRun, operationFilters, runHistoryPath, type RunDetail } from '@/services/executions';
 import { policyDetailsPath } from '@/services/policies';
 import { useInventory } from '@/services/useInventory';
+import '@/pages/run-details.css';
 
 function RunOverview({ run, refreshKey }: { run: RunDetail; refreshKey: number }) {
   const mode = run.policyMode === 'one_shot' ? '一次性' : run.policyMode === 'continuous' ? '持续运行' : run.policyMode;

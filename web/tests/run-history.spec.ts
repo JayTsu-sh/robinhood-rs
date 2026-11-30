@@ -21,13 +21,24 @@ test('execution history opens a pinned run and refreshes operations after dispat
   let reconciled = false;
   let failMetadata = false;
   let runQueries = 0;
+  let summaryQueries = 0;
+  let listQueries = 0;
   const results = () => ({
     matchedCount: 2,
     pendingCount: reconciled ? 0 : 1,
     completedLogicalBytes: reconciled ? file.sizeExact : '0',
     byState: { failed: 1, [reconciled ? 'completed' : 'unknown']: 1 },
   });
+  await page.route('**/api/runs/summary', (route) => {
+    summaryQueries += 1;
+    return route.fulfill({ json: {
+      total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
+      exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0,
+      completedLogicalBytes: '0',
+    } });
+  });
   await page.route(/\/api\/runs(?:\?|$)/, (route) => {
+    listQueries += 1;
     const filters = new URL(route.request().url()).searchParams;
     if (filters.has('beforeId')) {
       expect(filters.get('beforeId')).toBe(run.idExact);
@@ -69,7 +80,18 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await page.getByRole('button', { name: '查询', exact: true }).click();
   await page.getByRole('button', { name: '下一页' }).click();
   await expect(page.getByRole('link', { name: '#401', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '上一页' }).click();
+
+  // 页头「刷新」是唯一刷新入口：一次同时取统计与列表，列表回到第 1 页。
+  await expect(page.getByRole('button', { name: '刷新', exact: true })).toHaveCount(1);
+  const summaryReads = summaryQueries;
+  const listReads = listQueries;
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(page.getByRole('link', { name: `#${run.idExact}`, exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: '#401', exact: true })).toHaveCount(0);
+  await expect(page.getByText('第 1 页')).toBeVisible();
+  await expect.poll(() => summaryQueries).toBe(summaryReads + 1);
+  await expect.poll(() => listQueries).toBe(listReads + 1);
+
   await page.getByRole('link', { name: `#${run.idExact}`, exact: true }).click();
   // 运行详情不再是整页：列表之上打开 850 抽屉，URL 落到 /runs/<id> 并保留列表筛选（policyName）。
   const detail = drawerTitle(page, `运行 #${run.idExact}`);
@@ -114,6 +136,12 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await expect(details).toContainText('计划目标池');
   await expect(details).toContainText('实际目标池');
   await expect(details).toContainText('8、9');
+  await details.press('Escape');
+
+  await page.getByRole('button', { name: '关闭抽屉' }).click();
+  await expect(detail).toHaveCount(0);
+  // 关闭只剔除抽屉自己的 query，列表筛选（policyName=执行时）保留。
+  await expect(page).toHaveURL(/#\/runs\?policyName=/);
 });
 
 test('the built console reads a recorded run and file evidence from the daemon', { tag: '@daemon' }, async ({ page, request }) => {
