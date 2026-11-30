@@ -20,7 +20,10 @@ const drawerKeys = ['tab', 'fid', 'path', 'reason', 'operationState', 'exception
  *   关闭抽屉回到 `/runs` 并保留列表筛选（如 policyId）。
  */
 export default function Runs() {
-  const { id } = useParams();
+  // `/runs/*` 是单条 splat 路由：列表时 splat 为空串，详情时就是运行 ID。
+  // 不能改回两条路由——Umi 会为每条路由生成独立的 React.lazy，切换即卸载重挂。
+  const { '*': splat } = useParams();
+  const id = splat || undefined;
   const navigate = useNavigate();
   const { state, refresh, refreshing } = useInventory(getRunStatistics);
   const stats = state.status === 'ready' ? state.data : undefined;
@@ -30,8 +33,9 @@ export default function Runs() {
     setListRefreshKey((value) => value + 1);
   }, [refresh]);
 
-  // 关闭运行详情（点外/关闭按钮/品牌/侧栏导航）统一补偿一次列表刷新；
-  // 只在 id 从有值变为空时触发，同页切到另一条运行不会重置列表。
+  // 关闭运行详情（点外/关闭按钮/品牌/侧栏导航）唯一补偿一次列表刷新：
+  // 列表与详情共用一条 splat 路由，id 从有值变为空时只刷一次；
+  // 同页切到另一条运行（id→id）不会重置列表。
   const wasRunOpen = useRef(false);
   useEffect(() => {
     if (wasRunOpen.current && !id) setListRefreshKey((value) => value + 1);

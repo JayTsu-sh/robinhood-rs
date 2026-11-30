@@ -94,6 +94,12 @@ export default function RightDrawerDetail({
     function rememberPath(event: MouseEvent) {
       path = event.composedPath();
       hashBefore = window.location.hash;
+      // 行内链接指向当前详情自身时地址栏不会变化；若放行，会在历史上再压一条相同记录，
+      // 浏览器返回到列表要按两次。capture 阶段 preventDefault，React Router 会尊重它。
+      if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
+        && targetsCurrentHash(path)) {
+        event.preventDefault();
+      }
     }
     function handleClick() {
       const nodes = path;

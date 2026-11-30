@@ -49,8 +49,11 @@ export const ROUTES: ConsoleRoute[] = [
   { path: '/policies/:id/edit', component: '@/pages/PolicyWizard' },
   { path: '/policies/:id/revisions/:revision', component: '@/pages/PolicyDetails' },
   { path: '/policies/:id', component: '@/pages/PolicyDetails' },
-  { path: '/runs', component: '@/pages/Runs' },
-  { path: '/runs/:id', component: '@/pages/RunDetails' },
-  { path: '/resources', component: '@/pages/Resources' },
-  { path: '/resources/detail', component: '@/pages/ResourceDetails' },
+  // 列表与详情必须合并成「一条」路由：Umi 会为每条路由单独生成 React.lazy，
+  // 即使 component 相同，两条路由也是两个组件类型，切换时仍会卸载重挂。
+  // 使用 splat 路由让 /runs ↔ /runs/:id、/resources ↔ /resources/detail
+  // 落在同一条路由上，React 才能复用列表实例，避免整页 loading、重复首读
+  // 与 EventSource 反复重建（URL 语义不变，splat 只影响匹配）。
+  { path: '/runs/*', component: '@/pages/Runs' },
+  { path: '/resources/*', component: '@/pages/Resources' },
 ];

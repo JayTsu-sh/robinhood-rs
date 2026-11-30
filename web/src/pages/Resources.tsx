@@ -211,9 +211,9 @@ export default function Resources() {
   const healthFilter = filter === 'normal' || filter === 'abnormal' || filter === 'unassigned' ? filter : null;
   const detailId = params.get('filesystem');
   const missingFilesystem = location.pathname === '/resources/detail' && !detailId;
-  // 抽屉打开时列表仍在页面底层，但刷新由抽屉独占：同一批 SSE 通知只触发一次详情读取，
-  // 避免列表 + 详情各自请求形成重复风暴。这里用 ref 门闩而不是切换订阅函数，
-  // 否则关闭抽屉时 EventSource 会重连，open 事件又会补刷一次列表。
+  // 抽屉打开时列表仍在页面底层，但列表刷新由详情独占：同一批 SSE 通知只触发一次详情读取，
+  // 避免列表 + 详情各自请求形成重复风暴。列表与详情共用一条 splat 路由，
+  // 页面级 EventSource 不再随开合重建，因此用 ref 门闩就能稳定压住列表侧刷新。
   const detailOpenRef = useRef(false);
   detailOpenRef.current = Boolean(detailId);
   const refreshList = useCallback(() => {
@@ -224,7 +224,7 @@ export default function Resources() {
   }, [reloadManagement]);
   useResourceEvents(refreshList, refreshListManagement);
   // 关闭详情（点外/关闭按钮/统计卡/品牌/侧栏导航）统一在这里补偿一次列表刷新：
-  // detailId 从有值变为空就是一次「回到列表」，只刷一次，不在各关闭回调里重复。
+  // splat 路由下 detailId 从有值变为空就是一次「回到列表」，只刷一次，不在各关闭回调里重复。
   const wasDetailOpen = useRef(false);
   useEffect(() => {
     if (wasDetailOpen.current && !detailId) {
