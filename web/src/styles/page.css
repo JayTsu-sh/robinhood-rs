@@ -83,3 +83,79 @@
 .console-table {
   border-radius: var(--rbh-radius);
 }
+
+/*
+ * 页面容器（LISA PageContainer 口径）。
+ *
+ * 页头内边距参考 LISA global.less：padding-right 0 / padding-bottom 14 / padding-left 8；
+ * 内容容器 padding 0 16px 16px；高度用 flex + min-height 自适应，
+ * 不使用 LISA 里的 calc(100% - 70px)，避免页头换行时把内容截断。
+ */
+.rbh-page.ant-pro-page-container {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  background-color: #fff;
+}
+
+.rbh-page.ant-pro-page-container > .ant-pro-page-container-warp-page-header {
+  padding: 0 0 14px 8px;
+  background-color: transparent;
+}
+
+.rbh-page .ant-pro-page-container-warp-page-header .ant-page-header-heading {
+  margin-top: 0;
+  align-items: center;
+}
+
+/* 标题：20px 粗体由容器统一下发，页面不再各自控制 h1。 */
+.rbh-page .ant-pro-page-container-warp-page-header .ant-page-header-heading-title {
+  color: var(--rbh-text-color);
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 28px;
+}
+
+/* 刷新按钮：44px 高、ghost primary、图标按钮，文案走 Tooltip。 */
+.rbh-page-refresh.ant-btn {
+  height: 44px;
+  min-width: 44px;
+  padding-inline: 12px;
+}
+
+/* 内容区：flex 撑满剩余高度，避免固定高度算错导致页面被截断。 */
+.rbh-page > .ant-pro-grid-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0;
+}
+
+.rbh-page .ant-pro-page-container-children-container {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 16px 16px;
+}
+
+.rbh-page .rbh-page-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/*
+ * 白底铺满内容区：ProLayout 祖先链默认按内容高度收缩，min-height:100% 没有可参照高度。
+ * 仅在渲染 LISA 页面容器（.rbh-page）时把高度沿 flex 链路传下去，
+ * 非目标页面保持外壳原行为；不引入任何固定高度或 calc 计算。
+ */
+.console-shell:has(.rbh-page) {
+  display: flex;
+  flex-direction: column;
+}
+
+.console-shell:has(.rbh-page) > .ant-layout {
+  flex: 1 1 auto;
+  min-height: 0;
+}

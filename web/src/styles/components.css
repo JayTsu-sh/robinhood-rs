@@ -1,0 +1,128 @@
+/*
+ * LISA 通用组件样式（普通 CSS + 设计令牌，不引入 less 工具链）。
+ *
+ * 规则只承自 LISA 的 RightDrawerForm/index.less、ActionColumn/index.less、
+ * Statistic/index.less 与 styles/components/{common,drawerform}.less 中必要的部分：
+ * 类名统一加 rbh- 前缀，避免污染既有页面样式。
+ */
+
+/* ---------------- RightDrawerForm ---------------- */
+/* LISA：body 灰底 + 16px 内边距，表单内容由调用方用 Card 提供白底；footer 左对齐。 */
+.rbh-drawer-form .ant-drawer-body {
+  height: 100%;
+  padding: 16px;
+  background: #f6f7fb;
+}
+
+.rbh-drawer-form .ant-drawer-body .ant-card {
+  background: #fff;
+}
+
+.rbh-drawer-form .ant-drawer-footer {
+  padding: 12px 16px;
+}
+
+.rbh-drawer-form .ant-drawer-footer > div {
+  justify-content: flex-start;
+}
+
+.rbh-drawer-form form {
+  height: 100%;
+}
+
+/* ---------------- ModalForm ---------------- */
+.rbh-modal-form-body {
+  padding: 16px 8px;
+}
+
+/* ---------------- Toolbar ---------------- */
+.rbh-toolbar {
+  padding-bottom: 16px;
+}
+
+/* ---------------- ActionColumn ---------------- */
+.rbh-action-column {
+  line-height: 24px;
+}
+
+.rbh-action-column .ant-dropdown-trigger:hover {
+  background: rgba(0, 0, 0, 0.02);
+  border-radius: 4px;
+}
+
+/* ---------------- LongText ---------------- */
+.rbh-long-text {
+  min-width: 0;
+}
+
+.rbh-long-text .ant-typography {
+  margin-bottom: 0;
+  color: inherit;
+}
+
+.rbh-scroll-bar {
+  max-height: 260px;
+  overflow: auto;
+  word-break: break-all;
+}
+
+/* ---------------- Statistic 指标卡 ---------------- */
+/* LISA：数值 24px 粗体、标题次要色、左侧 1px 竖线分隔、边框圆角统一。 */
+.rbh-statistic-row {
+  margin: 0;
+}
+
+.rbh-statistic-card {
+  height: 100%;
+  border-color: #f0f0f0;
+  border-radius: var(--rbh-radius);
+  box-shadow: none;
+  transition: border-color 0.2s ease;
+}
+
+.rbh-statistic-card:hover {
+  border-color: #d6e2f0;
+}
+
+.rbh-statistic-card .ant-statistic {
+  padding-left: 10px;
+  border-left: 1px solid #f0f0f0;
+}
+
+.rbh-statistic-card .ant-statistic-title {
+  margin: 0 0 6px;
+  color: rgba(0, 0, 0, 0.65);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.rbh-statistic-card .ant-statistic-content {
+  font-weight: 700;
+  font-size: 24px;
+  line-height: 1.2;
+}
+
+.rbh-statistic-card[role='button'] {
+  cursor: pointer;
+}
+
+.rbh-statistic-card-healthy .ant-statistic-content,
+.rbh-statistic-card-normal .ant-statistic-content {
+  color: var(--rbh-color-primary);
+}
+
+.rbh-statistic-card-warning .ant-statistic-content {
+  color: var(--rbh-color-warning);
+}
+
+.rbh-statistic-card-error .ant-statistic-content {
+  color: var(--rbh-color-error);
+}
+
+.rbh-statistic-card-success .ant-statistic-content {
+  color: var(--rbh-color-success);
+}
+
+.rbh-statistic-card-important .ant-statistic-content {
+  color: #ee6411;
+}

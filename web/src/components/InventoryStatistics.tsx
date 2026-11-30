@@ -1,13 +1,13 @@
-import { Card, Col, Row, Statistic } from 'antd';
+import StatisticCards from './Statistic';
 
-export default function InventoryStatistics({ items }: { items: [string, number | string][] }) {
-  return (
-    <Row gutter={[12, 12]} style={{ marginBottom: 16 }}>
-      {items.map(([title, value]) => (
-        <Col key={title} xs={12} lg={items.length > 4 ? 4 : 6}>
-          <Card size="small"><Statistic title={title} value={value} /></Card>
-        </Col>
-      ))}
-    </Row>
-  );
+type Props = {
+  /** 保持既有调用契约：[[标题, 数值], ...]，标题同时作为 React key */
+  items: [string, number | string][];
+};
+
+/**
+ * 兼容层：页面仍按二元组传入指标，内部统一由 LISA 指标卡（Card + Statistic）渲染。
+ */
+export default function InventoryStatistics({ items }: Props) {
+  return <StatisticCards items={items.map(([title, value]) => ({ key: title, title, value }))} />;
 }

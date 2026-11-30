@@ -1,0 +1,123 @@
+import { LoadingOutlined, MoreOutlined } from '@ant-design/icons';
+import { Dropdown, Space, Spin, Tooltip, Typography } from 'antd';
+import type { MenuProps } from 'antd';
+import type { ReactNode } from 'react';
+import { useState } from 'react';
+import { isToolHidden } from '../Toolbar/typing';
+import '../../../styles/components.css';
+
+export type ActionColumnItem = {
+  key: string;
+  /** 中文操作名；不再走 component.button.{key} 的国际化 */
+  title: ReactNode;
+  /** 悬停提示，如禁用原因 */
+  tooltipTitle?: ReactNode;
+  disabled?: boolean;
+  /** 显隐：hidden 优先，show=false 等价于 hidden */
+  hidden?: boolean;
+  show?: boolean;
+  /** 外部控制的 loading（内部 async 自动 loading 之外的补充） */
+  loading?: boolean;
+  handle: (event?: React.MouseEvent<HTMLElement>) => void | Promise<unknown>;
+};
+
+export type ActionColumnProps = {
+  actions: ActionColumnItem[];
+  /** 内联展示数量，其余进下拉；为 0 时全部进下拉 */
+  showNum?: number;
+  /** 自定义下拉触发元素 */
+  moreNode?: ReactNode;
+  /** 内联项间距，默认 16 */
+  spaceSize?: number;
+};
+
+/**
+ * 表格操作列：前 showNum 项内联，其余收进「更多」下拉。
+ *
+ * 移植自 LISA `Display/ActionColumn`：去掉 Access/permissionCode，改用 action.hidden 控制显隐；
+ * 保留 loading 与异步 handle 语义（返回 Promise 时按钮自 loading，且防重复点击）。
+ */
+export default function ActionColumn({ actions, showNum = 2, moreNode, spaceSize = 16 }: ActionColumnProps) {
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState<Record<string, boolean>>({});
+
+  const visibleActions = actions.filter((item) => item && !isToolHidden(item));
+  const inlineActions = showNum > 0 ? visibleActions.slice(0, showNum) : [];
+  const dropdownActions = visibleActions.slice(inlineActions.length);
+
+  const isLoading = (item: ActionColumnItem) => Boolean(item.loading || pending[item.key]);
+
+  async function run(item: ActionColumnItem) {
+    if (item.disabled || isLoading(item)) {
+      return;
+    }
+    setOpen(false);
+    const result = item.handle();
+    if (result instanceof Promise) {
+      setPending((old) => ({ ...old, [item.key]: true }));
+      try {
+        await result;
+      } catch {
+        // 失败提示由调用方负责，这里只保证 loading 复位
+      } finally {
+        setPending((old) => ({ ...old, [item.key]: false }));
+      }
+    }
+  }
+
+  const menuItems: MenuProps['items'] = dropdownActions.map((item) => ({
+    key: item.key,
+    disabled: Boolean(item.disabled) || Boolean(pending[item.key]),
+    icon: isLoading(item) ? <LoadingOutlined spin /> : undefined,
+    label: item.tooltipTitle ? (
+      <Tooltip title={item.tooltipTitle} placement="right">
+        {item.title}
+      </Tooltip>
+    ) : (
+      item.title
+    ),
+  }));
+
+  return (
+    <div className="rbh-action-column">
+      <Space size={spaceSize} wrap>
+        {inlineActions.map((item) => (
+          <Tooltip key={item.key} title={item.tooltipTitle}>
+            <Spin
+              spinning={isLoading(item)}
+              indicator={item.loading ? <LoadingOutlined spin /> : undefined}
+              size="small"
+            >
+              <Typography.Link onClick={() => void run(item)} disabled={item.disabled}>
+                {item.title}
+              </Typography.Link>
+            </Spin>
+          </Tooltip>
+        ))}
+        {dropdownActions.length > 0 && (
+          <Dropdown
+            trigger={['click']}
+            placement="bottomRight"
+            open={open}
+            onOpenChange={setOpen}
+            menu={{
+              items: menuItems,
+              onClick: ({ key }) => {
+                const target = dropdownActions.find((item) => item.key === key);
+                if (target) {
+                  void run(target);
+                }
+              },
+            }}
+          >
+            {moreNode ?? (
+              <Typography.Link aria-label="更多操作">
+                <MoreOutlined />
+              </Typography.Link>
+            )}
+          </Dropdown>
+        )}
+      </Space>
+    </div>
+  );
+}
