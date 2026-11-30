@@ -1,0 +1,37 @@
+/* LISA 控制台设计令牌：颜色、尺寸、排版与菜单色，供外壳与页面契约共用。 */
+:root {
+  /* 品牌与语义色 */
+  --rbh-color-primary: #2a68bf;
+  --rbh-color-warning: #f2af00;
+  --rbh-color-error: #ce1126;
+  --rbh-color-success: #869c4d;
+
+  /* 外壳尺寸 */
+  --rbh-header-height: 64px;
+  --rbh-sider-width: 215px;
+  --rbh-sider-collapsed-width: 64px;
+  --rbh-content-padding: 16px;
+
+  /* 圆角与排版 */
+  --rbh-radius: 6px;
+  --rbh-font-size: 14px;
+  --rbh-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji',
+    'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+  --rbh-letter-spacing: 0.44px;
+  --rbh-text-color: rgba(0, 0, 0, 0.85);
+
+  /* 外壳配色 */
+  --rbh-header-bg: #001529;
+  --rbh-header-text: #ffffff;
+  --rbh-sider-bg: #ffffff;
+  --rbh-layout-bg: #f0f2f5;
+
+  /* 菜单色 */
+  --rbh-menu-bg: #f0f2f5;
+  --rbh-menu-text: rgba(0, 0, 0, 0.85);
+  --rbh-menu-hover-bg: #f0f9ff;
+  --rbh-menu-selected-bg: #f0f9ff;
+  --rbh-menu-selected-text: #2a68bf;
+  --rbh-menu-selected-border: #2a68bf;
+}

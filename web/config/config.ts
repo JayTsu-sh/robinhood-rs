@@ -1,4 +1,5 @@
 import { defineConfig } from '@umijs/max';
+import { ROUTES } from '../src/navigation';
 
 export default defineConfig({
   title: 'Lustre 在线冷热分层控制台',
@@ -13,17 +14,5 @@ export default defineConfig({
       changeOrigin: true,
     },
   },
-  routes: [
-    { path: '/', redirect: '/policies' },
-    { path: '/policies', component: '@/pages/Policies' },
-    { path: '/policies/preview', component: '@/pages/PolicyPreview' },
-    { path: '/policies/new', component: '@/pages/PolicyWizard' },
-    { path: '/policies/:id/edit', component: '@/pages/PolicyWizard' },
-    { path: '/policies/:id/revisions/:revision', component: '@/pages/PolicyDetails' },
-    { path: '/policies/:id', component: '@/pages/PolicyDetails' },
-    { path: '/runs', component: '@/pages/Runs' },
-    { path: '/runs/:id', component: '@/pages/RunDetails' },
-    { path: '/resources', component: '@/pages/Resources' },
-    { path: '/resources/detail', component: '@/pages/ResourceDetails' },
-  ],
+  routes: ROUTES,
 });
