@@ -16,6 +16,7 @@ import {
   type SavedRevision, type WizardResources,
 } from '@/services/policies';
 import { requestError, useInventory } from '@/services/useInventory';
+import './policy-wizard.css';
 
 type PreviewState = { loading: true } | { data: PolicyPreview } | { error: string };
 type SaveFailure = { message: string; conflict?: string };
@@ -186,6 +187,12 @@ function Editor({ initial, settings: initialSettings, base: initialBase, resourc
     exitRecovery?.();
   }
 
+  /** 取消：回到策略详情（编辑）或策略列表（新建）；未保存时由 history.block 弹出确认。 */
+  function cancel() {
+    allowNavigation.current = false;
+    history.push(initialBase?.id ? policyDetailsPath(initialBase.id) : '/policies');
+  }
+
   async function reloadCurrent() {
     if (reloadRequest.current || !window.confirm('重新读取当前修订并替换表单？')) return;
     const request = new AbortController();
@@ -267,20 +274,20 @@ function Editor({ initial, settings: initialSettings, base: initialBase, resourc
   const validationMessage = invalid.find(({ name }) => name.length === 1 && name[0] === 'rules');
   const busy = saving || reloading;
   return (
-    <Flex vertical gap={16}>
-      <Card>
+    <div className="rbh-wizard">
+      <Card className="rbh-card rbh-wizard-steps">
         <Steps current={step} onChange={(index) => { setStep(index); setInvalid([]); }}
           items={steps.map(({ title }, index) => ({
             title, disabled: index > confirmed || busy, status: index < confirmed && index !== step ? 'finish' : undefined,
           }))} />
       </Card>
-      <Flex gap={8} wrap align="center">
+      <div className="rbh-detail-meta">
         {initialBase && <Tag>编辑修订 {base?.revision}</Tag>}
         <Button disabled={busy} onClick={storeDraft}>保存草稿</Button>
         {canRestore && <Button disabled={busy} onClick={restoreDraft}>恢复草稿</Button>}
         <Button disabled={busy} onClick={reset}>重置表单</Button>
         {draftNotice && <Typography.Text role="status" type={draftNotice.type === 'error' ? 'danger' : 'success'}>{draftNotice.text}</Typography.Text>}
-      </Flex>
+      </div>
       {stale && <Alert type="warning" showIcon message={`草稿基于修订 ${base.revision}，当前修订为 ${currentRevision}`} />}
       {failure && (
         <Alert showIcon type="error"
@@ -291,7 +298,8 @@ function Editor({ initial, settings: initialSettings, base: initialBase, resourc
       {reloadError && <Alert showIcon type="error" message="重新加载失败" description={reloadError} />}
       <Row gutter={[16, 16]}>
         <Col xs={24} xl={step < 5 ? 16 : 24}>
-          <Card title={<Typography.Title level={2} style={{ fontSize: 18, margin: 0 }}>{steps[step].title}</Typography.Title>}>
+          <Card className="rbh-card rbh-wizard-form" title={steps[step].title}
+            extra={<Typography.Text type="secondary">第 {step + 1} / {steps.length} 步</Typography.Text>}>
             <Form form={form} name="tiering-policy-wizard" layout="vertical" initialValues={initialValues}
               onValuesChange={changed} disabled={busy}>
               <PolicyWizardFields step={steps[step].id} resources={resources} settings={settings}
@@ -307,24 +315,30 @@ function Editor({ initial, settings: initialSettings, base: initialBase, resourc
                 {preview && 'data' in preview && <PolicyPreviewResult preview={preview.data} />}
               </Flex>
             )}
-            <Flex justify="space-between" gap={8} wrap style={{ marginTop: 18 }}>
-              <Button disabled={step === 0 || busy} onClick={() => { setInvalid([]); setStep(step - 1); }}>上一步</Button>
-              {step < 5 ? <Button disabled={busy} type="primary" onClick={next}>下一步</Button> : (
-                <Flex gap={8} wrap>
-                  <Button disabled={busy} loading={!!preview && 'loading' in preview} onClick={runPreview}>计算预览</Button>
-                  <Button disabled={reloading} type="primary" loading={saving} onClick={() => submit()}>保存策略</Button>
-                </Flex>
-              )}
-            </Flex>
           </Card>
         </Col>
         {step < 5 && (
           <Col xs={24} xl={8}>
-            <Typography.Title level={3} style={{ fontSize: 16 }}>已确认配置</Typography.Title>
-            <PolicyConfiguration values={values} settings={settings} confirmed={confirmed} />
+            <Card className="rbh-card rbh-wizard-summary" title="已确认配置">
+              <PolicyConfiguration values={values} settings={settings} confirmed={confirmed} />
+            </Card>
           </Col>
         )}
       </Row>
+      <div className="rbh-wizard-footer">
+        <Flex justify="space-between" align="center" gap={8} wrap>
+          <Button disabled={busy} onClick={cancel}>取消</Button>
+          <Flex gap={8} wrap>
+            <Button disabled={step === 0 || busy} onClick={() => { setInvalid([]); setStep(step - 1); }}>上一步</Button>
+            {step < 5 ? <Button disabled={busy} type="primary" onClick={next}>下一步</Button> : (
+              <>
+                <Button disabled={busy} loading={!!preview && 'loading' in preview} onClick={runPreview}>计算预览</Button>
+                <Button disabled={reloading} type="primary" loading={saving} onClick={() => submit()}>保存策略</Button>
+              </>
+            )}
+          </Flex>
+        </Flex>
+      </div>
       <Modal title="策略写入凭据" open={writerPrompt} confirmLoading={saving} okText="提交保存"
         onCancel={() => { if (!saving) { setWriterPrompt(false); setWriterToken(''); } }}
         okButtonProps={{ disabled: !writerToken.trim() }}
@@ -334,7 +348,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, resourc
           onChange={({ target }) => setWriterToken(target.value)} />
         {failure && <Typography.Paragraph type="danger" role="alert">{failure.message}</Typography.Paragraph>}
       </Modal>
-    </Flex>
+    </div>
   );
 }
 
@@ -364,7 +378,7 @@ function PolicyWizardPage({ id, slot }: { id?: string; slot?: string }) {
   return (
     <InventoryPage title={title} status={state.status} error={state.status === 'error' ? state.message : undefined}
       refresh={state.status === 'error' ? refresh : undefined}
-      action={<Link to={id ? policyDetailsPath(id) : '/policies'}>返回{id ? '策略详情' : '策略列表'}</Link>}>
+      action={<Link to={id ? policyDetailsPath(id) : '/policies'} className="rbh-header-link">返回{id ? '策略详情' : '策略列表'}</Link>}>
       {data && (
         row && !editable && !recovered ? (
           <Alert type="info" showIcon message="此修订可只读查看和导出"

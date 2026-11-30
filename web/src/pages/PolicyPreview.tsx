@@ -46,10 +46,12 @@ function PreviewForm({ filesystems }: { filesystems: FilesystemResource[] }) {
 
   return (
     <Flex vertical gap={16}>
-      <Card>
-        <Typography.Paragraph type="secondary">
+      <Card className="rbh-card" title="预览说明">
+        <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
           目录以所选文件系统根目录为基准，包含其递归子目录。同一文件的所有硬链接均须在允许范围内。
         </Typography.Paragraph>
+      </Card>
+      <Card className="rbh-card" title="池迁移范围">
         <Form
           form={form}
           name="pool-scope-preview"

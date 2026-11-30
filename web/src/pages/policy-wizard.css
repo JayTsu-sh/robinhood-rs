@@ -1,0 +1,82 @@
+/*
+ * 策略向导（/policies/new 与 /policies/:id/edit）。
+ * 结构：Steps 卡 → 草稿工具条 → 左表单卡 / 右确认摘要卡 → 底部操作条。
+ */
+
+.rbh-wizard {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* 步骤条上方留白收紧，窄屏允许横向滚动 */
+.rbh-wizard .rbh-wizard-steps > .ant-card-body {
+  padding: 16px 16px 8px;
+  overflow-x: auto;
+}
+
+.rbh-wizard .rbh-wizard-steps .ant-steps {
+  min-width: 680px;
+}
+
+/* 卡片内再套卡片（分步配置、预览结果）时拍平为分组块，避免双重描边 */
+.rbh-wizard .ant-card .ant-card {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.rbh-wizard .ant-card .ant-card > .ant-card-head {
+  min-height: 0;
+  padding: 0 0 4px;
+  border-bottom: 0;
+}
+
+.rbh-wizard .ant-card .ant-card > .ant-card-head .ant-card-head-title {
+  color: var(--rbh-text-color);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.rbh-wizard .ant-card .ant-card > .ant-card-body {
+  padding: 0;
+}
+
+/* 分组之间用一条分隔线断开 */
+.rbh-wizard .rbh-wizard-form .ant-card + .ant-card,
+.rbh-wizard .rbh-wizard-summary .ant-card + .ant-card {
+  padding-top: 16px;
+  border-top: 1px solid #f0f0f0;
+}
+
+/* 右栏摘要卡：确认过的步骤按分组顺序堆叠 */
+.rbh-wizard .rbh-wizard-summary > .ant-card-body {
+  padding-top: 8px;
+}
+
+/* 底部操作条：随页面滚动时贴在视口底部 */
+.rbh-wizard-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  padding: 12px 16px;
+  border: 1px solid #f0f0f0;
+  border-radius: var(--rbh-radius);
+  background: #fff;
+}
+
+@media (max-width: 575px) {
+  .rbh-wizard .rbh-wizard-steps > .ant-card-body {
+    padding: 12px;
+  }
+
+  .rbh-wizard-footer {
+    padding: 12px;
+  }
+
+  .rbh-wizard-footer .ant-btn {
+    flex: 1 1 0;
+  }
+}
