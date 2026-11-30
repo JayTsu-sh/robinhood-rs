@@ -8,7 +8,10 @@ export default defineConfig({
   hash: true,
   request: {},
   proxy: {
-    '/api': { target: 'http://127.0.0.1:8080' },
+    '/api': {
+      target: process.env.RBH_CONSOLE_API_TARGET ?? 'http://127.0.0.1:8080',
+      changeOrigin: true,
+    },
   },
   routes: [
     { path: '/', redirect: '/policies' },
