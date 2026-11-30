@@ -13,7 +13,7 @@ export default defineConfig({
   routes: [
     { path: '/', redirect: '/policies' },
     { path: '/policies', component: '@/pages/Policies' },
-    { path: '/policies/preview', component: '@/pages/PolicyPreview' },
+    { path: '/policies/preview', redirect: '/policies' },
     { path: '/policies/new', component: '@/pages/PolicyWizard' },
     { path: '/policies/:id/edit', component: '@/pages/PolicyWizard' },
     { path: '/policies/:id/revisions/:revision', component: '@/pages/PolicyDetails' },

@@ -107,10 +107,7 @@ export default function Policies() {
       error={state.status === 'error' ? state.message : undefined}
       refresh={() => { refresh(); refreshStats(); }}
       headerContent={<FilesystemTiering filesystem={filesystem} onChange={changeFilesystem} />}
-      action={<Flex gap={12} align="center">
-        <Link to="/policies/preview">预览迁移</Link>
-        <Link to="/policies/new" className="ant-btn ant-btn-primary">新建策略</Link>
-      </Flex>}
+      action={<Link to="/policies/new" className="ant-btn ant-btn-primary">新建策略</Link>}
     >
       <InventoryStatistics items={[
         ['已保存策略', scopedRows.length],

@@ -71,7 +71,7 @@ test('shows a restored mount and shares managed removal between the list and det
   const managementReady = Promise.withResolvers<void>();
   const staleSnapshot = {
     id, mountPath: path, mountStatus: 'unmounted', mount: null, collectionStatus: 'unavailable',
-    observedAt: 1795852800, tieringAvailable: false, previewAvailable: false, reason: 'not_a_lustre_mount',
+    observedAt: 1795852800, tieringAvailable: false, reason: 'not_a_lustre_mount',
     capacity: { status: 'missing', attemptedAt: 1795852800, sample: null, reason: 'not_a_lustre_mount' }, pools: null,
   };
   await page.route('**/api/filesystems', (route) => route.fulfill({ json: registered ? [staleSnapshot] : [] }));
@@ -160,7 +160,7 @@ test('filters whole clusters, retains the filter on return, and retries the fail
   const snapshot = ({ id, path }: ReturnType<typeof resources>[number]) => ({
     id, mountPath: path, mountStatus: id === 'healthy' ? 'mounted' : 'unknown',
     collectionStatus: id === 'healthy' ? 'collected' : 'pending',
-    observedAt: null, tieringAvailable: false, previewAvailable: false, reason: null, mount: null,
+    observedAt: null, tieringAvailable: false, reason: null, mount: null,
     capacity: { status: 'missing', attemptedAt: null, sample: null, reason: null }, pools: null,
   });
   await page.route('**/api/filesystems', (route) => route.fulfill({ json: resources().map(snapshot) }));
@@ -249,7 +249,7 @@ test('updates the open resource on notification and follows an associated policy
   const longFailure = 'OST 查询失败：' + 'abc'.repeat(80) + 'end';
   const resource = (): FilesystemResource => ({
     id: 'lab-a', mountPath: '/mnt/lab', mountStatus: 'mounted', collectionStatus: 'collected',
-    observedAt: now, tieringAvailable: true, previewAvailable: true, reason: null, capacity,
+    observedAt: now, tieringAvailable: true, reason: null, capacity,
     mount: { source: '10.1.2.3@tcp:/lustre', readOnly: false },
     pools: [
       { name: 'hot', ostIndices: [0, 10], eligible: true, reason: null, capacity },
@@ -467,7 +467,7 @@ test('sorts MDT inode usage and distinguishes missing samples from zero on narro
   });
   const resource: FilesystemResource = {
     id: 'lab-mdt', mountPath: '/mnt/lab', mountStatus: 'mounted', collectionStatus: 'partial',
-    observedAt: now, tieringAvailable: false, previewAvailable: false, reason: null,
+    observedAt: now, tieringAvailable: false, reason: null,
     mount: { source: '192.0.2.1@tcp:/lab', readOnly: false },
     capacity: { status: 'collected', attemptedAt: now, reason: null,
       sample: { observedAt: now, totalBytes: 1024, usedBytes: 0, availableBytes: 1024, usedRatio: 0 } },
