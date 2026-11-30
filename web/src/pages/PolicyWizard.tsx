@@ -1,6 +1,6 @@
 import { history, Link, useParams, useSearchParams } from '@umijs/max';
 import { Alert, Button, Card, Col, Flex, Form, Input, Modal, Row, Steps, Tag, Typography } from 'antd';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import InventoryPage from '@/components/InventoryPage';
 import { PolicyConfiguration } from '@/components/PolicyConfiguration';
 import PolicyPreviewResult from '@/components/PolicyPreviewResult';
@@ -20,6 +20,12 @@ import './policy-wizard.css';
 
 type PreviewState = { loading: true } | { data: PolicyPreview } | { error: string };
 type SaveFailure = { message: string; conflict?: string };
+
+/** 语义化卡片标题：保留 h2/h3 层级，字号与字重继承 Card 标题，视觉不变。 */
+function CardHeading({ level, children }: { level: 2 | 3; children: ReactNode }) {
+  const Heading: 'h2' | 'h3' = level === 2 ? 'h2' : 'h3';
+  return <Heading className="rbh-card-heading">{children}</Heading>;
+}
 
 function draftConfirmed(draft: PolicyDraft, resources: WizardResources) {
   const limit = Math.min(5, Math.max(0, draft.confirmed ?? 0));
@@ -189,7 +195,6 @@ function Editor({ initial, settings: initialSettings, base: initialBase, resourc
 
   /** 取消：回到策略详情（编辑）或策略列表（新建）；未保存时由 history.block 弹出确认。 */
   function cancel() {
-    allowNavigation.current = false;
     history.push(initialBase?.id ? policyDetailsPath(initialBase.id) : '/policies');
   }
 
@@ -298,7 +303,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, resourc
       {reloadError && <Alert showIcon type="error" message="重新加载失败" description={reloadError} />}
       <Row gutter={[16, 16]}>
         <Col xs={24} xl={step < 5 ? 16 : 24}>
-          <Card className="rbh-card rbh-wizard-form" title={steps[step].title}
+          <Card className="rbh-card rbh-wizard-form" title={<CardHeading level={2}>{steps[step].title}</CardHeading>}
             extra={<Typography.Text type="secondary">第 {step + 1} / {steps.length} 步</Typography.Text>}>
             <Form form={form} name="tiering-policy-wizard" layout="vertical" initialValues={initialValues}
               onValuesChange={changed} disabled={busy}>
@@ -319,7 +324,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, resourc
         </Col>
         {step < 5 && (
           <Col xs={24} xl={8}>
-            <Card className="rbh-card rbh-wizard-summary" title="已确认配置">
+            <Card className="rbh-card rbh-wizard-summary" title={<CardHeading level={3}>已确认配置</CardHeading>}>
               <PolicyConfiguration values={values} settings={settings} confirmed={confirmed} />
             </Card>
           </Col>

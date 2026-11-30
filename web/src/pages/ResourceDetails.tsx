@@ -1,7 +1,7 @@
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { Link, useNavigate, useSearchParams } from '@umijs/max';
 import { Alert, Button, Card, Descriptions, Result, Space, Spin, Tabs, Tag, Typography } from 'antd';
-import { useCallback, useState } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import FilesystemRemoval, { FilesystemRemovalButton } from '@/components/FilesystemRemoval';
 import InventoryPage from '@/components/InventoryPage';
 import ResourceManagement, { useResourceManagement } from '@/components/ResourceManagement';
@@ -20,6 +20,11 @@ import ResourceStorage from './ResourceStorage';
 import './resource-details.css';
 
 const loadRelatedPolicies = (signal: AbortSignal) => listTieringPolicies(signal, { configuredOnly: false });
+
+/** 概览分段标题：保留 h2 语义，内联样式接管浏览器默认字号与外边距，视觉与 Card 标题一致。 */
+function SectionHeading({ children }: { children: ReactNode }) {
+  return <h2 style={{ margin: 0, fontSize: 'inherit', fontWeight: 'inherit', lineHeight: 'inherit', color: 'inherit' }}>{children}</h2>;
+}
 
 function RelatedPolicies({ filesystem }: { filesystem: string }) {
   const { state, refresh } = useInventory(loadRelatedPolicies);
@@ -85,16 +90,16 @@ function Overview({ resource, now, mountError }: { resource: FilesystemResource;
   const { collectionStatus, observedAt, capacity } = resource;
   return (
     <div className="resource-overview">
-      <Card className="rbh-card" title="健康状态">
+      <Card className="rbh-card" title={<SectionHeading>健康状态</SectionHeading>}>
         <HealthSummary resource={resource} mountError={mountError} />
       </Card>
-      <Card className="rbh-card" title="信息采集">
+      <Card className="rbh-card" title={<SectionHeading>信息采集</SectionHeading>}>
         <Space direction="vertical" size={4}>
           <CollectionStatus status={collectionStatus} observedAt={observedAt} now={now} />
           {observedAt !== null && <Typography.Text type="secondary">最近观测 {formatObservationTime(observedAt)}</Typography.Text>}
         </Space>
       </Card>
-      <Card className="rbh-card resource-overview-wide" title="容量摘要">
+      <Card className="rbh-card resource-overview-wide" title={<SectionHeading>容量摘要</SectionHeading>}>
         <CapacityStatus capacity={capacity} now={now} />
         <dl className="resource-capacity">
           {[
@@ -107,7 +112,7 @@ function Overview({ resource, now, mountError }: { resource: FilesystemResource;
           ))}
         </dl>
       </Card>
-      <Card className="rbh-card resource-overview-wide" title="关联分层策略">
+      <Card className="rbh-card resource-overview-wide" title={<SectionHeading>关联分层策略</SectionHeading>}>
         <RelatedPolicies filesystem={resource.id} />
       </Card>
     </div>

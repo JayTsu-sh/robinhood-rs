@@ -121,7 +121,7 @@ export default function PolicyPreview() {
       status={state.status}
       error={state.status === 'error' ? state.message : undefined}
       refresh={filesystems.length ? undefined : refresh}
-      action={<Link to="/policies">返回分层策略</Link>}
+      action={<Link to="/policies" className="rbh-header-link">返回分层策略</Link>}
     >
       {filesystems.length ? <PreviewForm filesystems={filesystems} /> : (
         <Alert type="info" showIcon message="暂无可预览池迁移的文件系统"
