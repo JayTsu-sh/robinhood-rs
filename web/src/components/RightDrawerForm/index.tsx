@@ -82,6 +82,8 @@ export default function RightDrawerForm(props: RightDrawerFormProps) {
         destroyOnHidden: true,
         keyboard: false,
         maskClosable: false,
+        // 窄视口（如 390）下 680 不能撑出页面横向滚动。
+        style: { maxWidth: '100vw' },
         ...drawerProps,
       }}
       {...rest}

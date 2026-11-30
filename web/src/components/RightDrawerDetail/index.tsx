@@ -1,0 +1,127 @@
+import { CloseOutlined } from '@ant-design/icons';
+import { Button, Drawer, Flex, Tabs, Typography } from 'antd';
+import type { DrawerProps } from 'antd';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
+import '../../styles/components.css';
+
+export interface RightDrawerDetailTab {
+  key: string;
+  label: ReactNode;
+  children?: ReactNode;
+}
+
+export type RightDrawerDetailProps = {
+  open: boolean;
+  onClose: () => void;
+  /** 抽屉标题；同时作为 dialog 的可访问名称。 */
+  title: ReactNode;
+  subTitle?: ReactNode;
+  /** 标题行右侧、关闭按钮之前的操作区。 */
+  extra?: ReactNode;
+  /** 标题与页签之间的通栏区域（读取失败提示、详情摘要等）。 */
+  banner?: ReactNode;
+  tabs: RightDrawerDetailTab[];
+  activeKey: string;
+  onTabChange: (key: string) => void;
+  /** 默认 600；本次两处详情（文件系统、运行）都用 850。 */
+  width?: number;
+  /** 切换页签时卸载未激活内容；运行详情的明细表用它控制请求范围。 */
+  destroyInactiveTabs?: boolean;
+  drawerProps?: Omit<DrawerProps, 'open' | 'onClose' | 'width' | 'title' | 'closable' | 'mask' | 'placement'>;
+};
+
+/**
+ * 命中这些容器（任意抽屉、弹窗、气泡、下拉）的点击不算「点击抽屉外」。
+ *
+ * 详情抽屉内部还会叠加 680 表单抽屉、中弹确认框与 Popover，
+ * 它们都由 Portal 渲染在 body 下，需要统一排除，避免嵌套操作把外层详情关掉。
+ */
+const overlaySelector = [
+  '.ant-drawer',
+  '.ant-modal-root',
+  '.ant-popover',
+  '.ant-popconfirm',
+  '.ant-dropdown',
+  '.ant-select-dropdown',
+  '.ant-picker-dropdown',
+  '.ant-tooltip',
+  '.ant-message',
+  '.ant-notification',
+].join(', ');
+
+/**
+ * LISA `RightDrawerDetail` 的移植版本：右侧详情抽屉，承载「标题 + Tabs」。
+ *
+ * 与原实现的差异：
+ * - 去掉 intl、权限与 less 依赖，标题/页签文案由调用方直接传入；
+ * - `mask={false}` 时 `maskClosable` 不生效，因此显式监听文档点击实现「点击抽屉外关闭」；
+ * - 宽度可配（默认 600），并限制不超过视口宽度。
+ */
+export default function RightDrawerDetail({
+  open, onClose, title, subTitle, extra, banner, tabs, activeKey, onTabChange,
+  width = 600, destroyInactiveTabs = false, drawerProps,
+}: RightDrawerDetailProps) {
+  const titleId = useId();
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+    // 点击常让按钮自身当场被卸载（如「清除筛选」点完筛选条整块消失、
+    // 「重新检查」点完 Alert 重渲染）。事件冒泡到 document 时 target 已脱离文档，
+    // `target.closest()` 只能查到自己，会被误判成「点击抽屉外」并关掉详情；
+    // 因此改为在 capture 阶段留存派发时固定的 composedPath()，冒泡阶段据此判断。
+    let path: EventTarget[] = [];
+    function rememberPath(event: MouseEvent) {
+      path = event.composedPath();
+    }
+    function handleClick() {
+      const nodes = path;
+      path = [];
+      if (nodes.some((node) => node instanceof Element && node.matches(overlaySelector))) return;
+      closeRef.current();
+    }
+    // 打开抽屉的那次点击仍在派发中，推迟到下一个任务再挂监听。
+    const timer = window.setTimeout(() => {
+      document.addEventListener('click', rememberPath, true);
+      document.addEventListener('click', handleClick);
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('click', rememberPath, true);
+      document.removeEventListener('click', handleClick);
+    };
+  }, [open]);
+
+  return (
+    <Drawer
+      className="rbh-drawer-detail"
+      placement="right"
+      width={width}
+      closable={false}
+      mask={false}
+      destroyOnHidden
+      open={open}
+      onClose={onClose}
+      aria-labelledby={titleId}
+      {...drawerProps}
+      style={{ maxWidth: '100vw', ...drawerProps?.style }}
+    >
+      <div className="rbh-drawer-detail-body">
+        <div className="rbh-drawer-detail-header">
+          <Flex vertical gap={4} className="rbh-drawer-detail-heading">
+            <Typography.Title level={4} id={titleId} className="rbh-drawer-detail-title">{title}</Typography.Title>
+            {subTitle && <Typography.Text type="secondary" className="rbh-drawer-detail-subtitle">{subTitle}</Typography.Text>}
+          </Flex>
+          <Flex gap={8} align="center" wrap justify="flex-end" className="rbh-drawer-detail-actions">
+            {extra}
+            <Button type="text" aria-label="关闭抽屉" icon={<CloseOutlined aria-hidden />} onClick={onClose} />
+          </Flex>
+        </div>
+        {banner}
+        <Tabs className="rbh-tabs rbh-drawer-detail-tabs" activeKey={activeKey} onChange={onTabChange}
+          items={tabs} destroyOnHidden={destroyInactiveTabs} />
+      </div>
+    </Drawer>
+  );
+}

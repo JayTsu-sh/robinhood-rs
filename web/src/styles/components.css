@@ -30,6 +30,80 @@
   height: 100%;
 }
 
+/* ---------------- RightDrawerDetail ---------------- */
+/*
+ * LISA 右侧详情抽屉：无遮罩（页面可继续点击，点抽屉外即关闭）、
+ * 自定义标题行 + 大号页签；宽度由组件传入，这里只限制不超过视口。
+ */
+.rbh-drawer-detail .ant-drawer-content-wrapper {
+  max-width: 100vw;
+}
+
+.rbh-drawer-detail .ant-drawer-content {
+  border-left: 1px solid #eef2f7;
+  box-shadow: -8px 0 24px rgba(15, 35, 65, 0.08);
+}
+
+.rbh-drawer-detail .ant-drawer-body {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0;
+  overflow: auto;
+}
+
+.rbh-drawer-detail-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  padding: 16px;
+}
+
+.rbh-drawer-detail-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.rbh-drawer-detail-heading {
+  min-width: 0;
+}
+
+.rbh-drawer-detail-title.ant-typography {
+  margin: 0;
+  color: var(--rbh-text-color);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 28px;
+  overflow-wrap: anywhere;
+}
+
+.rbh-drawer-detail-subtitle.ant-typography {
+  overflow-wrap: anywhere;
+}
+
+.rbh-drawer-detail-actions {
+  flex: 0 0 auto;
+}
+
+.rbh-drawer-detail-tabs.ant-tabs {
+  min-width: 0;
+  margin-top: 12px;
+}
+
+.rbh-drawer-detail-tabs.ant-tabs > .ant-tabs-nav {
+  margin-bottom: 16px;
+}
+
+.rbh-drawer-detail-tabs.ant-tabs .ant-tabs-content-holder,
+.rbh-drawer-detail-tabs.ant-tabs .ant-tabs-tabpane {
+  min-width: 0;
+}
+
 /* ---------------- ModalForm ---------------- */
 .rbh-modal-form-body {
   padding: 16px 8px;
