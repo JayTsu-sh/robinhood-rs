@@ -13,8 +13,8 @@ function conditions(group: ConditionGroup, empty: string) {
   }).join(group.join === 'all' ? ' AND ' : ' OR ');
 }
 
-export function PolicyConfiguration({ values, settings, confirmed = 5 }: {
-  values: WizardValues; settings: PolicySettings; confirmed?: number;
+export function PolicyConfiguration({ values, settings, confirmed = 5, showApproval = true }: {
+  values: WizardValues; settings: PolicySettings; confirmed?: number; showApproval?: boolean;
 }) {
   const { name, description, filesystem, sourcePool, targetPool } = values;
   const open = [
@@ -51,7 +51,7 @@ export function PolicyConfiguration({ values, settings, confirmed = 5 }: {
       ['单对象重试次数', values.retries ?? '0'],
       ['同文件系统最大迁移并发', values.maxConcurrency ?? '1'],
       ...(values.pauseErrorRate ? [['错误率暂停', `${values.pauseErrorRate}% 且失败至少 ${values.pauseMinFailures} 次`]] : []),
-      ['授权策略', values.authorization], ['审批策略', values.approval],
+      ['授权策略', values.authorization], ...(showApproval ? [['审批策略', values.approval]] : []),
       ['执行模式', settings.mode === 'enforced' ? '实际执行' : '仅预览'],
       ...(settings.mode === 'enforced' ? [['逐次运行审批', values.requireOperatorApproval ? '需要' : '无需额外审批']] : []),
     ],

@@ -306,7 +306,6 @@ function ExecutionFields({ resources, settings, setMode }: {
   const form = Form.useFormInstance();
   const selectedProfile = Form.useWatch('profile', { form, preserve: true });
   const selectedAuthorization = Form.useWatch('authorization', { form, preserve: true });
-  const selectedApproval = Form.useWatch('approval', { form, preserve: true });
   const profile = resources.profile.find(({ name }) => name === selectedProfile)?.definition?.spec;
   const slots = (profile?.concurrency as { global?: number } | undefined)?.global;
   return (
@@ -336,7 +335,7 @@ function ExecutionFields({ resources, settings, setMode }: {
           <Checkbox>正式执行前需要操作员批准</Checkbox>
         </Form.Item>}
         <Row gutter={16}>
-          {([['profile', '执行配置'], ['authorization', '授权策略'], ['approval', '审批策略']] as const).map(([key, label]) => (
+          {([['profile', '执行配置'], ['authorization', '授权策略']] as const).map(([key, label]) => (
             <Col key={key} xs={24} lg={8}>
               <Form.Item name={key} label={label}>
                 <Select options={resources[key].map(({ name, revision }) => ({ value: name, label: name, revision }))}
@@ -351,7 +350,7 @@ function ExecutionFields({ resources, settings, setMode }: {
           { key: 'constraints', label: '服务端准入', children: '执行配置、系统安全策略、HSM 资格和实时复核共同约束。实际绑定见预览和已保存修订。' },
           { key: 'files', label: '文件保护', children: '执行前复核文件标识、布局和状态。忙文件及证据不足的文件暂缓。' },
         ]} />
-        {[selectedAuthorization, selectedApproval].includes(builtinPreview) && (
+        {selectedAuthorization === builtinPreview && (
           <Alert type="info" showIcon message="builtin-preview 仅供预览。实际执行需绑定部署中允许池迁移的治理资源。" />
         )}
       </Card>

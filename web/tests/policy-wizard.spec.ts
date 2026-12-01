@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Capacity, FilesystemResource } from '../src/services/tiering';
-import { pageTitle } from './page-title';
+import { drawerTitle, pageTitle } from './page-title';
 
 async function select(page: Page, label: string, option: string) {
   const control = page.getByLabel(label, { exact: false }).and(page.getByRole('combobox'));
@@ -66,6 +66,80 @@ test('a tiering draft can be resumed and revalidated after changing the filesyst
   await page.getByRole('button', { name: '重置表单' }).click();
   await expect(page.getByLabel('策略名称')).toHaveValue('');
   await expect(page.getByRole('button', { name: '恢复草稿' })).toHaveCount(0);
+});
+
+test('the wizard hides approval policy UI but keeps governance.approvalPolicyRef on save and edit', async ({ page }) => {
+  const capacity: Capacity = { status: 'missing', attemptedAt: null, sample: null, reason: null };
+  await page.route('**/api/filesystems', (route) => route.fulfill({
+    json: [{
+      id: 'lab-a', mountPath: '/mnt/lab-a', mountStatus: 'mounted', collectionStatus: 'collected',
+      observedAt: null, mount: null, capacity, tieringAvailable: true, previewAvailable: true, reason: null,
+      pools: ['hot', 'cold'].map((name, index) => ({ name, eligible: true, ostIndices: [index], reason: null, capacity })),
+    } as FilesystemResource],
+  }));
+  for (const resource of ['execution-profiles', 'authorization-policies', 'approval-policies']) {
+    await page.route(`**/api/${resource}`, (route) => route.fulfill({
+      json: [{ name: 'builtin-preview', revision: 1 }],
+    }));
+  }
+  await page.route('**/api/runs/summary*', (route) => route.fulfill({ json: {
+    total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
+    exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0,
+    completedLogicalBytes: '0',
+  } }));
+  const saves: { spec: { governance: { authorizationRef: string; approvalPolicyRef: string } }; metadata: { name: string } }[] = [];
+  await page.route(/\/api\/policies(?:\?|$)/, (route) => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    saves.push(route.request().postDataJSON());
+    return route.fulfill({ status: 201, json: { idExact: '7', revisionExact: '1' } });
+  });
+  let revision = 1;
+  await page.route((url) => url.pathname === '/api/policies/7', (route) => {
+    if (route.request().method() === 'PUT') {
+      saves.push(route.request().postDataJSON());
+      revision += 1;
+      return route.fulfill({ json: { idExact: '7', revisionExact: String(revision) } });
+    }
+    return route.fulfill({ json: {
+      id: 7, revision, idExact: '7', revisionExact: String(revision),
+      definition: saves.at(-1), resourceBindings: null, modifiedBy: '测试',
+    } });
+  });
+
+  const approvalField = page.getByLabel('审批策略');
+  await page.goto('/console/#/policies/new');
+  await page.getByLabel('策略名称').fill('approval-hidden');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  await select(page, '源池', 'hot');
+  await select(page, '目标池', 'cold');
+  for (let i = 0; i < 4; i += 1) await page.getByRole('button', { name: '下一步' }).click();
+  // 执行步骤仍展示执行配置与授权策略，但不再出现审批策略字段。
+  await expect(approvalField).toHaveCount(0);
+  await expect(page.getByLabel('授权策略')).toHaveCount(1);
+  await expect(page.getByLabel('执行配置')).toHaveCount(1);
+  await page.getByRole('button', { name: '下一步' }).click();
+  // 第 5 步汇总与「已确认配置」侧栏同样不出现审批策略。
+  await expect(page.getByText('审批策略', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('授权策略', { exact: true }).first()).toBeVisible();
+
+  await page.getByRole('button', { name: '保存策略' }).click();
+  await expect.poll(() => saves.length).toBe(1);
+  // 仅隐藏 UI：新建默认 builtin-preview 仍写入治理载荷。
+  expect(saves[0].spec.governance).toEqual({ authorizationRef: 'builtin-preview', approvalPolicyRef: 'builtin-preview' });
+  const detail = drawerTitle(page, 'approval-hidden');
+  await expect(detail).toBeVisible();
+
+  // 编辑沿用原值：字段依旧隐藏，提交载荷继续保持 approvalPolicyRef。
+  await page.getByRole('link', { name: '编辑策略' }).click();
+  await expect(pageTitle(page, '编辑策略')).toBeVisible();
+  for (let i = 0; i < 4; i += 1) await page.getByRole('button', { name: '下一步' }).click();
+  await expect(approvalField).toHaveCount(0);
+  await page.getByRole('button', { name: '下一步' }).click();
+  await expect(page.getByText('审批策略', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: '保存策略' }).click();
+  await expect.poll(() => saves.length).toBe(2);
+  expect(saves[1].spec.governance).toEqual({ authorizationRef: 'builtin-preview', approvalPolicyRef: 'builtin-preview' });
+  expect(saves[1].metadata.name).toBe('approval-hidden');
 });
 
 test('the compiled wizard previews and saves a real disabled revision, with exact read-only export and edit conflicts', { tag: '@daemon' }, async ({ page, request, baseURL }) => {

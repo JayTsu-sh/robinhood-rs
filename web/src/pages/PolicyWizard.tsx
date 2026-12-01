@@ -314,7 +314,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, resourc
             {validationMessage && <Alert type="error" showIcon message={validationMessage.message} />}
             {step === 5 && (
               <Flex vertical gap={16}>
-                <PolicyConfiguration values={values} settings={settings} />
+                <PolicyConfiguration values={values} settings={settings} showApproval={false} />
                 <Alert type="info" showIcon message={base ? `保存时保留当前${settings.enabled ? '启用' : '停用'}状态` : '新策略保存为停用状态'} />
                 {preview && 'error' in preview && <Alert type="error" showIcon message="预览失败" description={preview.error} />}
                 {preview && 'data' in preview && <PolicyPreviewResult preview={preview.data} />}
@@ -325,7 +325,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, resourc
         {step < 5 && (
           <Col xs={24} xl={8}>
             <Card className="rbh-card rbh-wizard-summary" title={<CardHeading level={3}>已确认配置</CardHeading>}>
-              <PolicyConfiguration values={values} settings={settings} confirmed={confirmed} />
+              <PolicyConfiguration values={values} settings={settings} confirmed={confirmed} showApproval={false} />
             </Card>
           </Col>
         )}

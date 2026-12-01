@@ -147,7 +147,7 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   await next();
   const governanceOption = new RegExp(`^${label} · 修订 `);
   await select('授权策略', governanceOption);
-  await select('审批策略', governanceOption);
+  // 向导不再暴露审批策略字段：新建保持内置 builtin-preview，载荷由治理层保留。
   await select('执行模式', '实际执行');
   await next();
   await page.getByRole('button', { name: '计算预览' }).click();
