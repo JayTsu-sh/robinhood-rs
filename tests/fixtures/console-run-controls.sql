@@ -3,8 +3,8 @@ SET @def = '{
   "spec":{"target":{"filesystem":"execution-fixture","objectType":"file"},
     "trigger":{"type":"periodic","interval":"1h"},"objective":{"type":"exhaust"},
     "rules":{"entries":[{"match":{"field":"object.size","op":"gte","value":64},"decision":"execute","action":{"type":"lustre.hsm.archive","params":{"archiveId":1}}}]},
-    "execution":{"profileRef":"builtin-preview","budget":{"run":{"maxOperations":10,"maxSubmitAttempts":10,"maxObjectLogicalBytes":"1GiB"}}},
-    "governance":{"authorizationRef":"builtin-preview","approvalPolicyRef":"builtin-preview"},"enabled":false}
+    "execution":{"budget":{"run":{"maxOperations":10,"maxSubmitAttempts":10,"maxObjectLogicalBytes":"1GiB"}}},
+    "enabled":false}
 }';
 START TRANSACTION;
 SET @backlog = JSON_SET(@def,'$.metadata.name','qa-queue-backlog');
@@ -18,6 +18,4 @@ INSERT INTO policies (name,definition,revision,enabled) VALUES ('qa-run-controls
 SET @policy = LAST_INSERT_ID();
 INSERT INTO policy_revisions (policy_id,revision,definition) VALUES (@policy,1,@controls);
 INSERT INTO policy_runs (policy_id,revision,state,requested_by) VALUES (@policy,1,'queued','qa-fixture');
-INSERT INTO policy_runs (policy_id,revision,state,requested_by,candidate_count,estimated_bytes,started_at) VALUES
-(@policy,1,'awaiting_approval','qa-fixture',1,100,UTC_TIMESTAMP(6));
 COMMIT;

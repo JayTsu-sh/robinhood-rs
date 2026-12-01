@@ -91,7 +91,7 @@ sql() {
   docker exec "$database" sh -ec 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD"; export MYSQL_PWD; exec mariadb -uroot --batch --skip-column-names "$MARIADB_DATABASE" -e "$1"' sh "$1"
 }
 check_idle() {
-  test "$(sql "SELECT (SELECT COUNT(*) FROM policies WHERE enabled) + (SELECT COUNT(*) FROM policy_runs WHERE state IN ('queued','running','paused','awaiting_approval')) + (SELECT COUNT(*) FROM policy_operations WHERE pending_fid IS NOT NULL);")" = 0
+  test "$(sql "SELECT (SELECT COUNT(*) FROM policies WHERE enabled) + (SELECT COUNT(*) FROM policy_runs WHERE state IN ('queued','running','paused')) + (SELECT COUNT(*) FROM policy_operations WHERE pending_fid IS NOT NULL);")" = 0
   curl --noproxy '*' -fsS --max-time 5 "$loopback/api/scans?filesystem=$filesystem" |
     jq -e 'all(.[]; .state != "running")' >/dev/null
 }

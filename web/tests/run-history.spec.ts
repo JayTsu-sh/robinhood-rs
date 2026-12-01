@@ -107,6 +107,52 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await expect(details).toContainText('8、9');
 });
 
+test('runs page and active run controls omit operator approval UI while keeping pause, resume, and cancel', async ({ page }) => {
+  let state = 'running';
+  const controls: string[] = [];
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, (route) => route.fulfill({
+    json: {
+      total: 3, queued: 0, running: 1, paused: 1, ended: 1, exceptionRuns: 0,
+      completedObjects: 5, failedObjects: 0, completedLastDay: 5, completedLogicalBytes: '1024',
+    },
+  }));
+  await page.route(/\/api\/runs(?:\?|$)/, (route) => route.fulfill({
+    json: { items: [{ ...run, idExact: '501', state }], nextCursor: null },
+  }));
+  await page.route('**/api/runs/501', (route) => route.fulfill({
+    json: { ...run, idExact: '501', state, hasPendingOperations: false },
+  }));
+  await page.route('**/api/runs/501/telemetry', (route) => route.fulfill({
+    json: { controls: [], completions: [] },
+  }));
+  await page.route('**/api/runs/501/control', (route) => {
+    const { action } = route.request().postDataJSON() as { action: string };
+    controls.push(action);
+    state = action === 'pause' ? 'paused' : action === 'resume' ? 'running' : 'cancelled';
+    return route.fulfill({ status: 204 });
+  });
+
+  await page.goto('/console/#/runs');
+  await expect(page.getByText('待审批')).toHaveCount(0);
+  await page.getByRole('combobox', { name: '调度状态' }).click();
+  await expect(page.getByRole('option', { name: '待人工审批' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('link', { name: '#501', exact: true }).click();
+  await expect(page.getByText('本次批准人')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '批准本次运行' })).toHaveCount(0);
+  await page.getByRole('button', { name: '暂停', exact: true }).click();
+  await page.getByRole('dialog', { name: '暂停' }).getByRole('button', { name: '暂停', exact: true }).click();
+  await expect(page.getByRole('button', { name: '恢复', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '恢复', exact: true }).click();
+  await page.getByRole('dialog', { name: '恢复' }).getByRole('button', { name: '恢复', exact: true }).click();
+  await expect(page.getByRole('button', { name: '暂停', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '取消执行', exact: true }).click();
+  await page.getByRole('dialog', { name: '取消执行' }).getByRole('button', { name: '取消执行', exact: true }).click();
+  await expect(page.getByRole('button', { name: '取消执行', exact: true })).toHaveCount(0);
+  expect(controls).toEqual(['pause', 'resume', 'cancel']);
+});
+
 test('the built console reads a recorded run and file evidence from the daemon', { tag: '@daemon' }, async ({ page, request }) => {
   test.skip(process.env.RBH_CONSOLE_RUN_HISTORY_TEST !== '1', 'requires the isolated MariaDB run history fixture');
   const response = await request.get('/api/runs?policyName=history-files-&limit=1');

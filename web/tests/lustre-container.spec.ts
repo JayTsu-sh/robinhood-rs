@@ -84,7 +84,7 @@ test('shows an actual external mount directly in the cluster list', { tag: '@dae
   await expect(row.getByRole('link')).toHaveCount(0);
 });
 
-test('authenticates pause, resume, cancel and approval against MariaDB', { tag: '@daemon' }, async ({ page, request }) => {
+test('authenticates pause, resume, and cancel against MariaDB', { tag: '@daemon' }, async ({ page, request }) => {
   test.setTimeout(50_000);
   test.skip(!token, 'requires the container Lustre fixture');
   const open = async (id: string) => page.goto('/console/#/runs/' + id);
@@ -118,12 +118,4 @@ test('authenticates pause, resume, cancel and approval against MariaDB', { tag: 
   await control(page, '取消执行');
   await assertState(queued, 'cancelled');
   await expect(page.getByText('操作员取消（qa-operator）', { exact: false })).toBeVisible();
-
-  const pending = await findRun('awaiting_approval');
-  await open(pending);
-  await control(page, '批准本次运行');
-  await assertState(pending, 'running');
-  await expect(page.getByText('操作员批准（qa-operator）', { exact: false })).toBeVisible();
-  const run = (await (await request.get('/api/runs/' + pending)).json());
-  expect(run.approvedBy).toBe('qa-operator');
 });

@@ -71,9 +71,10 @@ and `RBH_CONSOLE_HTTP_HOST` to the hostname or IP operators enter in their
 browsers. Set `RBH_CONSOLE_TRUSTED_CIDR` to the operator network. Every client
 allowed by the gateway can write, and the daemon records those writes under
 `trusted-gateway`. The gateway connects over a Unix socket in a volume shared
-with the daemon. Keep `RBH_LISTEN_ADDR` on loopback for local reads. Use the
-Unix socket from the Docker host to configure governance resources. Find its
-host path with `docker inspect` by looking up the mount whose destination is
+with the daemon. Keep `RBH_LISTEN_ADDR` on loopback for local reads. To send
+authenticated API writes (such as managing `Selector` resources or policies)
+from the Docker host, use that Unix socket: find its host path with
+`docker inspect` by looking up the mount whose destination is
 `/run/rbh-gateway` and appending `daemon.sock` to its source directory.
 
 For a bearer-token deployment behind a separately managed HTTPS reverse proxy,
@@ -143,8 +144,8 @@ probes live lookup when enabling a scoped policy and reports missing
 access. Each migration checks the namespace again before exchanging
 layouts.
 
-For concurrent pool migration, set the policy's same-filesystem limit and bind
-an execution profile with sufficient global slots. Each FID has its own durable
+For concurrent pool migration, set the policy's same-filesystem `maxConcurrency`
+limit (bounded by the daemon database pool's job limit). Each FID has its own durable
 reservation and Lustre group lock. Concurrent copies share the policy's attempt,
 operation, data and time budgets. A configured bandwidth limit is divided among
 the permitted concurrent copies.

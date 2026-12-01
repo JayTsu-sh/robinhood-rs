@@ -5,7 +5,7 @@ import { useInventory } from '@/services/useInventory';
 import { executionTime, logicalBytes } from './ExecutionStatus';
 
 const controlLabels: Record<string, string> = {
-  pause: '操作员暂停', resume: '操作员恢复', cancel: '操作员取消', approve: '操作员批准',
+  pause: '操作员暂停', resume: '操作员恢复', cancel: '操作员取消',
 };
 
 export default function RunTelemetry({ run, refreshKey }: { run: RunDetail; refreshKey: number }) {
@@ -30,7 +30,7 @@ export default function RunTelemetry({ run, refreshKey }: { run: RunDetail; refr
   })) ?? [];
   const maxRate = Math.max(1, ...samples.map(({ mibPerSecond }) => mibPerSecond));
   const stage = run.state === 'queued' ? 0 : run.candidateCount == null || run.state === 'previewed' ? 1 :
-    run.state === 'running' || run.state === 'awaiting_approval' || run.state === 'paused' ? 2 : 3;
+    run.state === 'running' || run.state === 'paused' ? 2 : 3;
 
   return (
     <>

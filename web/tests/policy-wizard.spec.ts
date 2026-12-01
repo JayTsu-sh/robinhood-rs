@@ -18,11 +18,6 @@ async function mockWizardResources(page: Page) {
       pools: ['hot', 'cold'].map((name, index) => ({ name, eligible: true, ostIndices: [index], reason: null, capacity })),
     })),
   }));
-  for (const resource of ['execution-profiles', 'authorization-policies', 'approval-policies']) {
-    await page.route(`**/api/${resource}`, (route) => route.fulfill({
-      json: [{ name: 'builtin-preview', revision: 1 }],
-    }));
-  }
 }
 
 test('a tiering draft can be resumed and revalidated after changing the filesystem', async ({ page }) => {
@@ -75,7 +70,10 @@ test('the wizard retries a failed preview and displays exact bytes and directory
       candidateCount: 2,
       estimatedBytes: 9007199254740992,
       estimatedBytesExact: '9007199254740993',
-      resourceBindings: [{ kind: 'ExecutionProfile', name: 'builtin-preview', revision: 3 }],
+      resourceBindings: [
+        { kind: 'ActionContract', name: 'lustre.pool_migrate', revision: 1 },
+        { kind: 'Selector', name: 'cold-files', revision: 2 },
+      ],
       directoryScope: {
         excludedByReason: { link_outside_scope: 4, link_in_excluded_subtree: 5 },
         deferredByReason: { incomplete_link_evidence: 6 },
@@ -107,7 +105,133 @@ test('the wizard retries a failed preview and displays exact bytes and directory
   await expect(result).toContainText('链接位于范围外');
   await expect(result).toContainText('链接位于排除子树');
   await expect(result).toContainText('链接证据不完整');
-  await expect(result).toContainText('builtin-preview');
+  await expect(result).toContainText('资源修订');
+  await expect(result).toContainText('ActionContract');
+  await expect(result).toContainText('lustre.pool_migrate · 修订 1');
+  await expect(result).toContainText('Selector');
+  await expect(result).toContainText('cold-files · 修订 2');
+});
+
+test('step 5, preview, and policy details omit governance bindings while keeping remaining resource revisions', async ({ page }) => {
+  await mockWizardResources(page);
+  const governanceRequests: string[] = [];
+  page.on('request', (request) => {
+    const pathname = new URL(request.url()).pathname;
+    if (/^\/api\/(?:execution-profiles|authorization-policies|approval-policies|system-safety-policies)(?:\/|$)/.test(pathname)) {
+      governanceRequests.push(pathname);
+    }
+  });
+  let previewPayload: Record<string, unknown> | undefined;
+  let savedPayload: Record<string, unknown> | undefined;
+  const bindings = [
+    { kind: 'ActionContract', name: 'lustre.pool_migrate', revision: 1 },
+    { kind: 'Selector', name: 'cold-files', revision: 2 },
+  ];
+  await page.route('**/api/policies/preview', (route) => {
+    previewPayload = route.request().postDataJSON() as Record<string, unknown>;
+    return route.fulfill({
+      json: {
+        revision: null,
+        candidateCount: 0,
+        estimatedBytes: 0,
+        estimatedBytesExact: '0',
+        resourceBindings: bindings,
+      },
+    });
+  });
+  await page.route('**/api/policies', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    savedPayload = route.request().postDataJSON() as Record<string, unknown>;
+    return route.fulfill({ json: { idExact: '42', revisionExact: '1' } });
+  });
+  await page.route(/\/api\/policies\/42(?:\?|$)/, (route) => route.fulfill({
+    json: {
+      id: 42,
+      revision: 1,
+      idExact: '42',
+      revisionExact: '1',
+      definition: savedPayload,
+      resourceBindings: bindings,
+      modifiedBy: 'operator',
+    },
+  }));
+  await page.route('**/api/policies/42/revisions/1/definition', (route) => route.fulfill({
+    contentType: 'application/json',
+    body: JSON.stringify(savedPayload),
+  }));
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, (route) => route.fulfill({
+    json: {
+      total: 0, queued: 0, running: 0, paused: 0, ended: 0, exceptionRuns: 0,
+      completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
+    },
+  }));
+
+  await page.goto('/console/#/policies/new');
+  await page.getByLabel('策略名称').fill('enforced-no-governance');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  await select(page, '源池', 'hot');
+  await select(page, '目标池', 'cold');
+  for (let step = 0; step < 4; step += 1) {
+    await page.getByRole('button', { name: '下一步' }).click();
+  }
+
+  const assertStep5OnlyExecutionMode = async () => {
+    await expect(page.getByLabel('执行模式')).toBeVisible();
+    for (const removed of [
+      '执行与治理资源', '执行配置', '授权策略', '审批策略', '执行配置全局并发上限',
+      '并发准入', '服务端准入', '文件保护', 'builtin-preview', '正式执行前需要操作员批准',
+    ]) {
+      await expect(page.getByText(removed)).toHaveCount(0);
+    }
+  };
+
+  // Dry-run (preview) mode
+  await assertStep5OnlyExecutionMode();
+  // Live (enforced) mode
+  await select(page, '执行模式', '实际执行');
+  await assertStep5OnlyExecutionMode();
+  expect(governanceRequests).toEqual([]);
+
+  await page.getByRole('button', { name: '下一步' }).click();
+  for (const removed of ['执行配置', '授权策略', '审批策略', '逐次运行审批']) {
+    await expect(page.getByText(removed)).toHaveCount(0);
+  }
+  await page.getByRole('button', { name: '计算预览' }).click();
+  const previewResult = page.getByRole('region', { name: '预览结果' });
+  await expect(previewResult).toBeVisible();
+  await expect(previewResult).toContainText('资源修订');
+  await expect(previewResult).toContainText('ActionContract');
+  await expect(previewResult).toContainText('Selector');
+
+  for (const payload of [previewPayload]) {
+    const spec = payload?.spec as { execution?: Record<string, unknown>; governance?: unknown } | undefined;
+    expect(spec).toBeDefined();
+    expect(spec).not.toHaveProperty('governance');
+    expect(spec?.execution).toBeDefined();
+    expect(spec?.execution).not.toHaveProperty('profileRef');
+    expect(spec?.execution).not.toHaveProperty('requireOperatorApproval');
+  }
+
+  await page.getByRole('button', { name: '保存策略' }).click();
+  await expect(page.getByRole('heading', { name: 'enforced-no-governance', exact: true })).toBeVisible();
+  const savedSpec = savedPayload?.spec as { execution?: Record<string, unknown>; governance?: unknown } | undefined;
+  expect(savedSpec).not.toHaveProperty('governance');
+  expect(savedSpec?.execution).not.toHaveProperty('profileRef');
+
+  await page.getByRole('tab', { name: '策略配置' }).click();
+  for (const removed of ['执行配置', '授权策略', '审批策略', '逐次运行审批']) {
+    await expect(page.getByText(removed)).toHaveCount(0);
+  }
+  await expect(page.getByText('资源修订')).toBeVisible();
+  await expect(page.getByText('lustre.pool_migrate · 修订 1')).toBeVisible();
+  await expect(page.getByText('cold-files · 修订 2')).toBeVisible();
+
+  await page.getByRole('link', { name: '编辑策略' }).click();
+  for (let step = 0; step < 4; step += 1) {
+    await page.getByRole('button', { name: '下一步' }).click();
+  }
+  await assertStep5OnlyExecutionMode();
+  expect(governanceRequests).toEqual([]);
 });
 
 test('the compiled wizard previews and saves a real disabled revision, with exact read-only export and edit conflicts', { tag: '@daemon' }, async ({ page, request, baseURL }) => {

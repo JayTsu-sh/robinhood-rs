@@ -27,16 +27,15 @@ use crate::{
     PolicyError,
     policy::{
         self, ActionKind, BudgetLimits, CompiledPolicy, DB_EPOCH_MICROS, Invocation, ScopeSummary,
-        execution::{Admission, Generation, Profile},
+        execution::{Generation, Window, window_open},
         heat::{self, HeatProfile},
         invalid, push_expression,
-        resources::safety_matches,
     },
 };
 
 const BATCH_SIZE: usize = 64;
 const RUN_FIELDS: &str =
-    "id, policy_id, revision, state, reason, candidate_count, estimated_bytes, requested_by, approved_by, created_at, started_at,
+    "id, policy_id, revision, state, reason, candidate_count, estimated_bytes, requested_by, created_at, started_at,
      heat_deferred_by_reason, directory_scope, paused_millis,
      CASE WHEN state IN ('previewed','finished','deferred','cancelled') THEN updated_at END AS finished_at";
 const OPERATION_FIELDS: &str =
@@ -55,7 +54,6 @@ pub struct PolicyRun {
     pub candidate_count: Option<u64>,
     pub estimated_bytes: Option<u64>,
     pub requested_by: Option<String>,
-    pub approved_by: Option<String>,
     pub created_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
@@ -73,7 +71,6 @@ pub enum RunControl {
     Pause,
     Resume,
     Cancel,
-    Approve,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -127,19 +124,12 @@ struct Candidate {
 
 #[derive(Default, sqlx::FromRow)]
 struct Usage {
-    action: String,
     operations: u64,
     attempts: u64,
     bytes: u64,
 }
 
 impl Usage {
-    fn add(&mut self, other: &Self) {
-        self.operations = self.operations.saturating_add(other.operations);
-        self.attempts = self.attempts.saturating_add(other.attempts);
-        self.bytes = self.bytes.saturating_add(other.bytes);
-    }
-
     fn exceeds(&self, limits: BudgetLimits, size: u64, elapsed_ms: u64) -> bool {
         self.exhausted(limits, elapsed_ms) || limits.bytes.checked_sub(self.bytes).is_none_or(|left| size > left)
     }
@@ -151,41 +141,30 @@ impl Usage {
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct Outstanding {
-    filesystem: String,
-    action: String,
-    operations: i64,
-}
-
 enum AdmissionBlock {
     PolicyBudget,
-    SafetyBudget,
-    OutstandingLimit,
-    ProfileLimit,
     MigrationBusy,
+    NativeHsmOutstandingLimit,
 }
 
 impl AdmissionBlock {
     fn reason(&self) -> &'static str {
         match self {
             Self::PolicyBudget => "policy_run_budget",
-            Self::SafetyBudget => "system_safety_run_budget",
-            Self::OutstandingLimit => "system_safety_outstanding_limit",
-            Self::ProfileLimit => "profile_concurrency_limit",
             Self::MigrationBusy => "filesystem_migration_busy",
+            Self::NativeHsmOutstandingLimit => "filesystem_hsm_outstanding_limit",
         }
     }
 
     fn is_capacity(&self) -> bool {
-        matches!(self, Self::OutstandingLimit | Self::ProfileLimit | Self::MigrationBusy)
+        matches!(self, Self::MigrationBusy | Self::NativeHsmOutstandingLimit)
     }
 }
 
 struct Dispatch<'a> {
     run: &'a PolicyRun,
     policy: &'a Arc<CompiledPolicy>,
-    admission: Arc<Admission>,
+    window: Option<Window>,
     config: &'a FileSystemConfig,
     heat: Option<&'a HeatProfile>,
     preflight_until: OnceLock<Instant>,
@@ -274,21 +253,17 @@ impl PolicyStore {
         let (next, reason) = match (control, state.as_str(), current) {
             (RunControl::Pause, "queued" | "running", true) => ("paused", "paused_by_operator"),
             (RunControl::Resume, "paused", true) => (if started { "running" } else { "queued" }, "resumed_by_operator"),
-            (RunControl::Cancel, "queued" | "running" | "paused" | "awaiting_approval", _) => {
-                ("cancelled", "cancelled_by_operator")
-            }
-            (RunControl::Approve, "awaiting_approval", true) => ("running", "approved_by_operator"),
+            (RunControl::Cancel, "queued" | "running" | "paused", _) => ("cancelled", "cancelled_by_operator"),
             (RunControl::Pause, "paused", true) | (RunControl::Cancel, "cancelled", _) => return Ok(()),
             _ => return Err(invalid(format!("cannot {control:?} run in state {state}"))),
         };
         sqlx::query(
             "UPDATE policy_runs SET paused_millis = paused_millis +
-             CASE WHEN state IN ('paused','awaiting_approval') AND started_at IS NOT NULL AND ? = 'running'
+             CASE WHEN state = 'paused' AND started_at IS NOT NULL AND ? = 'running'
                THEN GREATEST(TIMESTAMPDIFF(MICROSECOND, updated_at, UTC_TIMESTAMP(6)) DIV 1000, 0) ELSE 0 END,
-             approved_by = COALESCE(?, approved_by), state = ?, reason = ?, updated_at = UTC_TIMESTAMP(6) WHERE id = ?",
+             state = ?, reason = ?, updated_at = UTC_TIMESTAMP(6) WHERE id = ?",
         )
         .bind(next)
-        .bind(matches!(control, RunControl::Approve).then_some(actor))
         .bind(next)
         .bind(reason)
         .bind(id)
@@ -302,7 +277,6 @@ impl PolicyStore {
             RunControl::Pause => "pause",
             RunControl::Resume => "resume",
             RunControl::Cancel => "cancel",
-            RunControl::Approve => "approve",
         })
         .bind(actor)
         .execute(&mut *tx)
@@ -366,30 +340,6 @@ impl PolicyStore {
         .await?)
     }
 
-    #[tracing::instrument(skip(self))]
-    pub async fn reset_policy_breaker(&self, id: u64, actor: &str) -> Result<(), PolicyError> {
-        let mut tx = self.lock_configuration().await?;
-        let active =
-            sqlx::query_scalar::<_, u64>("SELECT id FROM policies WHERE id = ? AND name IS NOT NULL FOR UPDATE")
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await?;
-        if active.is_none() {
-            return Err(PolicyError::NotFound(id));
-        }
-        sqlx::query(
-            "INSERT INTO policy_breakers (policy_id, reset_by, reset_at)
-             VALUES (?, ?, UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE
-             reset_by = VALUES(reset_by), reset_at = VALUES(reset_at), opened = FALSE",
-        )
-        .bind(id)
-        .bind(actor)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(())
-    }
-
     /// Advance a bounded batch. The database lock serializes workers that share
     /// a catalog. The submission record uses a separate, committed transaction.
     #[tracing::instrument(skip_all, fields(worker = "policy"))]
@@ -401,7 +351,7 @@ impl PolicyStore {
         sqlx::query(
             "UPDATE policy_runs r JOIN policies p ON p.id = r.policy_id SET
              r.state = 'cancelled', r.reason = 'policy_revision_inactive', r.updated_at = UTC_TIMESTAMP(6)
-             WHERE r.state IN ('paused','awaiting_approval') AND (p.name IS NULL OR NOT p.enabled OR p.revision <> r.revision)",
+             WHERE r.state = 'paused' AND (p.name IS NULL OR NOT p.enabled OR p.revision <> r.revision)",
         )
         .execute(&self.pool)
         .await?;
@@ -519,12 +469,8 @@ impl PolicyStore {
         if let Some(preview) = preview {
             let mut tx = self.pool.begin().await?;
             let active = current_revision(&mut tx, &run).await?;
-            let needs_approval =
-                active && policy.enforced && policy.require_operator_approval && run.approved_by.is_none();
             let (state, reason) = if !active {
                 ("cancelled", Some("policy_revision_inactive"))
-            } else if needs_approval {
-                ("awaiting_approval", Some("operator_approval_required"))
             } else if policy.enforced {
                 ("running", None)
             } else {
@@ -545,16 +491,16 @@ impl PolicyStore {
             .execute(&mut *tx)
             .await?;
             tx.commit().await?;
-            if !active || !policy.enforced || needs_approval {
+            if !active || !policy.enforced {
                 return Ok(());
             }
         }
         run.started_at.get_or_insert(now);
-        let Some(runtime) = self.runtime.as_ref() else {
+        if self.runtime.is_none() {
             return self
                 .finish_run(&run, "deferred", Some("workload_identity_unavailable"), None)
                 .await;
-        };
+        }
         let config = match policy::validate_filesystem(entries, &policy.filesystem).await {
             Ok(config) => config,
             Err(PolicyError::InvalidPolicy(reason)) => {
@@ -570,11 +516,8 @@ impl PolicyStore {
         if let Err(PolicyError::InvalidPolicy(reason)) = policy.validate_capabilities(&config) {
             return self.finish_run(&run, "deferred", Some(&reason), None).await;
         }
-        let mut tx = self.pool.begin().await?;
-        let admission = Self::compile_admission(&mut tx, &policy, &bindings, runtime.principal.clone()).await;
-        tx.commit().await?;
-        let admission = match admission {
-            Ok(admission) => admission,
+        let window = match policy.window.as_ref().map(Window::parse).transpose() {
+            Ok(window) => window,
             Err(PolicyError::InvalidPolicy(reason)) => {
                 return self.finish_run(&run, "deferred", Some(&reason), None).await;
             }
@@ -585,7 +528,7 @@ impl PolicyStore {
                 .finish_run(&run, "deferred", Some("permit_store_requires_synchronous_commit"), None)
                 .await;
         }
-        if !admission.window_open(Utc::now()) {
+        if !window_open(window.as_ref(), Utc::now()) {
             return self
                 .finish_run(&run, "deferred", Some("admission_window_closed"), None)
                 .await;
@@ -603,7 +546,7 @@ impl PolicyStore {
         let dispatch = Dispatch {
             run: &run,
             policy: &policy,
-            admission: Arc::new(admission),
+            window,
             config: &config,
             heat,
             preflight_until: OnceLock::new(),
@@ -765,7 +708,7 @@ impl PolicyStore {
                         .await;
                 }
             }
-            if !dispatch.admission.window_open(Utc::now()) {
+            if !window_open(dispatch.window.as_ref(), Utc::now()) {
                 return self
                     .finish_run(run, "deferred", Some("admission_window_closed"), heat_deferrals)
                     .await;
@@ -792,23 +735,18 @@ impl PolicyStore {
                         .await;
                 }
             }
-            if self.breaker_open(run.policy_id, &dispatch.admission.profile).await? {
-                return self
-                    .finish_run(run, "deferred", Some("policy_circuit_breaker_open"), heat_deferrals)
-                    .await;
-            }
             let invocation = policy.actions[candidate.branch as usize - 1].clone();
-            let stats: Vec<Usage> = sqlx::query_as(
-                "SELECT action, CAST(SUM(state <> 'deferred') AS UNSIGNED) AS operations,
-                 CAST(SUM(COALESCE(attempt_count, CASE WHEN attempted OR state = 'submitting' OR attempts_reserved > 1
-                   THEN attempts_reserved ELSE 0 END)) AS UNSIGNED) AS attempts,
-                 CAST(SUM(CASE WHEN state <> 'deferred' THEN size ELSE 0 END) AS UNSIGNED) AS bytes
-                 FROM policy_operations WHERE run_id = ? GROUP BY action",
+            let stats: Usage = sqlx::query_as(
+                "SELECT CAST(COALESCE(SUM(state <> 'deferred'), 0) AS UNSIGNED) AS operations,
+                 CAST(COALESCE(SUM(COALESCE(attempt_count, CASE WHEN attempted OR state = 'submitting' OR attempts_reserved > 1
+                   THEN attempts_reserved ELSE 0 END)), 0) AS UNSIGNED) AS attempts,
+                 CAST(COALESCE(SUM(CASE WHEN state <> 'deferred' THEN size ELSE 0 END), 0) AS UNSIGNED) AS bytes
+                 FROM policy_operations WHERE run_id = ?",
             )
             .bind(run.id)
-            .fetch_all(&self.pool)
+            .fetch_one(&self.pool)
             .await?;
-            if usage_for_scope(&stats, policy.filesystem.as_str(), None).exhausted(policy.budget, elapsed_ms(run)) {
+            if stats.exhausted(policy.budget, elapsed_ms(run)) {
                 return self
                     .finish_run(run, "finished", Some("policy_run_budget"), heat_deferrals)
                     .await;
@@ -847,7 +785,7 @@ impl PolicyStore {
                 .await;
         }
         // A stale batch without submissions must not consume a one-shot that
-        // was rescheduled when its bound safety revision changed.
+        // was rescheduled when its policy revision changed.
         let mut tx = self.pool.begin().await?;
         let (state, reason) = if !current_revision(&mut tx, run).await? {
             ("cancelled", Some("policy_revision_inactive"))
@@ -895,46 +833,15 @@ impl PolicyStore {
             .pool_migration()
             .and_then(|migration| migration.max_concurrency)
             .unwrap_or(1);
-        u64::from(requested)
-            .min(dispatch.admission.profile.slots)
-            .min(u64::from(self.pool_job_limit()))
-            .max(1) as u16
+        u64::from(requested).min(u64::from(self.pool_job_limit())).max(1) as u16
     }
 
     async fn block_reason(
-        &self, dispatch: &Dispatch<'_>, action: ActionKind, size: u64, stats: &[Usage],
+        &self, dispatch: &Dispatch<'_>, action: ActionKind, size: u64, stats: &Usage,
     ) -> Result<Option<AdmissionBlock>, PolicyError> {
         let elapsed = elapsed_ms(dispatch.run);
-        let sum = |scope| usage_for_scope(stats, dispatch.policy.filesystem.as_str(), scope);
-        if sum(None).exceeds(dispatch.policy.budget, size, elapsed) {
+        if stats.exceeds(dispatch.policy.budget, size, elapsed) {
             return Ok(Some(AdmissionBlock::PolicyBudget));
-        }
-        for safety in &dispatch.admission.safety {
-            if !safety_matches(safety, dispatch.policy.filesystem.as_str(), action) {
-                continue;
-            }
-            if sum(Some(safety)).exceeds(BudgetLimits::from_safety(safety), size, elapsed) {
-                return Ok(Some(AdmissionBlock::SafetyBudget));
-            }
-            if let Some(max) = safety["limits"]["maxUnknownOutstanding"].as_u64() {
-                let rows: Vec<Outstanding> = sqlx::query_as(
-                    "SELECT filesystem, action, COUNT(*) AS operations FROM policy_operations
-                     WHERE pending_fid IS NOT NULL GROUP BY filesystem, action",
-                )
-                .fetch_all(&self.pool)
-                .await?;
-                let pending: u64 = rows
-                    .iter()
-                    .filter(|row| {
-                        ActionKind::from_name(&row.action)
-                            .is_some_and(|action| safety_matches(safety, &row.filesystem, action))
-                    })
-                    .map(|row| row.operations as u64)
-                    .sum();
-                if pending >= max {
-                    return Ok(Some(AdmissionBlock::OutstandingLimit));
-                }
-            }
         }
         if action == ActionKind::PoolMigrate {
             let (active, previous_limit): (u64, Option<u64>) = sqlx::query_as(
@@ -949,86 +856,24 @@ impl PolicyStore {
             if active >= limit || self.pool_jobs.lock().await.len() >= self.pool_job_limit() as usize {
                 return Ok(Some(AdmissionBlock::MigrationBusy));
             }
-        }
-        let profile = &dispatch.admission.profile;
-        let active = sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM policy_operations WHERE execution_profile = ? AND pending_fid IS NOT NULL",
-        )
-        .bind(&profile.name)
-        .fetch_one(&self.pool)
-        .await?;
-        if active as u64 >= profile.slots {
-            return Ok(Some(AdmissionBlock::ProfileLimit));
+        } else {
+            let pending: u64 = sqlx::query_scalar(
+                "SELECT CAST(COUNT(*) AS UNSIGNED)
+                 FROM policy_operations
+                 WHERE filesystem = ? AND pending_fid IS NOT NULL AND pending_migration_fs IS NULL",
+            )
+            .bind(dispatch.policy.filesystem.as_str())
+            .fetch_one(&self.pool)
+            .await?;
+            if pending >= self.native_hsm_outstanding_limit {
+                return Ok(Some(AdmissionBlock::NativeHsmOutstandingLimit));
+            }
         }
         Ok(None)
     }
 
-    async fn breaker_open(&self, id: u64, profile: &Profile) -> Result<bool, PolicyError> {
-        if profile.breakers.is_empty() {
-            return Ok(false);
-        }
-        let (reset_at, open) = sqlx::query_as::<_, (Option<DateTime<Utc>>, bool)>(
-            "SELECT reset_at, opened FROM policy_breakers WHERE policy_id = ?",
-        )
-        .bind(id)
-        .fetch_optional(&self.pool)
-        .await?
-        .unwrap_or_default();
-        if open {
-            return Ok(true);
-        }
-        for breaker in &profile.breakers {
-            // The native adapter currently has two definitive error classes.
-            let first = breaker.classes[0].name();
-            let second = breaker.classes.get(1).map_or(first, |class| class.name());
-            // Accepted requests that fail later are reconciliation outcomes, outside the submission streak.
-            let last_other: Option<(DateTime<Utc>, u64)> = sqlx::query_as(
-                "SELECT o.finished_at, o.id FROM policy_operations o JOIN policy_runs r ON r.id = o.run_id
-                 WHERE r.policy_id = ? AND o.finished_at IS NOT NULL AND (? IS NULL OR o.finished_at > ?)
-                 AND NOT (o.state = 'failed' AND o.accepted_at IS NOT NULL)
-                 AND (o.terminal_error_class IS NULL OR o.terminal_error_class NOT IN (?, ?))
-                 ORDER BY o.finished_at DESC, o.id DESC LIMIT 1",
-            )
-            .bind(id)
-            .bind(reset_at)
-            .bind(reset_at)
-            .bind(first)
-            .bind(second)
-            .fetch_optional(&self.pool)
-            .await?;
-            let (finished_at, operation_id) = last_other.map_or((None, 0), |(time, id)| (Some(time), id));
-            let failures = sqlx::query_scalar::<_, i64>(
-                "SELECT COUNT(*) FROM policy_operations o JOIN policy_runs r ON r.id = o.run_id
-                 WHERE r.policy_id = ? AND (? IS NULL OR o.finished_at > ?) AND o.terminal_error_class IN (?, ?)
-                 AND (? IS NULL OR (o.finished_at, o.id) > (?, ?))",
-            )
-            .bind(id)
-            .bind(reset_at)
-            .bind(reset_at)
-            .bind(first)
-            .bind(second)
-            .bind(finished_at)
-            .bind(finished_at)
-            .bind(operation_id)
-            .fetch_one(&self.pool)
-            .await?;
-            if failures as u64 >= breaker.threshold {
-                sqlx::query(
-                    "INSERT INTO policy_breakers (policy_id, reset_at, opened) VALUES (?, ?, TRUE)
-                     ON DUPLICATE KEY UPDATE opened = IF(reset_at <=> VALUES(reset_at), TRUE, opened)",
-                )
-                .bind(id)
-                .bind(reset_at)
-                .execute(&self.pool)
-                .await?;
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     async fn admit_candidate(
-        &self, dispatch: &Dispatch<'_>, candidate: &Candidate, invocation: Invocation, stats: &[Usage],
+        &self, dispatch: &Dispatch<'_>, candidate: &Candidate, invocation: Invocation, stats: &Usage,
         worker: &mut Transaction<'_, MySql>,
     ) -> Result<ControlFlow<&'static str>, PolicyError> {
         let fs = dispatch.policy.filesystem.as_str();
@@ -1045,21 +890,12 @@ impl PolicyStore {
                 .map(ControlFlow::Continue);
         }
         if let Some(migration) = &invocation.migration {
-            let mut attempts = dispatch
+            let attempts = dispatch
                 .policy
                 .budget
                 .attempts
-                .saturating_sub(usage_for_scope(stats, fs, None).attempts)
+                .saturating_sub(stats.attempts)
                 .min(u64::from(migration.retries.unwrap_or(0)) + 1);
-            for safety in &dispatch.admission.safety {
-                if safety_matches(safety, fs, invocation.kind) {
-                    attempts = attempts.min(
-                        BudgetLimits::from_safety(safety)
-                            .attempts
-                            .saturating_sub(usage_for_scope(stats, fs, Some(safety)).attempts),
-                    );
-                }
-            }
             return self
                 .admit_pool_migration(dispatch, candidate, &invocation, attempts as u32, worker)
                 .await;
@@ -1074,8 +910,8 @@ impl PolicyStore {
         let runtime = self.runtime.as_ref().expect("dispatch requires a runtime");
         Ok(sqlx::query(
             "INSERT INTO policy_operations (run_id, filesystem, fid, action, archive_id, state, generation, size,
-                 principal, execution_profile, migration_plan, paths, attempts_reserved, migration_lease_until)
-             VALUES (?, ?, ?, ?, ?, 'submitting', ?, ?, ?, ?, ?, ?, ?, ?)",
+                 principal, migration_plan, paths, attempts_reserved, migration_lease_until)
+             VALUES (?, ?, ?, ?, ?, 'submitting', ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(dispatch.run.id)
         .bind(dispatch.policy.filesystem.as_str())
@@ -1085,7 +921,6 @@ impl PolicyStore {
         .bind(Json(generation))
         .bind(generation.size)
         .bind(Json(&runtime.principal))
-        .bind(&dispatch.admission.profile.name)
         .bind(migration.as_ref().map(|migration| Json(migration.plan)))
         .bind(
             migration
@@ -1195,18 +1030,6 @@ fn elapsed_ms(run: &PolicyRun) -> u64 {
         .num_milliseconds()
         .max(0) as u64)
         .saturating_sub(run.paused_millis)
-}
-
-fn usage_for_scope(stats: &[Usage], filesystem: &str, scope: Option<&Value>) -> Usage {
-    let mut sum = Usage::default();
-    for usage in stats {
-        if scope.is_none_or(|scope| {
-            ActionKind::from_name(&usage.action).is_some_and(|kind| safety_matches(scope, filesystem, kind))
-        }) {
-            sum.add(usage);
-        }
-    }
-    sum
 }
 
 fn short_reason(reason: &str) -> String {

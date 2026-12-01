@@ -364,8 +364,7 @@ status=$(post "$management" '{"id":"qa-external","name":"Registration race","mou
 [[ $status == 201 ]] || fail "Could not register the external mount, got HTTP $status."
 wait_api managed '/api/scans?filesystem=qa-external' 'all(.[]; .state != "running")'
 jq '.metadata.name="qa-registration-race" | .spec.target.filesystem="qa-external" | del(.spec.target.directoryScope) |
-    .spec.execution.activation.mode="preview" |
-    .spec.governance={authorizationRef:"builtin-preview",approvalPolicyRef:"builtin-preview"}' \
+    .spec.execution.activation.mode="preview"' \
     "$work/read-policy.json" > "$work/race-policy.json"
 
 # Queue removal first and wait until both HTTP writes are blocked on the row.

@@ -2,7 +2,7 @@ use sqlx::{MySql, Pool};
 
 use crate::error::{Result, StoreError};
 
-const SCHEMA_VERSION: u32 = 3;
+const SCHEMA_VERSION: u32 = 4;
 
 const REQUIRED_TABLES: &[&str] = &[
     "changelog_cursor",
@@ -15,7 +15,6 @@ const REQUIRED_TABLES: &[&str] = &[
     "lustre_read_heat",
     "names",
     "policies",
-    "policy_breakers",
     "policy_configuration_lock",
     "policy_operations",
     "policy_resource_heads",

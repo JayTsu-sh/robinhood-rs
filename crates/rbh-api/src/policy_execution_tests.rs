@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 
 use crate::handlers::scoped_api_tests::{
-    archive_policy, integration_enabled, policy_test_server, resource_document, state_without_database_connection,
+    archive_policy, integration_enabled, policy_test_server, state_without_database_connection,
 };
 
 #[derive(Default)]
@@ -230,18 +230,11 @@ impl Scenario {
         fid
     }
 
-    fn resource(&self, kind: &str, spec: Value) -> Value {
-        resource_document(kind, self.filesystem.as_str(), spec)
-    }
-
     fn policy(&self, suffix: &str, action: &str) -> Value {
         let mut policy = archive_policy(self.filesystem.as_str(), &format!("{}-{suffix}", self.filesystem));
         policy["spec"]["trigger"] = json!({"type": "manual"});
         policy["spec"]["execution"]["activation"]["mode"] = "enforced".into();
         policy["spec"]["execution"]["budget"]["run"]["maxDuration"] = "5m".into();
-        policy["spec"]["execution"]["profileRef"] = self.filesystem.as_str().into();
-        policy["spec"]["governance"] =
-            json!({"authorizationRef": self.filesystem, "approvalPolicyRef": self.filesystem});
         policy["spec"]["rules"]["entries"][0]["action"] = json!({"type": action});
         policy
     }
@@ -256,6 +249,12 @@ impl Scenario {
         let response = self.server.post(&format!("/api/policies/{policy}/run")).await;
         response.assert_status(StatusCode::ACCEPTED);
         response.json::<Value>()["runId"].as_u64().unwrap()
+    }
+
+    async fn run(&self, run: u64) -> Value {
+        let response = self.server.get(&format!("/api/runs/{run}")).await;
+        response.assert_status_ok();
+        response.json()
     }
 
     async fn operations(&self, policy: u64, run: u64) -> Vec<Value> {
@@ -366,7 +365,7 @@ async fn manual_run_checks_the_requested_revision_and_reports_an_active_run() {
 }
 
 #[tokio::test]
-async fn policy_enforced_runs_check_governance_record_acceptance_and_recover_after_policy_changes() {
+async fn policy_enforced_runs_execute_directly_record_acceptance_and_recover_after_policy_changes() {
     if !integration_enabled() {
         return;
     }
@@ -375,95 +374,13 @@ async fn policy_enforced_runs_check_governance_record_acceptance_and_recover_aft
     let archive = "lustre.hsm.archive";
     let release = "lustre.hsm.release";
     let restore = "lustre.hsm.restore";
-    let actions = [archive, release, restore];
     let first = env.file(1, 128, HsmState::empty(), 0).await;
     let protected = env.file(2, 256, HsmState::NOARCHIVE, 0).await;
     let copies = HsmState::EXISTS | HsmState::ARCHIVED;
 
+    // Enforced policies run directly without pre-creating any governance resources.
     let mut policy = env.policy("archive", archive);
     policy["spec"]["rules"]["entries"][0]["action"]["params"] = json!({"archiveId": 17});
-    let profile = env.resource("ExecutionProfile", json!({
-        "concurrency": {"global": 1},
-        "retry": {"maxAttempts": 1, "backoff": "fixed", "initialDelay": "1s", "maxDelay": "1s", "retryableErrors": ["transient_io"]},
-        "workerLease": {"ttl": "1m", "renewEvery": "10s", "onLeaseLost": "stop_and_reconcile"},
-        "circuitBreaker": {"scopes": [{"domain": {"key": "policy"}, "errorClasses": ["backend_unavailable"], "evaluation": "any",
-            "conditions": [{"type": "consecutive_failures", "threshold": 1}], "onOpen": "suspend_submissions", "resetMode": "manual"}]}
-    }));
-    let mut authorization = env.resource(
-        "AuthorizationPolicy",
-        json!({
-            "defaultDecision": "deny", "statements": [{
-                "id": "workload", "decision": "allow", "actions": actions,
-                "subjects": {"serviceAccounts": ["config-operator"], "roles": ["storage-operator"]},
-                "scope": {"filesystems": [env.filesystem], "objectTypes": ["file"], "archiveIds": [17]}
-            }]
-        }),
-    );
-    let mut approval = env.resource(
-        "ApprovalPolicy",
-        json!({
-            "defaultDecision": "deny", "requirements": [{"id": "native", "actions": actions, "mode": "not_required"}],
-            "floorDefaults": {"minApprovers": 1, "approverRoles": ["approver"]}
-        }),
-    );
-    for (path, document) in [
-        ("execution-profiles", &profile),
-        ("authorization-policies", &authorization),
-        ("approval-policies", &approval),
-    ] {
-        server
-            .post(&format!("/api/{path}"))
-            .json(document)
-            .await
-            .assert_status(StatusCode::CREATED);
-    }
-    let rejected = server.post("/api/policies").json(&policy).await;
-    rejected.assert_status_bad_request();
-    assert!(
-        rejected.json::<Value>()["error"]
-            .as_str()
-            .unwrap()
-            .contains("SystemSafetyPolicy")
-    );
-
-    let mut safety = env.resource(
-        "SystemSafetyPolicy",
-        json!({
-            "scope": {"filesystems": [env.filesystem]}, "limits": {"maxUnknownOutstanding": 1},
-            "effectRules": [{"effect": "data_copy", "minimumApproval": "human", "allowAutoBreakerReset": false}]
-        }),
-    );
-    server
-        .post("/api/system-safety-policies")
-        .json(&safety)
-        .await
-        .assert_status(StatusCode::CREATED);
-    let rejected = server.post("/api/policies").json(&policy).await;
-    rejected.assert_status_bad_request();
-    assert!(
-        rejected.json::<Value>()["error"]
-            .as_str()
-            .unwrap()
-            .contains("human approval")
-    );
-    safety["spec"]["effectRules"][0]["minimumApproval"] = "none".into();
-    let safety_url = format!("/api/system-safety-policies/{}", env.filesystem);
-    server.put(&safety_url).json(&safety).await.assert_status_ok();
-    let rejected = server.post("/api/policies").json(&policy).await;
-    rejected.assert_status_bad_request();
-    assert!(
-        rejected.json::<Value>()["error"]
-            .as_str()
-            .unwrap()
-            .contains("AuthorizationPolicy")
-    );
-    authorization["spec"]["statements"][0]["subjects"]["serviceAccounts"] = json!(["hsm-controller"]);
-    server
-        .put(&format!("/api/authorization-policies/{}", env.filesystem))
-        .json(&authorization)
-        .await
-        .assert_status_ok();
-
     let id = env.create(&policy).await;
     let base = format!("/api/policies/{id}");
     let preview = server.post(&format!("{base}/preview")).await;
@@ -477,7 +394,8 @@ async fn policy_enforced_runs_check_governance_record_acceptance_and_recover_aft
     assert_eq!(operations[0]["state"], "submitted");
     assert!(operations[0]["acceptedAt"].is_string());
     assert_eq!(operations[0]["principal"]["serviceAccount"], "hsm-controller");
-    assert_eq!(operations[1]["reason"], "system_safety_outstanding_limit");
+    assert_eq!(operations[1]["state"], "deferred");
+    assert_eq!(operations[1]["reason"], "hsm_state_ineligible");
     assert_eq!(env.submitted(), vec![(first, ActionKind::Archive, 17)]);
 
     // A stalled read of a previously accepted request must leave the worker
@@ -516,29 +434,12 @@ async fn policy_enforced_runs_check_governance_record_acceptance_and_recover_aft
     assert_eq!(env.operations(id, run).await[0]["state"], "submitted");
     env.hsm.resume_observation.notify_one();
 
-    safety["spec"]["limits"]["maxUnknownOutstanding"] = 2.into();
-    server.put(&safety_url).json(&safety).await.assert_status_ok();
-    let limited = env.queue(id).await;
-    env.reconcile_until(&env.stores, async || env.operations(id, limited).await.len() == 2)
-        .await;
-    assert!(
-        env.operations(id, limited)
-            .await
-            .iter()
-            .all(|row| row["reason"] == "profile_concurrency_limit")
-    );
-    assert_eq!(env.submitted().len(), 1);
     let mut one_shot = policy.clone();
     one_shot["metadata"]["name"] = format!("{}-one-shot", env.filesystem).into();
     one_shot["spec"]["mode"] = "one_shot".into();
     one_shot["spec"]["rules"]["entries"][0]["match"] = json!({"field": "object.size", "op": "eq", "value": 256});
     let once = env.create(&one_shot).await;
     let once_run = env.queue(once).await;
-    env.tick().await;
-    let once_url = format!("/api/policies/{once}/runs");
-    let once_status = server.get(&once_url).await.json::<Vec<Value>>();
-    assert_eq!(once_status[0]["state"], "running");
-    assert_eq!(once_status[0]["reason"], "profile_concurrency_limit");
     let queued = env.queue(id).await;
     policy["spec"]["enabled"] = false.into();
     server
@@ -547,7 +448,6 @@ async fn policy_enforced_runs_check_governance_record_acceptance_and_recover_aft
         .await
         .assert_status(StatusCode::NO_CONTENT);
     server.post(&format!("{base}/run")).await.assert_status_bad_request();
-    server.delete(&base).await.assert_status(StatusCode::NO_CONTENT);
     assert_eq!(env.operations(id, run).await[0]["state"], "submitted");
 
     let fresh = open_policy_store(&env.entries, env.hsm.clone());
@@ -556,6 +456,7 @@ async fn policy_enforced_runs_check_governance_record_acceptance_and_recover_aft
         archive_id: 17,
         ..Default::default()
     };
+    let once_url = format!("/api/policies/{once}/runs");
     env.reconcile_until(&fresh, async || {
         let runs = server.get(&once_url).await.json::<Vec<Value>>();
         runs[0]["state"] == "finished"
@@ -565,13 +466,6 @@ async fn policy_enforced_runs_check_governance_record_acceptance_and_recover_aft
         env.operations(once, once_run).await[0]["reason"],
         "hsm_state_ineligible"
     );
-    safety["spec"]["limits"]["maxUnknownOutstanding"] = 3.into();
-    server.put(&safety_url).json(&safety).await.assert_status_ok();
-    assert_eq!(
-        env.queue(once).await,
-        once_run,
-        "a safety revision must not repeat a finished one-shot"
-    );
     let once_policy: Value = server.get(&format!("/api/policies/{once}")).await.json();
     let revision = once_policy["revisionExact"].as_str().unwrap();
     let repeated = server
@@ -580,14 +474,19 @@ async fn policy_enforced_runs_check_governance_record_acceptance_and_recover_aft
         .await;
     repeated.assert_status(StatusCode::CONFLICT);
     assert_eq!(repeated.json::<Value>()["existingRunIdExact"], once_run.to_string());
+    env.reconcile_until(&fresh, async || {
+        env.operations(id, run).await[0]["state"] == "completed"
+    })
+    .await;
     let completed = &env.operations(id, run).await[0];
     assert_eq!(completed["state"], "completed");
     assert_eq!(completed["revision"], 1);
-    let runs = server.get(&format!("{base}/runs")).await.json::<Vec<Value>>();
-    assert_eq!(
-        runs.iter().find(|row| row["id"] == queued).unwrap()["state"],
-        "cancelled"
-    );
+    env.reconcile_until(&fresh, async || {
+        let runs = server.get(&format!("{base}/runs")).await.json::<Vec<Value>>();
+        runs.iter().find(|row| row["id"] == queued).unwrap()["state"] == "cancelled"
+    })
+    .await;
+    server.delete(&base).await.assert_status(StatusCode::NO_CONTENT);
     assert_eq!(env.submitted().len(), 1);
 
     // A periodic preview can be processed after rebuilding the store, with no native submit.
@@ -606,50 +505,7 @@ async fn policy_enforced_runs_check_governance_record_acceptance_and_recover_aft
     assert_eq!(runs[0]["candidateCount"], 2);
     assert_eq!(env.submitted().len(), 1);
 
-    // Let an older manual preview take the worker's first slot, leaving
-    // the periodic one-shot queued when its safety bindings change.
-    preview_only["metadata"]["name"] = format!("{}-queued-preview", env.filesystem).into();
-    let queued_preview = env.create(&preview_only).await;
-    let mut earlier = preview_only.clone();
-    earlier["metadata"]["name"] = format!("{}-earlier-preview", env.filesystem).into();
-    earlier["spec"]["trigger"] = json!({"type": "manual"});
-    let earlier = env.create(&earlier).await;
-    env.queue(earlier).await;
-    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    env.tick().await;
-    let queued_url = format!("/api/policies/{queued_preview}/runs");
-    let runs = server.get(&queued_url).await.json::<Vec<Value>>();
-    assert_eq!(runs[0]["state"], "queued");
-    safety["spec"]["limits"]["maxUnknownOutstanding"] = 4.into();
-    server.put(&safety_url).json(&safety).await.assert_status_ok();
-    env.tick().await;
-    env.tick().await;
-    let runs = server.get(&queued_url).await.json::<Vec<Value>>();
-    assert_eq!(
-        runs.len(),
-        2,
-        "a queued automatic one-shot must follow the new safety revision"
-    );
-    assert_eq!(runs[0]["state"], "cancelled");
-    assert_eq!(runs[1]["state"], "previewed");
-
-    // Denying approval explicitly prevents a previously valid unattended policy
-    // from being enabled against the newly bound revision.
-    approval["spec"]["requirements"][0]["mode"] = "deny".into();
-    let approval_url = format!("/api/approval-policies/{}", env.filesystem);
-    server.put(&approval_url).json(&approval).await.assert_status_ok();
     let release_policy = env.policy("release", release);
-    let rejected = server.post("/api/policies").json(&release_policy).await;
-    rejected.assert_status_bad_request();
-    assert!(
-        rejected.json::<Value>()["error"]
-            .as_str()
-            .unwrap()
-            .contains("ApprovalPolicy")
-    );
-    approval["spec"]["requirements"][0]["mode"] = "not_required".into();
-    server.put(&approval_url).json(&approval).await.assert_status_ok();
-
     let release_id = env.create(&release_policy).await;
     let mut restore_policy = env.policy("restore", restore);
     restore_policy["spec"]["rules"]["entries"][0]["match"] = json!({"field": "object.size", "op": "eq", "value": 128});
@@ -726,22 +582,6 @@ async fn policy_enforced_runs_check_governance_record_acceptance_and_recover_aft
     reopened.process_policy_queue(&env.entries).await.unwrap();
     assert_eq!(env.operations(release_id, failed_run).await[0]["state"], "failed");
     let call_count = env.submitted().len();
-    let blocked_run = env.queue(release_id).await;
-    reopened.process_policy_queue(&env.entries).await.unwrap();
-    let runs = server
-        .get(&format!("/api/policies/{release_id}/runs"))
-        .await
-        .json::<Vec<Value>>();
-    assert_eq!(
-        runs.iter().find(|row| row["id"] == blocked_run).unwrap()["reason"],
-        "policy_circuit_breaker_open"
-    );
-    server
-        .post(&format!("/api/policies/{release_id}/breaker/reset"))
-        .await
-        .assert_status(StatusCode::NO_CONTENT);
-
-    assert_eq!(env.submitted().len(), call_count);
 
     let unauthenticated = TestServer::new(crate::router({
         let mut state = state_without_database_connection();
@@ -764,7 +604,7 @@ async fn policy_enforced_runs_check_governance_record_acceptance_and_recover_aft
             .contains(HsmState::NOARCHIVE)
     );
 
-    // Rebind while the final live lookup is blocked. Another scope can
+    // Edit while the final live lookup is blocked. Another scope can
     // preview and the old revision cannot reserve or submit the FID.
     env.hsm.reject_request.store(false, Ordering::SeqCst);
     let racing = env.file(3, 512, HsmState::empty(), 0).await;
@@ -804,13 +644,17 @@ async fn policy_enforced_runs_check_governance_record_acceptance_and_recover_aft
             .any(|run| run["id"] == other_run && run["state"] == "previewed")
     })
     .await;
-    safety["spec"]["limits"]["maxUnknownOutstanding"] = 5.into();
-    tokio::time::timeout(Duration::from_secs(3), server.put(&safety_url).json(&safety))
-        .await
-        .expect("policy update waited for the Lustre read")
-        .assert_status_ok();
+    racing_policy["metadata"]["description"] = "revised during live lookup".into();
+    tokio::time::timeout(
+        Duration::from_secs(3),
+        server.put(&format!("/api/policies/{racing_id}")).json(&racing_policy),
+    )
+    .await
+    .expect("policy update waited for the Lustre read")
+    .assert_status(StatusCode::NO_CONTENT);
     env.hsm.resume_observation.notify_one();
     running.await.unwrap().unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     env.reconcile_until(&env.stores, async || {
         env.submitted().last() == Some(&(racing, ActionKind::Archive, 17))
     })
@@ -1100,4 +944,94 @@ async fn policy_enforced_runs_check_governance_record_acceptance_and_recover_aft
         env.operations(confirming_id, confirming_run).await[0]["state"],
         "completed"
     );
+}
+
+#[tokio::test]
+async fn native_hsm_outstanding_limit_blocks_subsequent_runs_until_pending_operations_finish() {
+    if !integration_enabled() {
+        return;
+    }
+    let mut env = Scenario::setup().await;
+    env.stores = env.stores.with_native_hsm_outstanding_limit(1);
+    let mut state = state_without_database_connection();
+    state.entry_store = env.entries.clone();
+    state.policy_store = env.stores.clone();
+    env.server = policy_test_server(state);
+
+    let first = env.file(101, 1024, HsmState::empty(), 0).await;
+    let second = env.file(102, 1024, HsmState::empty(), 0).await;
+
+    let mut policy = env.policy("hsm-cap", "lustre.hsm.archive");
+    policy["spec"]["execution"]["budget"]["run"]["maxOperations"] = json!(1);
+    let policy_id = env.create(&policy).await;
+
+    // Run 1 submits one archive operation and finishes dispatch while the HSM
+    // request remains durably pending in `policy_operations`.
+    let run1 = env.queue(policy_id).await;
+    env.reconcile_until(&env.stores, async || env.run(run1).await["state"] == "finished")
+        .await;
+    let ops1 = env.operations(policy_id, run1).await;
+    assert_eq!(ops1.len(), 1);
+    assert_eq!(ops1[0]["state"], "submitted");
+
+    // Run 2 sees both eligible files, but the durable outstanding limit (1)
+    // blocks admitting another native HSM operation across runs.
+    let run2 = env.queue(policy_id).await;
+    env.reconcile_until(&env.stores, async || env.run(run2).await["state"] == "finished")
+        .await;
+    let ops2 = env.operations(policy_id, run2).await;
+    assert_eq!(ops2.len(), 2);
+    assert!(
+        ops2.iter()
+            .all(|op| op["state"] == "deferred" && op["reason"] == "filesystem_hsm_outstanding_limit")
+    );
+    assert_eq!(env.hsm.submitted.lock().unwrap().len(), 1);
+
+    // Once the first pending HSM operation completes and reconciles, Run 3
+    // admits and submits the second file.
+    env.hsm.files.lock().unwrap().get_mut(&first).unwrap().state = HsmUserStateInfo {
+        states: HsmState::EXISTS | HsmState::ARCHIVED,
+        archive_id: 17,
+        ..Default::default()
+    };
+    env.reconcile_until(&env.stores, async || {
+        env.operations(policy_id, run1).await[0]["state"] == "completed"
+    })
+    .await;
+
+    let run3 = env.queue(policy_id).await;
+    env.reconcile_until(&env.stores, async || env.run(run3).await["state"] == "finished")
+        .await;
+    let ops3 = env.operations(policy_id, run3).await;
+    assert!(ops3.iter().any(|op| op["state"] == "submitted"));
+    assert_eq!(env.hsm.submitted.lock().unwrap().len(), 2);
+    assert_eq!(env.hsm.submitted.lock().unwrap()[1].0, second);
+}
+
+#[tokio::test]
+async fn repeated_periodic_failures_evaluate_failure_pause_per_run_without_cross_run_breaker() {
+    if !integration_enabled() {
+        return;
+    }
+    let env = Scenario::setup().await;
+    let _file = env.file(201, 1024, HsmState::empty(), 0).await;
+    env.hsm.reject_request.store(true, Ordering::SeqCst);
+
+    let mut policy = env.policy("per-run-fail", "lustre.hsm.archive");
+    policy["spec"]["execution"]["budget"]["run"]["maxOperations"] = json!(1);
+    policy["spec"]["execution"]["failurePause"] = json!({"percent": 100, "minFailures": 2});
+    let policy_id = env.create(&policy).await;
+
+    // Each short run fails 1 operation (below minFailures = 2). Because failure
+    // protection is per-run only (no cross-run circuit breaker), consecutive
+    // runs continue to execute and finish without pausing.
+    for expected_submits in 1..=3 {
+        let run_id = env.queue(policy_id).await;
+        env.reconcile_until(&env.stores, async || env.run(run_id).await["state"] == "finished")
+            .await;
+        let ops = env.operations(policy_id, run_id).await;
+        assert_eq!(ops.len(), 1);
+        assert_eq!(ops[0]["state"], "failed");
+        assert_eq!(env.hsm.submitted.lock().unwrap().len(), expected_submits);
+    }
 }

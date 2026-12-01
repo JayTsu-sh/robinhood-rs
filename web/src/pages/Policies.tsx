@@ -102,7 +102,7 @@ export default function Policies() {
         ['已保存策略', scopedRows.length],
         ['已启用策略', scopedRows.filter(({ enabled }) => enabled).length],
         ...(filesystem ? [] : [['本地草稿', drafts.length] satisfies [string, number]]),
-        ['全局活动执行', stats ? stats.queued + stats.running + stats.paused + stats.awaitingApproval : '—'],
+        ['全局活动执行', stats ? stats.queued + stats.running + stats.paused : '—'],
         ['近 24 小时全局完成对象', stats?.completedLastDay ?? '—'],
       ]} />
       <div className="console-table">

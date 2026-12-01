@@ -298,7 +298,7 @@ CREATE TABLE `policy_runs` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `policy_id` bigint unsigned NOT NULL,
   `revision` bigint unsigned NOT NULL,
-  `state` enum('queued','running','previewed','finished','deferred','cancelled','paused','awaiting_approval') NOT NULL DEFAULT 'queued',
+  `state` enum('queued','running','previewed','finished','deferred','cancelled','paused') NOT NULL DEFAULT 'queued',
   `reason` varchar(255) DEFAULT NULL,
   `candidate_count` bigint unsigned DEFAULT NULL,
   `estimated_bytes` bigint unsigned DEFAULT NULL,
@@ -306,7 +306,6 @@ CREATE TABLE `policy_runs` (
   `cursor_value` bigint DEFAULT NULL,
   `paused_millis` bigint unsigned NOT NULL DEFAULT 0,
   `requested_by` varchar(255) DEFAULT NULL,
-  `approved_by` varchar(255) DEFAULT NULL,
   `created_at` datetime(6) NOT NULL DEFAULT current_timestamp(6),
   `started_at` datetime(6) DEFAULT NULL,
   `updated_at` datetime(6) NOT NULL DEFAULT current_timestamp(6) ON UPDATE current_timestamp(6),
@@ -330,7 +329,6 @@ CREATE TABLE `policy_operations` (
   `archive_id` int unsigned NOT NULL DEFAULT 0,
   `state` enum('submitting','submitted','unknown','completed','failed','deferred') NOT NULL,
   `reason` varchar(255) DEFAULT NULL,
-  `execution_profile` varchar(253) DEFAULT NULL,
   `terminal_error_class` varchar(32) DEFAULT NULL,
   `finished_at` datetime(6) DEFAULT NULL,
   `completion_evidence` JSON DEFAULT NULL,
@@ -352,7 +350,6 @@ CREATE TABLE `policy_operations` (
   UNIQUE KEY `filesystem` (`filesystem`,`pending_fid`),
   KEY `idx_policy_migration_fs` (`pending_migration_fs`),
   KEY `idx_policy_operations_pending` (`pending_fid`,`checked_at`,`id`),
-  KEY `idx_policy_profile_pending` (`execution_profile`,`pending_fid`),
   KEY `idx_policy_operations_run_id` (`run_id`,`id`),
   KEY `idx_policy_operations_run_state_id` (`run_id`,`state`,`id`),
   CONSTRAINT `policy_operations_ibfk_1` FOREIGN KEY (`run_id`) REFERENCES `policy_runs` (`id`)
@@ -361,21 +358,12 @@ CREATE TABLE `policy_operations` (
 CREATE TABLE `policy_run_controls` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `run_id` bigint unsigned NOT NULL,
-  `action` enum('pause','resume','cancel','approve') NOT NULL,
+  `action` enum('pause','resume','cancel') NOT NULL,
   `actor` varchar(255) NOT NULL,
   `occurred_at` datetime(6) NOT NULL DEFAULT current_timestamp(6),
   PRIMARY KEY (`id`),
   KEY `idx_run_controls_run` (`run_id`,`id`),
   CONSTRAINT `fk_run_controls_run` FOREIGN KEY (`run_id`) REFERENCES `policy_runs` (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
-
-CREATE TABLE `policy_breakers` (
-  `policy_id` bigint unsigned NOT NULL,
-  `opened` tinyint(1) NOT NULL DEFAULT 0,
-  `reset_by` varchar(255) DEFAULT NULL,
-  `reset_at` datetime(6) DEFAULT NULL,
-  PRIMARY KEY (`policy_id`),
-  CONSTRAINT `policy_breakers_ibfk_1` FOREIGN KEY (`policy_id`) REFERENCES `policies` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
 
 INSERT INTO policy_configuration_lock (id) VALUES (1);
@@ -387,4 +375,4 @@ CREATE TABLE rbh_schema (
   id tinyint unsigned NOT NULL PRIMARY KEY CHECK (id = 1),
   version int unsigned NOT NULL
 ) ENGINE=InnoDB;
-INSERT INTO rbh_schema (id, version) VALUES (1, 3);
+INSERT INTO rbh_schema (id, version) VALUES (1, 4);
