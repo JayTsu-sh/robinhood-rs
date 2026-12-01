@@ -82,7 +82,7 @@ function resourceColumns(
             key: 'remove',
             title: '移除',
             danger: true,
-            node: <Button type="link" size="small" danger className="lustre-table-button"
+            node: <Button type="link" size="small" danger className="lustre-table-button lustre-removal-button"
               onClick={() => selectRemoval(registration)}>移除</Button>,
           });
           if (mountStatus !== 'mounted' && registration.lastMountError && !registration.removePending) {

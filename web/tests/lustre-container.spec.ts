@@ -47,7 +47,7 @@ test('creates and manages a real Lustre mount through the GUI', { tag: '@daemon'
   const detail = drawerTitle(page, created.name);
   await expect(detail).toBeVisible();
   await expect(detail.getByRole('button', { name: '卸载并移除', exact: true })).toHaveCount(0);
-  await expect(row.getByRole('button', { name: '移除', exact: true })).toBeVisible();
+  await expect(row.getByRole('button', { name: '移除', exact: true })).toHaveCSS('color', 'rgb(206, 17, 38)');
   await expect.poll(async () => {
     const collections = await (await request.get('/api/filesystems')).json();
     return collections.find((item: { id: string }) => item.id === created.id)?.tieringAvailable;

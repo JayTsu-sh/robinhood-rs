@@ -149,7 +149,7 @@ test('shows a restored mount and shares managed removal between the list and det
   await expect(row.getByRole('button', { name: '编辑名称', exact: true })).toBeVisible();
   const removeButton = row.getByRole('button', { name: '移除', exact: true });
   await expect(removeButton).toBeVisible();
-  await expect(removeButton).toHaveClass(/ant-btn-dangerous/);
+  await expect(removeButton).toHaveCSS('color', 'rgb(206, 17, 38)');
   await removeButton.click();
   const dialog = page.getByRole('dialog', { name: label });
   await expect(dialog).toContainText(name);
