@@ -1,17 +1,37 @@
-/*
- * 分层策略页（M1 样板页）样式。
+/**
+ * 分层策略页样式。
  *
  * 只保留本页独有的规则；白卡、表卡与无卡片列表面板的契约在 styles/page.css，
  * 随外壳加载供多页共用。
  */
 
-/* ---------------- 表格工具栏内的搜索框 ---------------- */
+/* ---------------- 表格工具栏 ---------------- */
+/* 右组控件合并成一个可换行节点：运行状态 → 搜索 → 查询 → 刷新。 */
+.rbh-policies-tools {
+  justify-content: flex-end;
+}
+
 .rbh-policies-search {
   width: 260px;
   max-width: 100%;
 }
 
-/* ---------------- 窄屏 ---------------- */
+/* ---------------- 窄屏：左右两组上下堆叠 ---------------- */
+@media (max-width: 768px) {
+  .rbh-table-panel .ant-pro-table-list-toolbar-container {
+    flex-wrap: wrap;
+  }
+
+  .rbh-table-panel .ant-pro-table-list-toolbar-right {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+  }
+
+  .rbh-policies-tools {
+    justify-content: flex-start;
+  }
+}
+
 @media (max-width: 575px) {
   .rbh-policies-search {
     width: 100%;
