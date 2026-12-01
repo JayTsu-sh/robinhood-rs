@@ -846,9 +846,10 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
   await expect(high.locator('.rbh-capacity-segment-available')).toHaveCount(1);
   await expect(high.locator('.rbh-capacity-segment-unavailable')).toHaveCount(0);
   // 容量列宽 >= 400：390 视口下在抽屉内横向滚动，而不是压缩列。
+  // 列宽按亚像素分配（CI 实测 399.99997），取整后再比较，避免浮点尾数造成偶发失败。
   const ostCapacityBox = await ostTable.getByRole('columnheader', { name: '容量使用' }).boundingBox();
   expect(ostCapacityBox).not.toBeNull();
-  expect(ostCapacityBox!.width).toBeGreaterThanOrEqual(400);
+  expect(Math.round(ostCapacityBox!.width)).toBeGreaterThanOrEqual(400);
   // 390 视口：antd Table 自身横向滚动，容量列宽保持 400。
   const ostScroller = ostTable.locator('.ant-table-wrapper');
   expect(await ostScroller.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);

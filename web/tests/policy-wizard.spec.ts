@@ -1,9 +1,33 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Capacity, FilesystemResource } from '../src/services/tiering';
 import { drawerTitle, pageTitle } from './page-title';
 
+/**
+ * 等元素连续两帧位置不再变化（最多约 1s）。抽屉/下拉的过渡未结束时打开浮层，
+ * 浮层会按触发器的中间帧对齐，CI 上偶发落到卡片背后导致点击被遮挡。
+ */
+async function settle(locator: Locator) {
+  await locator.evaluate((el) => new Promise<void>((resolve) => {
+    let lastX = Number.NaN;
+    let stable = 0;
+    let frames = 0;
+    const tick = () => {
+      const { x } = el.getBoundingClientRect();
+      stable = Math.abs(x - lastX) < 0.5 ? stable + 1 : 0;
+      lastX = x;
+      frames += 1;
+      if (stable >= 2 || frames >= 60) resolve();
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }));
+}
+
 async function select(page: Page, label: string, option: string) {
+  // 上一个下拉的关闭动画未结束时再打开下一个，两个浮层会互相干扰。
+  await expect(page.locator('.ant-select-dropdown:visible')).toHaveCount(0);
   const control = page.getByLabel(label, { exact: false }).and(page.getByRole('combobox'));
+  await settle(control);
   await control.press('ArrowDown');
   const list = page.locator(`[id="${await control.getAttribute('aria-controls')}"]`);
   const escaped = option.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
