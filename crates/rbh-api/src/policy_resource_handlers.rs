@@ -64,10 +64,10 @@ async fn create_resource(
     State(state): State<AppState>, Extension(kind): Extension<ResourceKind>,
     Extension(writers): Extension<PolicyWriters>, headers: HeaderMap, Json(document): Json<Value>,
 ) -> Result<(StatusCode, Json<ResourceRevision>), ApiError> {
-    let actor = writers.authorize(&headers)?;
+    writers.authorize(&headers)?;
     Ok((
         StatusCode::CREATED,
-        Json(state.policy_store.save_resource(kind, None, document, actor).await?),
+        Json(state.policy_store.save_resource(kind, None, document).await?),
     ))
 }
 
@@ -75,12 +75,9 @@ async fn update_resource(
     State(state): State<AppState>, Extension(kind): Extension<ResourceKind>, Path(name): Path<String>,
     Extension(writers): Extension<PolicyWriters>, headers: HeaderMap, Json(document): Json<Value>,
 ) -> Result<Json<ResourceRevision>, ApiError> {
-    let actor = writers.authorize(&headers)?;
+    writers.authorize(&headers)?;
     Ok(Json(
-        state
-            .policy_store
-            .save_resource(kind, Some(&name), document, actor)
-            .await?,
+        state.policy_store.save_resource(kind, Some(&name), document).await?,
     ))
 }
 
@@ -88,8 +85,8 @@ async fn delete_resource(
     State(state): State<AppState>, Extension(kind): Extension<ResourceKind>, Path(name): Path<String>,
     Extension(writers): Extension<PolicyWriters>, headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let actor = writers.authorize(&headers)?;
-    state.policy_store.delete_resource(kind, &name, actor).await?;
+    writers.authorize(&headers)?;
+    state.policy_store.delete_resource(kind, &name).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

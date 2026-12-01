@@ -35,6 +35,14 @@ type PoolJobHandle = tokio::task::JoinHandle<Result<(), PolicyError>>;
 /// new native HSM submissions are deferred.
 pub const DEFAULT_NATIVE_HSM_OUTSTANDING_LIMIT: u64 = 64;
 
+/// Broadcast notification emitted after a policy or policy-run state transition commits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PolicyUpdate {
+    Policy(u64),
+    Run(u64),
+    Resync,
+}
+
 /// MariaDB-backed action policy store.
 #[derive(Clone)]
 pub struct PolicyStore {
@@ -50,6 +58,7 @@ pub struct PolicyStore {
     native_submissions: Arc<tokio::sync::Mutex<BTreeMap<u64, policy_execution::NativeSubmissionJob>>>,
     pool_preflights: policy_execution::Preflights<policy_execution::PoolPreflight>,
     native_preflights: policy_execution::Preflights<policy_execution::NativePreflight>,
+    updates: tokio::sync::broadcast::Sender<PolicyUpdate>,
 }
 
 #[derive(Debug, serde::Serialize, sqlx::FromRow)]
@@ -61,7 +70,6 @@ pub struct PolicyRevision {
     pub revision_exact: String,
     pub definition: Json<serde_json::Value>,
     pub resource_bindings: Option<Json<Vec<ResourceBinding>>>,
-    pub modified_by: Option<String>,
     #[sqlx(skip)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub latest_run: Option<LatestRun>,
@@ -96,7 +104,7 @@ impl SavedPolicy {
     }
 }
 
-const POLICY_REVISION_FIELDS: &str = "r.policy_id AS id, r.revision, r.definition, r.resource_bindings, r.modified_by,
+const POLICY_REVISION_FIELDS: &str = "r.policy_id AS id, r.revision, r.definition, r.resource_bindings,
     CAST(r.policy_id AS CHAR) AS id_exact, CAST(r.revision AS CHAR) AS revision_exact";
 
 const POLICY_HEAD_REVISION: &str = "SELECT revision FROM policies WHERE id = ? AND name IS NOT NULL";
@@ -127,7 +135,16 @@ impl PolicyStore {
             native_submissions: Arc::default(),
             pool_preflights: policy_execution::Preflights::default(),
             native_preflights: policy_execution::Preflights::default(),
+            updates: tokio::sync::broadcast::channel(128).0,
         }
+    }
+
+    pub fn subscribe_updates(&self) -> tokio::sync::broadcast::Receiver<PolicyUpdate> {
+        self.updates.subscribe()
+    }
+
+    pub fn notify_update(&self, update: PolicyUpdate) {
+        let _ = self.updates.send(update);
     }
 
     pub fn with_execution_runtime(mut self, runtime: policy::execution::Runtime) -> Self {
@@ -220,7 +237,7 @@ impl PolicyStore {
 
     #[tracing::instrument(skip(self, entries, document))]
     pub async fn save_policy(
-        &self, entries: &EntryStore, write: PolicyWrite, document: &serde_json::Value, actor: &str,
+        &self, entries: &EntryStore, write: PolicyWrite, document: &serde_json::Value,
     ) -> Result<SavedPolicy, PolicyError> {
         let input = policy::parse(document)?;
         // Report stale edits before probing resources; check again under the write lock.
@@ -237,7 +254,7 @@ impl PolicyStore {
         }
         if let PolicyWrite::Update { id, expected_revision } = write
             && document["spec"]["enabled"] == false
-            && let Some(saved) = self.deactivate_policy(id, expected_revision, document, actor).await?
+            && let Some(saved) = self.deactivate_policy(id, expected_revision, document).await?
         {
             return Ok(saved);
         }
@@ -344,15 +361,16 @@ impl PolicyStore {
             .last_insert_id();
             (id, 1)
         };
-        record_policy_revision(&mut tx, id, bindings, actor).await?;
+        record_policy_revision(&mut tx, id, bindings).await?;
         tx.commit().await?;
+        self.notify_update(PolicyUpdate::Policy(id));
         Ok(SavedPolicy::new(id, revision))
     }
 
     // Stopping dispatch must work even if the resources used by the current
     // policy have become unavailable. Edits still go through full validation.
     async fn deactivate_policy(
-        &self, id: u64, expected_revision: Option<u64>, document: &serde_json::Value, actor: &str,
+        &self, id: u64, expected_revision: Option<u64>, document: &serde_json::Value,
     ) -> Result<Option<SavedPolicy>, PolicyError> {
         let mut tx = self.lock_configuration().await?;
         let row: PolicyRevision = sqlx::query_as(&format!(
@@ -385,10 +403,10 @@ impl PolicyStore {
             &mut tx,
             id,
             row.resource_bindings.map(|bindings| bindings.0).unwrap_or_default(),
-            actor,
         )
         .await?;
         tx.commit().await?;
+        self.notify_update(PolicyUpdate::Policy(id));
         Ok(Some(SavedPolicy::new(id, revision + 1)))
     }
 
@@ -475,6 +493,7 @@ impl PolicyStore {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        self.notify_update(PolicyUpdate::Policy(id));
         Ok(())
     }
 
@@ -558,14 +577,13 @@ impl PolicyStore {
 }
 
 async fn record_policy_revision(
-    tx: &mut Transaction<'_, MySql>, id: u64, bindings: Vec<ResourceBinding>, actor: &str,
+    tx: &mut Transaction<'_, MySql>, id: u64, bindings: Vec<ResourceBinding>,
 ) -> Result<(), PolicyError> {
     sqlx::query(
-        "INSERT INTO policy_revisions (policy_id, revision, definition, resource_bindings, modified_by)
-         SELECT id, revision, definition, ?, ? FROM policies WHERE id = ?",
+        "INSERT INTO policy_revisions (policy_id, revision, definition, resource_bindings)
+         SELECT id, revision, definition, ? FROM policies WHERE id = ?",
     )
     .bind(Json(bindings))
-    .bind(actor)
     .bind(id)
     .execute(&mut **tx)
     .await?;

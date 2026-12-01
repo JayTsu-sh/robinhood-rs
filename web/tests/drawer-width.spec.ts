@@ -1,5 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { drawerTitle } from './page-title';
+import { installMockEventSource } from './resource-events';
+
+// 策略列表/详情抽屉订阅 /api/policies/events：静态服务没有该端点，统一用可控桩替代。
+test.beforeEach(async ({ page }) => { await installMockEventSource(page); });
 
 type Viewport = { width: number; height: number };
 
@@ -73,7 +77,7 @@ async function expectDrawerWidth(page: Page, design: number) {
 const run = {
   idExact: '77', policyIdExact: '42', revisionExact: '3', policyName: '执行时的策略',
   state: 'finished', reason: null, candidateCount: 0, estimatedBytesExact: '0',
-  requestedBy: 'operator', createdAt: '2026-11-28T06:15:00Z', startedAt: null,
+  triggerSource: 'manual', createdAt: '2026-11-28T06:15:00Z', startedAt: null,
   activationMode: 'enforced', policyMode: 'continuous', hasPendingOperations: false,
   operationResults: { matchedCount: 0, pendingCount: 0, completedLogicalBytes: '0', byState: {} },
 };

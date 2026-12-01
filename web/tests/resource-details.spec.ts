@@ -985,7 +985,7 @@ test('detail routes reuse the list instance and refresh lists exactly once on cl
   await mockClusters(page);
   const probeRun = {
     idExact: '7', policyIdExact: '42', revisionExact: '3', policyName: '探测策略',
-    state: 'finished', reason: null, candidateCount: 0, estimatedBytesExact: '0', requestedBy: 'operator',
+    state: 'finished', reason: null, candidateCount: 0, estimatedBytesExact: '0', triggerSource: 'manual',
     createdAt: '2026-11-28T06:15:00Z', startedAt: null, finishedAt: null,
     activationMode: 'enforced', policyMode: 'continuous', hasPendingOperations: false,
     operationResults: { matchedCount: 0, pendingCount: 0, completedLogicalBytes: '0', byState: {} },

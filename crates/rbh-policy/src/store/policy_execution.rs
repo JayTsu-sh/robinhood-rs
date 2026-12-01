@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{MySql, MySqlExecutor, QueryBuilder, Transaction, types::Json};
 
-use super::{ACTIVE_RUN_STATES, PolicyStore};
+use super::{ACTIVE_RUN_STATES, PolicyStore, PolicyUpdate};
 use crate::{
     PolicyError,
     policy::{
@@ -35,7 +35,7 @@ use crate::{
 
 const BATCH_SIZE: usize = 64;
 const RUN_FIELDS: &str =
-    "id, policy_id, revision, state, reason, candidate_count, estimated_bytes, requested_by, created_at, started_at,
+    "id, policy_id, revision, state, reason, candidate_count, estimated_bytes, trigger_source, created_at, started_at,
      heat_deferred_by_reason, directory_scope, paused_millis,
      CASE WHEN state IN ('previewed','finished','deferred','cancelled') THEN updated_at END AS finished_at";
 const OPERATION_FIELDS: &str =
@@ -53,7 +53,7 @@ pub struct PolicyRun {
     pub reason: Option<String>,
     pub candidate_count: Option<u64>,
     pub estimated_bytes: Option<u64>,
-    pub requested_by: Option<String>,
+    pub trigger_source: String,
     pub created_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
@@ -188,9 +188,7 @@ impl PolicyStore {
     }
 
     #[tracing::instrument(skip(self))]
-    pub async fn request_policy_run(
-        &self, id: u64, actor: &str, expected_revision: Option<u64>,
-    ) -> Result<u64, PolicyError> {
+    pub async fn request_policy_run(&self, id: u64, expected_revision: Option<u64>) -> Result<u64, PolicyError> {
         let mut tx = self.lock_configuration().await?;
         let row: Option<(u64, Json<Value>)> =
             sqlx::query_as("SELECT revision, definition FROM policies WHERE id = ? AND name IS NOT NULL FOR UPDATE")
@@ -225,14 +223,14 @@ impl PolicyStore {
                 Ok(existing)
             };
         }
-        let run = sqlx::query("INSERT INTO policy_runs (policy_id, revision, requested_by) VALUES (?, ?, ?)")
+        let run = sqlx::query("INSERT INTO policy_runs (policy_id, revision, trigger_source) VALUES (?, ?, 'manual')")
             .bind(id)
             .bind(revision)
-            .bind(actor)
             .execute(&mut *tx)
             .await?
             .last_insert_id();
         tx.commit().await?;
+        self.notify_update(PolicyUpdate::Run(id));
         Ok(run)
     }
 
@@ -241,15 +239,15 @@ impl PolicyStore {
     pub async fn control_run(&self, id: u64, control: RunControl, actor: &str) -> Result<(), PolicyError> {
         let mut tx = self.pool.begin().await?;
         Self::lock_run_worker(&mut tx).await?;
-        let row: Option<(String, bool, bool)> = sqlx::query_as(
-            "SELECT CAST(r.state AS CHAR), r.started_at IS NOT NULL,
+        let row: Option<(u64, String, bool, bool)> = sqlx::query_as(
+            "SELECT r.policy_id, CAST(r.state AS CHAR), r.started_at IS NOT NULL,
                     COALESCE(p.enabled AND p.name IS NOT NULL AND p.revision = r.revision, FALSE)
              FROM policy_runs r JOIN policies p ON p.id = r.policy_id WHERE r.id = ?",
         )
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
-        let (state, started, current) = row.ok_or(PolicyError::NotFound(id))?;
+        let (policy_id, state, started, current) = row.ok_or(PolicyError::NotFound(id))?;
         let (next, reason) = match (control, state.as_str(), current) {
             (RunControl::Pause, "queued" | "running", true) => ("paused", "paused_by_operator"),
             (RunControl::Resume, "paused", true) => (if started { "running" } else { "queued" }, "resumed_by_operator"),
@@ -269,19 +267,17 @@ impl PolicyStore {
         .bind(id)
         .execute(&mut *tx)
         .await?;
-        sqlx::query(
-            "INSERT INTO policy_run_controls (run_id, action, actor, occurred_at) VALUES (?, ?, ?, UTC_TIMESTAMP(6))",
-        )
-        .bind(id)
-        .bind(match control {
-            RunControl::Pause => "pause",
-            RunControl::Resume => "resume",
-            RunControl::Cancel => "cancel",
-        })
-        .bind(actor)
-        .execute(&mut *tx)
-        .await?;
+        sqlx::query("INSERT INTO policy_run_controls (run_id, action, occurred_at) VALUES (?, ?, UTC_TIMESTAMP(6))")
+            .bind(id)
+            .bind(match control {
+                RunControl::Pause => "pause",
+                RunControl::Resume => "resume",
+                RunControl::Cancel => "cancel",
+            })
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
+        self.notify_update(PolicyUpdate::Run(policy_id));
         tracing::info!(
             run_id = id,
             actor,
@@ -348,13 +344,17 @@ impl PolicyStore {
         Self::lock_run_worker(&mut worker).await?;
 
         self.reconcile_operations(entries).await?;
-        sqlx::query(
+        let stale_cancelled = sqlx::query(
             "UPDATE policy_runs r JOIN policies p ON p.id = r.policy_id SET
              r.state = 'cancelled', r.reason = 'policy_revision_inactive', r.updated_at = UTC_TIMESTAMP(6)
              WHERE r.state = 'paused' AND (p.name IS NULL OR NOT p.enabled OR p.revision <> r.revision)",
         )
         .execute(&self.pool)
-        .await?;
+        .await?
+        .rows_affected();
+        if stale_cancelled > 0 {
+            self.notify_update(PolicyUpdate::Resync);
+        }
         self.enqueue_due_policies().await?;
         let run: Option<PolicyRun> = sqlx::query_as(&format!(
             "SELECT {RUN_FIELDS} FROM policy_runs WHERE state IN ('queued', 'running') ORDER BY updated_at, id LIMIT 1"
@@ -381,6 +381,7 @@ impl PolicyStore {
         ))
         .fetch_all(&mut *tx)
         .await?;
+        let mut enqueued = Vec::with_capacity(due.len());
         for (id, revision, definition) in due {
             let policy = policy::parse(&definition)?;
             let next = policy.next_run(Utc::now())?;
@@ -401,8 +402,12 @@ impl PolicyStore {
                 .bind(revision)
                 .execute(&mut *tx)
                 .await?;
+            enqueued.push(id);
         }
         tx.commit().await?;
+        for id in enqueued {
+            self.notify_update(PolicyUpdate::Run(id));
+        }
         Ok(())
     }
 
@@ -434,7 +439,7 @@ impl PolicyStore {
                 self.finish_run(&run, "finished", None, None).await
             };
         }
-        if run.requested_by.is_none()
+        if run.trigger_source == "scheduled"
             && run.candidate_count.is_none()
             && let Some((high, _)) = policy.pool_watermarks
         {
@@ -491,6 +496,7 @@ impl PolicyStore {
             .execute(&mut *tx)
             .await?;
             tx.commit().await?;
+            self.notify_update(PolicyUpdate::Run(run.policy_id));
             if !active || !policy.enforced {
                 return Ok(());
             }
@@ -574,6 +580,7 @@ impl PolicyStore {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        self.notify_update(PolicyUpdate::Run(run.policy_id));
         Ok(())
     }
 
@@ -681,7 +688,7 @@ impl PolicyStore {
             if recorded.is_some() {
                 continue;
             }
-            if run.requested_by.is_none()
+            if run.trigger_source == "scheduled"
                 && let Some((_, low)) = policy.pool_watermarks
             {
                 let migration = policy.pool_migration().expect("validated pool usage trigger");
@@ -811,6 +818,7 @@ impl PolicyStore {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        self.notify_update(PolicyUpdate::Run(run.policy_id));
         Ok(())
     }
 

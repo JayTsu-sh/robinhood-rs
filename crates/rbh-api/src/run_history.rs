@@ -179,7 +179,6 @@ struct RunTelemetry {
 #[serde(rename_all = "camelCase")]
 struct ControlEvent {
     action: String,
-    actor: String,
     occurred_at_millis: i64,
 }
 
@@ -202,7 +201,7 @@ async fn run_telemetry(State(state): State<AppState>, Path(id): Path<u64>) -> Re
         return Err(run_not_found(id));
     }
     let controls = sqlx::query_as(
-        "SELECT CAST(action AS CHAR) AS action, actor,
+        "SELECT CAST(action AS CHAR) AS action,
             TIMESTAMPDIFF(MICROSECOND, '1970-01-01', occurred_at) DIV 1000 AS occurred_at_millis FROM policy_run_controls
          WHERE run_id = ? ORDER BY id DESC LIMIT 100",
     ).bind(id).fetch_all(pool).await.map_err(telemetry_error)?;

@@ -15,10 +15,12 @@ import { readPolicyDraft } from '@/services/policyDrafts';
 import { getPolicy, getPolicyDefinition, policyDetailsPath, policyEditPath, type PolicyRevision } from '@/services/policies';
 import { filesystemDetailsPath } from '@/services/tiering';
 import { requestError, useInventory } from '@/services/useInventory';
+import { usePolicyEvents } from '@/services/usePolicyEvents';
 
-function PolicyRunStatistics({ id }: { id: string }) {
+function PolicyRunStatistics({ id, refreshKey }: { id: string; refreshKey: number }) {
   const load = useCallback((signal: AbortSignal) => getRunStatistics(signal, id), [id]);
-  const { state } = useInventory(load);
+  // keepPrevious + queueRefresh：SSE 连续通知时合并成一次刷新，不闪空统计。
+  const { state } = useInventory(load, load, { keepPrevious: true, queueRefresh: true, refreshKey });
   const stats = state.status === 'ready' ? state.data : undefined;
   return <InventoryStatistics items={[
     ['历史执行', stats?.total ?? '—'],
@@ -28,41 +30,55 @@ function PolicyRunStatistics({ id }: { id: string }) {
   ]} />;
 }
 
-/** 概览页签：统计条 + 策略信息（字段与整页详情保持一一对应）。 */
-function Overview({ row, historical, actions, onOpenHistory }: {
-  row: PolicyRevision; historical: boolean; actions?: ReactNode; onOpenHistory: () => void;
+/**
+ * 概览页签：统计条 + 策略信息 + 已确认配置。
+ *
+ * 「策略配置」页签已并入概览：可编辑策略的目录范围/启动方式/执行参数由
+ * `PolicyConfiguration omitBasics layout="grid"` 展示，基本信息里不再重复，
+ * 保证每个字段只出现一次。
+ */
+function Overview({ row, historical, actions, refreshKey, onOpenHistory }: {
+  row: PolicyRevision; historical: boolean; actions?: ReactNode; refreshKey: number; onOpenHistory: () => void;
 }) {
   const { metadata, spec } = row.definition;
   const pair = policyPoolPair(row.definition);
+  const decoded = readEditablePolicy(row.definition);
   return (
     <Flex vertical gap={16}>
       {/* 任务 38：详情头部不放操作；编辑/修订/运行/导出集中在「策略概览」内容顶部。 */}
       {actions}
-      {!historical && <PolicyRunStatistics id={row.idExact} />}
-      <Card className="rbh-card" title="策略信息">
+      {!historical && <PolicyRunStatistics id={row.idExact} refreshKey={refreshKey} />}
+      <Card
+        className="rbh-card"
+        title="策略信息"
+        extra={!historical ? (
+          <Button type="link" size="small" style={{ padding: 0 }} onClick={onOpenHistory}>查看执行历史</Button>
+        ) : undefined}
+      >
         <Descriptions column={{ xs: 1, md: 2 }} items={[
           { key: 'name', label: '策略名称', children: metadata.name },
           { key: 'id', label: '策略 ID', children: row.idExact },
           { key: 'description', label: '描述', children: metadata.description || '—' },
-          { key: 'actor', label: '保存者', children: row.modifiedBy ?? '—' },
           { key: 'filesystem', label: '文件系统', children: <Link to={filesystemDetailsPath(spec.target.filesystem)}>{spec.target.filesystem}</Link> },
           { key: 'pools', label: '源池 → 目标池', children: pair && `${pair.sourcePool} → ${pair.targetPool}` },
-          { key: 'root', label: '起始目录', children: spec.target.directoryScope?.root ?? '未限定目录' },
-          { key: 'excluded', label: '排除子目录', children: spec.target.directoryScope?.excludedSubtrees?.join('、') || '无' },
-          { key: 'interval', label: '启动方式', children: spec.trigger.type === 'manual'
-            ? '仅手动触发' : spec.trigger.interval ?? '—' },
+          // 可编辑策略的目录范围与启动方式交给下面的「策略配置」展示，这里不重复。
+          ...(!decoded ? [
+            { key: 'root', label: '起始目录', children: spec.target.directoryScope?.root ?? '未限定目录' },
+            { key: 'excluded', label: '排除子目录', children: spec.target.directoryScope?.excludedSubtrees?.join('、') || '无' },
+            { key: 'interval', label: '启动方式', children: spec.trigger.type === 'manual'
+              ? '仅手动触发' : spec.trigger.interval ?? '—' },
+          ] : []),
           ...(!historical ? [{
             key: 'next', label: '下次调度', children: executionTime(row.nextRun),
           }] : []),
           ...(!historical ? [{
-            key: 'run', label: '当前或最近运行',
-            children: <Flex vertical gap={8} align="start">
-              <LatestRunLink run={row.latestRun} />
-              <Button type="link" style={{ padding: 0 }} onClick={onOpenHistory}>查看执行历史</Button>
-            </Flex>,
+            key: 'run', label: '当前或最近运行', children: <LatestRunLink run={row.latestRun} inline />,
           }] : []),
         ]} />
       </Card>
+      {decoded && <PolicyConfiguration values={decoded.values} settings={decoded.settings} omitBasics layout="grid" />}
+      <PolicyBindings bindings={row.resourceBindings} columns={{ xs: 1, sm: 2, lg: 3 }} />
+      <PolicyJson id={row.idExact} revision={row.revisionExact} />
     </Flex>
   );
 }
@@ -77,19 +93,26 @@ type Props = {
 };
 
 /**
- * 策略详情抽屉：列表页之上的 850 详情，3 个页签与 `?tab=` 同步。
+ * 策略详情抽屉：列表页之上的 1000 详情，2 个页签与 `?tab=` 同步。
  *
- * 数据加载、页签内容与操作入口与整页详情时代完全一致，只是承载从整页换成了抽屉；
+ * 当前修订随 SSE 静默刷新（策略/运行变更都会通知到本抽屉）；历史修订是快照，不订阅事件。
  * 关闭由调用方负责路由回列表，所以这里不自行 navigate。
  */
 export default function PolicyDetailDrawer({ id, revision, onClose }: Props) {
   const historical = revision !== undefined;
   const load = useCallback((signal: AbortSignal) => getPolicy(id, signal, revision, true), [id, revision]);
-  const { state, refresh } = useInventory(load);
+  const { state, refresh } = useInventory(load, load, { keepPrevious: true, queueRefresh: true });
+  const [refreshKey, setRefreshKey] = useState(0);
+  // SSE 刷新：详情与运行统计一起重读；refreshKey 同时驱动执行历史页签的列表。
+  const refreshAll = useCallback(() => {
+    refresh();
+    setRefreshKey((value) => value + 1);
+  }, [refresh]);
+  usePolicyEvents(refreshAll, id, !historical);
   const row = state.status === 'ready' ? state.data : undefined;
   const [params, setParams] = useSearchParams();
   const selectedTab = params.get('tab');
-  const tab = selectedTab === 'configuration' || selectedTab === 'history' ? selectedTab : 'overview';
+  const tab = selectedTab === 'history' ? 'history' : 'overview';
   const [downloading, setDownloading] = useState(false);
   const [exportError, setExportError] = useState<string>();
   const exportRequest = useRef<AbortController | null>(null);
@@ -153,7 +176,7 @@ export default function PolicyDetailDrawer({ id, revision, onClose }: Props) {
         {!historical && pair && (
           <PolicyExecutionActions id={row.idExact} revision={row.revisionExact}
             name={row.definition.metadata.name} enabled={row.definition.spec.enabled !== false}
-            showToggle latestRun={row.latestRun} onRefresh={refresh} />
+            showToggle latestRun={row.latestRun} onRefresh={refreshAll} />
         )}
         <Button loading={downloading} onClick={exportDefinition}>导出策略 JSON</Button>
       </Flex>
@@ -181,19 +204,13 @@ export default function PolicyDetailDrawer({ id, revision, onClose }: Props) {
       tabs={[
         { key: 'overview', label: '策略概览', children: row
           ? <div className="rbh-details"><Overview row={row} historical={historical} actions={actions}
-            onOpenHistory={() => openTab('history')} /></div> : fallback },
+            refreshKey={refreshKey} onOpenHistory={() => openTab('history')} /></div> : fallback },
         { key: 'history', label: '执行历史', children: row
           ? <div className="rbh-details"><Flex vertical gap={16}>
             <Flex gap={12} align="center" wrap>
               <Link to={runHistoryPath(row.idExact)}>在执行记录中查看</Link>
             </Flex>
-            <RunHistoryTable policyId={row.idExact} />
-          </Flex></div> : fallback },
-        { key: 'configuration', label: '策略配置', children: row
-          ? <div className="rbh-details"><Flex vertical gap={16}>
-            {decoded && <PolicyConfiguration values={decoded.values} settings={decoded.settings} />}
-            <PolicyBindings bindings={row.resourceBindings} />
-            <PolicyJson id={row.idExact} revision={row.revisionExact} />
+            <RunHistoryTable policyId={row.idExact} refreshKey={refreshKey} />
           </Flex></div> : fallback },
       ]}
     />

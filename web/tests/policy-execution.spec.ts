@@ -162,8 +162,8 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   await expect(page.getByRole('row').filter({ hasText: ids[1] })).toContainText('link_outside_scope');
 
   const run = await readRun(request, manualRun);
-  expect(run).toMatchObject({ revisionExact: '2', policyIdExact: policy, policyName: label });
-  expect(run.requestedBy).not.toBeNull();
+  expect(run).toMatchObject({ revisionExact: '2', policyIdExact: policy, policyName: label, triggerSource: 'manual' });
+  expect(run).not.toHaveProperty('requestedBy');
   expect(run.directoryScope).toMatchObject({
     excludedByReason: { link_outside_scope: 1, link_in_excluded_subtree: 1 },
   });
@@ -209,11 +209,11 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   const periodicRun = async () => {
     const response = await request.get(`/api/runs?policyId=${policy}&state=finished`);
     expect(response.ok()).toBe(true);
-    return (await response.json()).items.find(({ requestedBy }: { requestedBy: string | null }) => requestedBy === null);
+    return (await response.json()).items.find(({ triggerSource }: { triggerSource: string }) => triggerSource === 'scheduled');
   };
   await expect.poll(periodicRun, { timeout: 75_000, intervals: [1_000] }).toBeTruthy();
   const periodic = await periodicRun();
-  expect(periodic).toMatchObject({ policyIdExact: policy, revisionExact: '2', requestedBy: null });
+  expect(periodic).toMatchObject({ policyIdExact: policy, revisionExact: '2', triggerSource: 'scheduled' });
   const periodicOperations = await request.get(`/api/runs/${periodic.idExact}/operations?fid=${encodeURIComponent(ids[4])}`);
   expect((await periodicOperations.json()).items).toMatchObject([{
     fid: ids[4], state: 'completed', completionEvidence: { pool: 'cold', ostIndices: [ost(files[4])] },

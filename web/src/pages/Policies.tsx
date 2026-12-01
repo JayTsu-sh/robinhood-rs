@@ -1,4 +1,4 @@
-import { RedoOutlined, SearchOutlined } from '@ant-design/icons';
+import { SearchOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useNavigate, useParams, useSearchParams } from '@umijs/max';
 import { Button, Flex, Input, Select, Tag, type TablePaginationConfig } from 'antd';
@@ -17,6 +17,7 @@ import { policyDetailsPath, policyEditPath } from '@/services/policies';
 import { draftPath, listPolicyDrafts, type PolicyDraft } from '@/services/policyDrafts';
 import { filesystemDetailsPath, listTieringPolicies, type TieringPolicy } from '@/services/tiering';
 import { useInventory } from '@/services/useInventory';
+import { usePolicyEvents } from '@/services/usePolicyEvents';
 import './policies.css';
 
 /** URL 上的启用状态参数只在工具栏回显，不再静默过滤列表。 */
@@ -126,8 +127,16 @@ export default function Policies() {
   const configuredOnly = !filesystem;
   const loadPolicies = useCallback((signal: AbortSignal) =>
     listTieringPolicies(signal, { includeLatestRun: true, configuredOnly }), [configuredOnly]);
-  const { state, refresh } = useInventory(loadPolicies);
-  const { state: statState, refresh: refreshStats } = useInventory(getRunStatistics);
+  const { state, refresh } = useInventory(loadPolicies, loadPolicies, { keepPrevious: true, queueRefresh: true });
+  const { state: statState, refresh: refreshStats } = useInventory(getRunStatistics, getRunStatistics, {
+    keepPrevious: true, queueRefresh: true,
+  });
+  // SSE 静默刷新：只更新数据，不改分页、不回第 1 页（运行中的策略不会把用户弹回首页）。
+  const refreshAll = useCallback(() => {
+    refresh();
+    refreshStats();
+  }, [refresh, refreshStats]);
+  usePolicyEvents(refreshAll);
   const stats = statState.status === 'ready' ? statState.data : undefined;
 
   const [search, setSearch] = useState('');
@@ -144,7 +153,8 @@ export default function Policies() {
     wasDetailOpen.current = Boolean(detailId);
   }, [detailId, refresh]);
 
-  function refreshAll() {
+  /** 用户主动刷新（重试、启停/删除后的补偿）：刷新数据并回第 1 页。 */
+  function reloadAll() {
     setPage(1);
     refresh();
     refreshStats();
@@ -185,7 +195,7 @@ export default function Policies() {
             enabled={row.enabled}
             latestRun={row.latestRun}
             showDelete
-            onRefresh={refreshAll}
+            onRefresh={reloadAll}
             trigger={(openRun) => (row.enabled && active && row.latestRun
               ? <Link to={runDetailsPath(row.latestRun.id)}>查看当前运行</Link>
               : <Button
@@ -266,7 +276,7 @@ export default function Policies() {
     </Flex>
   );
 
-  // 右组合并成单个可换行节点：运行状态 → 搜索 → 查询 → 刷新。
+  // 右组合并成单个可换行节点：运行状态 → 搜索 → 查询（刷新按钮已随上游删除，刷新改由 SSE 驱动）。
   const toolbarRight = (
     <Flex key="tools" className="rbh-policies-tools" align="center" gap={8} wrap>
       <Select
@@ -291,13 +301,6 @@ export default function Policies() {
         onPressEnter={applyQuery}
       />
       <Button onClick={applyQuery}>查询</Button>
-      <Button
-        className="rbh-table-refresh"
-        type="default"
-        aria-label="刷新"
-        icon={<RedoOutlined aria-hidden />}
-        onClick={refreshAll}
-      />
     </Flex>
   );
 
@@ -336,7 +339,8 @@ export default function Policies() {
         title="分层策略"
         status={state.status}
         error={state.status === 'error' ? state.message : undefined}
-        retry={refreshAll}
+        refreshError={state.status === 'ready' ? state.refreshError : undefined}
+        retry={reloadAll}
       >
         <InventoryStatistics variant="inline" items={statItems} />
 

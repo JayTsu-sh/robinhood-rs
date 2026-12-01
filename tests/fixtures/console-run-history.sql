@@ -13,7 +13,7 @@ SET @current = JSON_SET(@definition,'$.metadata.name',@next_name);
 INSERT INTO policies (name,definition,revision,enabled) VALUES (@next_name,@current,2,FALSE);
 SET @policy = LAST_INSERT_ID();
 INSERT INTO policy_revisions (policy_id, revision, definition) VALUES (@policy,1,@original),(@policy,2,@current);
-INSERT INTO policy_runs (policy_id,revision,state,requested_by,estimated_bytes) VALUES (@policy,1,'finished','operator',9007199254740993);
+INSERT INTO policy_runs (policy_id,revision,state,trigger_source,estimated_bytes) VALUES (@policy,1,'finished','manual',9007199254740993);
 SET @run = LAST_INSERT_ID();
 SET @plan = '{"sourcePool":"hot","targetPool":"cold","stripeCount":2,"stripeSize":1048576}';
 SET @evidence = '{"source":"lustre_layout","pool":"cold","ostIndices":[8,9],"observedAtMicros":1795852800000000}';
