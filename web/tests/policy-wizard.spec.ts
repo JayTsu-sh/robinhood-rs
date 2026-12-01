@@ -52,6 +52,25 @@ test('the wizard validates filesystem changes and discards unsaved forms without
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('link', { name: 'Lustre 集群' }).click();
   await expect(page.getByRole('heading', { name: 'Lustre 集群' })).toBeVisible();
+  await page.evaluate(() => {
+    localStorage.setItem('rbh.console.policy-draft.v1.new.legacy', JSON.stringify({
+      version: 1,
+      slot: 'legacy',
+      values: {
+        name: 'legacy-draft-name',
+        filesystem: 'lab-a',
+        sourcePool: 'hot',
+        targetPool: 'cold',
+        scoped: true,
+        root: '/legacy',
+        excludedSubtrees: [],
+        include: { join: 'all', clauses: [] },
+        exclude: { join: 'any', clauses: [] },
+        rules: [],
+      },
+      settings: { enabled: false, mode: 'preview' },
+    }));
+  });
   await page.goto('/console/#/policies/new?draft=legacy');
   await expect(page.getByLabel('策略名称')).toHaveValue('');
   await expect(page.getByRole('button', { name: /保存草稿|恢复草稿/ })).toHaveCount(0);

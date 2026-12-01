@@ -64,7 +64,7 @@ export default function Policies() {
   const stats = statState.status === 'ready' ? statState.data : undefined;
   const actions: ProColumns<TieringPolicy> = {
     title: '操作',
-    width: 210,
+    width: 250,
     render: (_, row) => <Flex gap={10} align="center" style={{ whiteSpace: 'nowrap' }}>
       {row.editable && <Link to={policyEditPath(row.id)}>编辑</Link>}
       <PolicyExecutionActions key={row.revision} {...row} showToggle showDelete compact onRefresh={refreshAll} />
@@ -169,7 +169,7 @@ export default function Policies() {
           search={false}
           toolBarRender={false}
           pagination={rows.length > 10 ? { defaultPageSize: 10 } : false}
-          scroll={{ x: 1210 }}
+          scroll={{ x: 1250 }}
           locale={{
             emptyText: <Empty className="console-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description={
               allRows.length ? '没有符合筛选条件的策略' : '暂无分层策略'

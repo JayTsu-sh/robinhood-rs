@@ -198,7 +198,6 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await page.getByRole('dialog').getByRole('button', { name: '停用' }).click();
   await expect(row.getByRole('button', { name: '启用' })).toBeVisible();
   await expect(page.locator('.ant-statistic-content').nth(1)).toHaveText('1');
-  revision = 7;
 
   await expect(row).toContainText('派发中');
   await expect(row.getByRole('link', { name: '#501' })).toHaveAttribute('href', '#/runs/501');
@@ -217,12 +216,12 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await expect(page.getByRole('button', { name: '刷新', exact: true })).toHaveCount(0);
   // A transition committed between the initial REST snapshot and the initial SSE open
   // must be picked up when the EventSource opens.
-  revision = 8;
+  revision = 10;
   await sendPolicyEvent('open');
-  await expect(row).toContainText('8');
-  revision = 9;
+  await expect(row).toContainText('10');
+  revision = 11;
   await sendPolicyEvent('policy', '42');
-  await expect(row).toContainText('9');
+  await expect(row).toContainText('11');
   status = 503;
   await sendPolicyEvent('policy', '42');
   await expect(page.getByRole('alert')).toContainText('数据库不可用');
@@ -233,7 +232,7 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await page.route('**/api/policies/42', (route) => {
     const request = route.request();
     expect(request.method()).toBe('DELETE');
-    expect(request.headers()['if-match']).toBe('"9"');
+    expect(request.headers()['if-match']).toBe('"11"');
     if (!request.headers().authorization) return route.fulfill({ status: 401, json: { error: '需要令牌' } });
     expect(request.headers().authorization).toBe('Bearer test-writer');
     if (pendingOperation) return route.fulfill({ status: 409, json: { activeRunIdExact: '501' } });
@@ -257,6 +256,61 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   pendingOperation = false;
   await submitWithToken();
   await expect(page.getByText('暂无分层策略')).toBeVisible();
+});
+
+test('editable active policy fits all compact actions without horizontal overflow', async ({ page }) => {
+  await controlPolicyEvents(page);
+  await page.route('**/api/runs/statistics', (route) => route.fulfill({
+    json: {
+      total: 1, queued: 0, running: 1, paused: 0,
+      completedLastDay: 0, completedObjects: 0, failedObjects: 0, completedLogicalBytes: '0',
+    },
+  }));
+  await page.route('**/api/policies?configuredOnly=true&includeLatestRun=true', (route) => route.fulfill({
+    json: [
+      {
+        id: 77,
+        revision: 7,
+        idExact: '77',
+        revisionExact: '7',
+        latestRun: { id: '501', revision: '7', state: 'running', startedAt: '2026-11-28T06:15:00Z' },
+        definition: {
+          apiVersion: 'hsm.storage.io/v1alpha3',
+          kind: 'Policy',
+          metadata: { name: '活跃可编辑策略' },
+          spec: {
+            enabled: true,
+            target: {
+              filesystem: 'lab-a',
+              objectType: 'file',
+              where: true,
+              directoryScope: { root: '/team', excludedSubtrees: [] },
+            },
+            trigger: { type: 'periodic', interval: '1h' },
+            objective: { type: 'exhaust' },
+            rules: {
+              defaults: { action: { type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold', maxFileBytes: '1MiB' } } },
+              exclude: [],
+              entries: [{ name: '迁移', priority: 1, match: true, decision: 'execute' }],
+            },
+            execution: {
+              activation: { mode: 'enforced' },
+              budget: { run: { maxOperations: 10, maxSubmitAttempts: 10, maxObjectLogicalBytes: '1MiB', maxDuration: '1m' } },
+            },
+          },
+        },
+      },
+    ],
+  }));
+  await page.goto('/console/#/policies');
+  const row = page.getByRole('row').filter({ hasText: '活跃可编辑策略' });
+  await expect(row.getByRole('link', { name: '编辑' })).toBeVisible();
+  await expect(row.getByRole('button', { name: '停用' })).toBeVisible();
+  await expect(row.getByRole('link', { name: '查看当前运行' })).toHaveAttribute('href', '#/runs/501');
+  await expect(row.getByRole('button', { name: '删除' })).toBeDisabled();
+  const actionCell = row.getByRole('cell').last();
+  const overflow = await actionCell.evaluate((element) => element.scrollWidth - element.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
 });
 
 test('Lustre resource list shows separate cluster and filesystem columns, pool counts and pool failures', async ({ page }) => {
