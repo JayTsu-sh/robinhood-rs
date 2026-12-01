@@ -189,11 +189,12 @@ daemon can restore active registrations after a restart.
    trigger. Directory scope selects candidate files. The directory's default
    Pool layout stays as it is.
 3. Keep **仅评估（Dry-run）** and select **计算预览**. Check the candidate counts and
-   sample files before saving. New policies are saved disabled. Supply the
-   writer token when prompted.
+   sample files before saving. New policies are saved enabled in **仅评估（Dry-run）**
+   mode by default. Supply the writer token when prompted.
 4. To move data, configure `RBH_HSM_PRINCIPAL_FILE` on the daemon as described
-   below. Edit the policy, select **实际执行**, save, and use **启用策略**.
-   Choose **立即运行** for the manual trigger.
+   below. Edit the policy, select **实际执行**, and save. Enforced periodic or
+   pool-usage policies begin dispatching on their configured schedule as soon as
+   saved; choose **立即运行** on the policy row for a manual trigger.
 5. Open the run details to check progress, per-file dispositions and live
    target-pool evidence, or to download a report. Use the run controls to
    pause, resume, or cancel further dispatch.

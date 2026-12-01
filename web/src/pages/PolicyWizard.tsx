@@ -14,7 +14,7 @@ import {
   getPolicy, policyDetailsPath, savePolicy, writeError, writerTransportAllowed,
   type SavedRevision,
 } from '@/services/policies';
-import { listResourceManagement } from '@/services/resourceManagement';
+import { filesystemDisplayNames, listResourceManagement } from '@/services/resourceManagement';
 import { listFilesystems, type FilesystemResource } from '@/services/tiering';
 import { requestError, useInventory } from '@/services/useInventory';
 import './policy-wizard.css';
@@ -118,7 +118,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
 
   function validate(config: WizardValues, stages: number[]) {
     for (const stage of stages) {
-      const issues = validateStep(steps[stage].id, config, filesystems, settings);
+      const issues = validateStep(steps[stage].id, config, filesystems, settings, initialValues);
       if (issues.length) {
         setStep(stage);
         setConfirmed((previous) => Math.min(previous, stage));
@@ -330,13 +330,7 @@ function PolicyWizardDrawer({ id, onClose }: { id?: string; onClose: () => void 
       listResourceManagement(signal).catch(() => undefined),
       id ? getPolicy(id, signal) : Promise.resolve(undefined),
     ]);
-    const registrations = new Map(management?.resources.map((item) => [item.id, item]));
-    const filesystemNames = Object.fromEntries(filesystems.map((fs) => {
-      const registration = registrations.get(fs.id);
-      const source = fs.mount?.source || registration?.source;
-      const name = registration?.name || source?.match(/:\/([^/]+)/)?.[1] || fs.id;
-      return [fs.id, name];
-    }));
+    const filesystemNames = filesystemDisplayNames(filesystems, management?.resources);
     return { filesystems, filesystemNames, row, editable: row ? readEditablePolicy(row.definition) : null };
   }, [id]);
   const { state, refresh } = useInventory(load);
@@ -371,7 +365,7 @@ function PolicyWizardDrawer({ id, onClose }: { id?: string; onClose: () => void 
       {data && (
         row && !editable ? (
           <div className="rbh-wizard-state">
-            <Alert type="info" showIcon message="此修订可只读查看和导出"
+            <Alert type="info" showIcon message="此修订仅支持只读查看"
               action={<Flex align="center" wrap gap={8}>
                 <Link to={policyDetailsPath(row.idExact, row.revisionExact)}>查看策略修订</Link>
               </Flex>} />

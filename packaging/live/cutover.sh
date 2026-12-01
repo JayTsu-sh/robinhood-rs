@@ -77,8 +77,12 @@ if grep -q 'RBH_LUSTRE_MANAGED_ROOT' "$deployment/host.yml"; then
   printf 'host.yml overrides RBH_LUSTRE_MANAGED_ROOT; remove it so the release compose file is the single source.\n' >&2
   exit 1
 fi
-old_mount_path=$old_root/$filesystem
-new_mount_path=$new_root/$filesystem
+old_mount_path=$(
+  curl --noproxy '*' -fsS --max-time 5 "$loopback/api/filesystems/management" |
+    jq -er --arg id "$filesystem" 'first(.resources[] | select(.id==$id and .owner=="daemon") | .path)'
+)
+test -n "$old_mount_path"
+new_mount_path=$new_root/$(basename "$old_mount_path")
 
 gateway_env=$(docker inspect "$gateway" --format '{{range .Config.Env}}{{println .}}{{end}}')
 gateway_host=$(sed -n 's/^RBH_CONSOLE_HTTP_HOST=//p' <<<"$gateway_env")

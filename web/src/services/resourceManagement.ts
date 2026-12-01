@@ -28,6 +28,44 @@ interface ResourceManagement {
   availableMounts: { path: string; source: string }[];
 }
 
+export function filesystemDisplayNames(
+  filesystems: { id: string; mount?: { source: string } | null }[],
+  registrations?: ResourceRegistration[],
+): Record<string, string> {
+  const byId = new Map(registrations?.map((item) => [item.id, item]));
+  const ids = new Set<string>([
+    ...filesystems.map((item) => item.id),
+    ...(registrations?.map((item) => item.id) ?? []),
+  ]);
+  const mountById = new Map(filesystems.map((item) => [item.id, item.mount?.source]));
+  const entries = [...ids].map((id) => {
+    const registration = byId.get(id);
+    const source = mountById.get(id) || registration?.source;
+    const base = registration?.name || source?.match(/:\/([^/]+)/)?.[1] || id;
+    const cluster = registration?.cluster?.name;
+    return { id, base, cluster };
+  });
+  const baseCounts = new Map<string, number>();
+  for (const { base } of entries) {
+    baseCounts.set(base, (baseCounts.get(base) ?? 0) + 1);
+  }
+  const qualified = entries.map((entry) => {
+    if ((baseCounts.get(entry.base) ?? 0) <= 1) return { ...entry, label: entry.base };
+    return {
+      ...entry,
+      label: entry.cluster ? `${entry.cluster} / ${entry.base}` : `${entry.base} (#${entry.id})`,
+    };
+  });
+  const labelCounts = new Map<string, number>();
+  for (const { label } of qualified) {
+    labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+  }
+  return Object.fromEntries(qualified.map(({ id, label }) => [
+    id,
+    (labelCounts.get(label) ?? 0) > 1 ? `${label} (#${id})` : label,
+  ]));
+}
+
 export function withLiveMountStatus(resource: FilesystemResource, registration?: ResourceRegistration): FilesystemResource {
   if (registration?.mounted === undefined || registration.path !== resource.mountPath) return resource;
   const mountStatus = registration.mounted ? 'mounted' : 'unmounted';

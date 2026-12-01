@@ -372,14 +372,29 @@ function validTimezone(zone: string) {
   } catch { return false; }
 }
 
-export function validateStep(step: WizardStep, v: WizardValues, filesystems: FilesystemForValidation[], settings: PolicySettings) {
+export function validateStep(
+  step: WizardStep, v: WizardValues, filesystems: FilesystemForValidation[], settings: PolicySettings,
+  initial?: WizardValues,
+) {
   const issues: FieldIssue[] = [];
   const report = (name: FieldPath, message: string) => issues.push({ name, message });
   const checkQuantity = (field: FieldPath, input: Quantity | undefined, factors: Record<string, bigint>, limit: bigint, zero = false) => {
     const size = quantity(input, factors, zero);
     if (size === undefined || size > limit) report([...field, 'amount'], '请输入支持范围内的整数和单位');
   };
+  const sameClause = (left: Clause, right: Clause) =>
+    left.field === right.field && left.op === right.op && left.amount === right.amount && left.unit === right.unit;
+  const legacyClauses = (field: FieldPath): Clause[] => {
+    if (!initial) return [];
+    if (field.length === 1 && field[0] === 'include') return initial.include.clauses;
+    if (field.length === 1 && field[0] === 'exclude') return initial.exclude.clauses;
+    if (field[0] === 'rules' && typeof field[1] === 'number') {
+      return initial.rules.flatMap((rule) => rule.condition.clauses);
+    }
+    return [];
+  };
   const checkGroup = (field: FieldPath, group: ConditionGroup) => {
+    const preserved = legacyClauses(field);
     group.clauses.forEach((clause, i) => {
       const path = [...field, 'clauses', i];
       if (isNamespaceField(clause.field)) {
@@ -395,7 +410,9 @@ export function validateStep(step: WizardStep, v: WizardValues, filesystems: Fil
       } else if (clause.field === 'object.size') {
         checkQuantity(path, clause, sizeFactors, maxI64, true);
       } else {
-        if (!Object.hasOwn(ageComparisons, clause.op)) {
+        const unchangedLegacy = Object.hasOwn(readableAgeComparisons, clause.op)
+          && preserved.some((origin) => sameClause(origin, clause));
+        if (!Object.hasOwn(ageComparisons, clause.op) && !unchangedLegacy) {
           report([...path, 'op'], '时间条件不支持等于或不等于');
         }
         checkQuantity(path, clause, durationFactors, BigInt(90_000_000) * durationFactors.d);

@@ -326,22 +326,26 @@ post() {
 }
 
 old_container=$(compose managed ps -q rbh-daemon)
-wait_api managed '/api/scans?filesystem=qa-managed' 'all(.[]; .state != "running")'
+managed_info=$(get "$management" | jq -e 'first(.resources[] | select(.cluster.name == "容器验收集群"))') \
+    || fail 'Could not locate the managed registration created through the GUI.'
+managed_id=$(jq -r '.id' <<<"$managed_info")
+managed_path=$(jq -r '.path' <<<"$managed_info")
+wait_api managed "/api/scans?filesystem=$managed_id" 'all(.[]; .state != "running")'
 docker exec -d "$old_container" sh -ec '
-    cd /mnt/qa-managed
+    cd "$1"
     touch /tmp/qa-busy-ready
     while [ ! -f /tmp/qa-busy-release ]; do sleep 1; done
-'
+' sh "$managed_path"
 for attempt in {1..40}; do
     if docker exec "$old_container" test -f /tmp/qa-busy-ready; then break; fi
     if [[ $attempt == 40 ]]; then fail 'Could not hold the managed mount busy.'; fi
     sleep 0.1
 done
-status=$(post "$management/qa-managed" '{"action":"unmount_and_remove"}' "$output/busy-removal.json")
+status=$(post "$management/$managed_id" '{"action":"unmount_and_remove"}' "$output/busy-removal.json")
 docker exec "$old_container" touch /tmp/qa-busy-release
 [[ $status == 400 ]] && jq -e '.error | contains("busy")' "$output/busy-removal.json" >/dev/null \
     || fail "Expected Linux to reject removal of a busy managed mount, got HTTP $status."
-get "$management" | jq -e 'any(.resources[]; .id == "qa-managed" and .autoMount and .desiredMounted)' \
+get "$management" | jq -e --arg id "$managed_id" 'any(.resources[]; .id == $id and .autoMount and .desiredMounted)' \
     > "$output/busy-removal-keeps-intent.json" || fail 'A failed removal changed the restore intent.'
 printf 'Busy removal preserved automatic restoration.\n'
 
@@ -349,21 +353,22 @@ docker kill "$old_container" >/dev/null
 compose managed up -d --force-recreate --no-build --pull never
 [[ $(compose managed ps -q rbh-daemon) != "$old_container" ]] || fail 'The managed mount container was not replaced.'
 wait_api managed /api/health '.status == "ok"'
-get "$management" | jq -e 'any(.resources[]; .id == "qa-managed" and .mounted)' \
+get "$management" | jq -e --arg id "$managed_id" 'any(.resources[]; .id == $id and .mounted)' \
     > "$output/restored-mount.json" || fail 'The restored mount was missing from the first management response.'
-wait_api managed /api/filesystems 'any(.[]; .id == "qa-managed" and .tieringAvailable)'
+wait_api managed /api/filesystems "any(.[]; .id == \"$managed_id\" and .tieringAvailable)"
 browser managed mount-lifecycle lustre-container.spec.ts --grep 'restores after|shows an actual external' --workers=1
 
 compose managed up -d --force-recreate --no-build --pull never
 wait_api managed /api/health '.status == "ok"'
-get "$management" | jq -e 'all(.resources[]; .id != "qa-managed" and .cluster.name != "容器验收集群")' \
+get "$management" | jq -e --arg id "$managed_id" 'all(.resources[]; .id != $id and .cluster.name != "容器验收集群")' \
     > "$output/removed-after-restart.json" || fail 'The removed mount or its empty cluster returned after a restart.'
 
-status=$(post "$management" '{"id":"qa-external","name":"Registration race","mount":{"type":"existing","path":"/mnt/qa-existing"}}' \
+status=$(post "$management" '{"name":"Registration race","mount":{"type":"existing","path":"/mnt/qa-existing"}}' \
     "$output/race-register.json")
 [[ $status == 201 ]] || fail "Could not register the external mount, got HTTP $status."
-wait_api managed '/api/scans?filesystem=qa-external' 'all(.[]; .state != "running")'
-jq '.metadata.name="qa-registration-race" | .spec.target.filesystem="qa-external" | del(.spec.target.directoryScope) |
+race_id=$(jq -er '.id' "$output/race-register.json")
+wait_api managed "/api/scans?filesystem=$race_id" 'all(.[]; .state != "running")'
+jq --arg id "$race_id" '.metadata.name="qa-registration-race" | .spec.target.filesystem=$id | del(.spec.target.directoryScope) |
     .spec.execution.activation.mode="preview"' \
     "$work/read-policy.json" > "$work/race-policy.json"
 
@@ -389,7 +394,7 @@ wait_for_configuration_writers() {
     done
     fail "Expected $expected requests waiting for the configuration lock, found $count."
 }
-post "$management/qa-external" '{"action":"remove"}' "$output/race-remove.json" > "$output/race-remove-status" &
+post "$management/$race_id" '{"action":"remove"}' "$output/race-remove.json" > "$output/race-remove-status" &
 remover=$!
 wait_for_configuration_writers 1
 post /api/policies "@$work/race-policy.json" "$output/race-save.json" > "$output/race-save-status" &

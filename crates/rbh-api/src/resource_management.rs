@@ -194,7 +194,6 @@ enum NewMount {
     Managed {
         filesystem: String,
         mgs_nids: String,
-        path: Option<PathBuf>,
         #[serde(default)]
         options: Vec<String>,
         #[serde(default)]
@@ -207,8 +206,6 @@ enum NewMount {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RegisterRequest {
-    #[serde(default)]
-    id: Option<FileSystemId>,
     #[serde(alias = "name")]
     cluster_name: String,
     mount: NewMount,
@@ -484,9 +481,7 @@ impl ResourceAdministration {
         }
     }
 
-    async fn next_filesystem_id(
-        &self, records: &[Registration], catalog: &[FileSystemConfig], tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
-    ) -> Result<FileSystemId, ApiError> {
+    async fn next_filesystem_id(&self, tx: &mut sqlx::Transaction<'_, sqlx::MySql>) -> Result<FileSystemId, ApiError> {
         loop {
             let seq = sqlx::query("INSERT INTO console_lustre_resource_ids () VALUES ()")
                 .execute(&mut **tx)
@@ -495,13 +490,27 @@ impl ResourceAdministration {
                 .last_insert_id();
             let candidate =
                 FileSystemId::new(seq.to_string()).map_err(|error| ApiError::Internal(error.to_string()))?;
-            let used = self.observations.contains(&candidate)
-                || records.iter().any(|r| r.id == candidate)
-                || catalog.iter().any(|r| r.id == candidate);
-            if !used {
+            let claimed: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM filesystems WHERE id = ?)
+                     OR EXISTS(SELECT 1 FROM console_lustre_resources WHERE filesystem_id = ?)",
+            )
+            .bind(candidate.as_str())
+            .bind(candidate.as_str())
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(database_error)?;
+            if !claimed && !self.observations.contains(&candidate) {
                 return Ok(candidate);
             }
         }
+    }
+
+    fn default_mount_path(&self) -> Result<PathBuf, ApiError> {
+        let root = self
+            .managed_root
+            .as_deref()
+            .ok_or_else(|| bad("部署未配置 daemon 挂载目录"))?;
+        Ok(root.join(format!("lustre-{}", uuid::Uuid::new_v4())))
     }
 
     fn mount_path(&self, id: &FileSystemId, path: Option<PathBuf>) -> Result<PathBuf, ApiError> {
@@ -924,8 +933,7 @@ async fn check(
         return Err(bad("外部挂载由部署管理"));
     }
     let placeholder = FileSystemId::new("check-pending").expect("valid placeholder filesystem id");
-    let id = request.id.clone().unwrap_or(placeholder);
-    let (registration, _, _) = registration(&admin, id, request)?;
+    let (registration, _, _) = registration(&admin, placeholder, request)?;
     if registration.owner == Owner::Daemon {
         let (nids, _) = registration.source.split_once(":/").expect("validated Lustre source");
         let (host, networks) = nids.split_once('@').ok_or_else(|| bad("无法从 MGS 配置提取 NID"))?;
@@ -948,16 +956,9 @@ async fn register(
         return Err(bad("外部挂载由部署管理"));
     }
     let change_guard = admin.changes.clone().lock_owned().await;
-    let explicit_id = request.id.clone();
-    let initial_id = explicit_id
-        .clone()
-        .unwrap_or_else(|| FileSystemId::new("pending").expect("valid placeholder filesystem id"));
+    let initial_id = FileSystemId::new("pending").expect("valid placeholder filesystem id");
     let (mut resource, cluster_name, mount_now) = registration(&admin, initial_id, request)?;
     let records = admin.records().await.map_err(database_error)?;
-    let retired_same_source = explicit_id.is_some()
-        && records
-            .iter()
-            .any(|r| r.removed && r.id == resource.id && r.source == resource.source && r.path == resource.path);
     let catalog = admin
         .app
         .entry_store
@@ -965,29 +966,22 @@ async fn register(
         .await
         .map_err(|error| ApiError::Internal(error.to_string()))?;
     let mounts = read_mounts()?;
-    if (explicit_id.is_some() && admin.observations.contains(&resource.id))
-        || records.iter().any(|r| {
-            !r.removed
-                && (r.path == resource.path
-                    || r.source == resource.source
-                    || (explicit_id.is_some() && r.id == resource.id))
-        })
+    if records
+        .iter()
+        .any(|r| !r.removed && (r.path == resource.path || r.source == resource.source))
         || catalog.iter().any(|r| {
-            let id_conflict = explicit_id.is_some() && r.id == resource.id;
-            ((id_conflict || r.mount_path == resource.path) && (!retired_same_source || r.id != resource.id))
+            r.mount_path == resource.path
                 || (admin.observations.contains(&r.id)
                     && mounts.get(&r.mount_path).and_then(Option::as_deref) == Some(resource.source.as_str()))
         })
     {
-        return Err(bad("文件系统 ID、挂载路径或挂载来源已注册"));
+        return Err(bad("挂载路径或挂载来源已注册"));
     }
     // Complete activation even if the caller disconnects during the registration commit.
     let view = tokio::spawn(async move {
         let _change = change_guard;
         let mut tx = admin.app.entry_store.pool().begin().await.map_err(database_error)?;
-        if explicit_id.is_none() {
-            resource.id = admin.next_filesystem_id(&records, &catalog, &mut tx).await?;
-        }
+        resource.id = admin.next_filesystem_id(&mut tx).await?;
         let cluster = admin
             .assign_cluster(&resource.id, cluster_name, false, &mut tx)
             .await
@@ -1174,7 +1168,6 @@ fn registration(
         NewMount::Managed {
             filesystem,
             mgs_nids,
-            path,
             options,
             auto_mount,
             mount_now,
@@ -1206,7 +1199,7 @@ fn registration(
                 ));
             }
             let source = format!("{mgs_nids}:/{filesystem}");
-            let path = admin.mount_path(&id, path)?;
+            let path = admin.default_mount_path()?;
             let mounts = read_mounts()?;
             if mounts.contains_key(&path) {
                 return Err(bad("挂载路径已占用，请从已有挂载接入"));

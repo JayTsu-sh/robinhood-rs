@@ -452,21 +452,29 @@ test('wizard uses filesystem names, hides pool timestamps, restricts time compar
   };
   const capacity: Capacity = { status: 'collected', attemptedAt: sample.observedAt, sample, reason: null };
   await page.route('**/api/filesystems', (route) => route.fulfill({
-    json: [{
-      id: 'lab-a', mountPath: '/mnt/lab-a', mountStatus: 'mounted', collectionStatus: 'collected',
+    json: ['lab-a', 'lab-b'].map((id) => ({
+      id, mountPath: `/mnt/${id}`, mountStatus: 'mounted', collectionStatus: 'collected',
       observedAt: sample.observedAt, mount: { source: '10.0.0.1@tcp:/lustre', readOnly: false },
       capacity, tieringAvailable: true, reason: null,
       pools: ['hot', 'cold'].map((name, index) => ({ name, eligible: true, ostIndices: [index], reason: null, capacity })),
-    }],
+    })),
   }));
   await page.route('**/api/filesystems/management', (route) => route.fulfill({
     json: {
       canCreateMount: false,
       availableMounts: [],
-      resources: [{
-        id: 'lab-a', name: '生产集群 FS', owner: 'deployment', path: '/mnt/lab-a',
-        source: '10.0.0.1@tcp:/lustre', options: [], autoMount: false, desiredMounted: true, mounted: true,
-      }],
+      resources: [
+        {
+          id: 'lab-a', name: 'lustre', cluster: { id: 'c-prod', name: '生产集群' },
+          owner: 'deployment', path: '/mnt/lab-a',
+          source: '10.0.0.1@tcp:/lustre', options: [], autoMount: false, desiredMounted: true, mounted: true,
+        },
+        {
+          id: 'lab-b', name: 'lustre', cluster: { id: 'c-dev', name: '测试集群' },
+          owner: 'deployment', path: '/mnt/lab-b',
+          source: '10.0.0.2@tcp:/lustre', options: [], autoMount: false, desiredMounted: true, mounted: true,
+        },
+      ],
     },
   }));
   await mockPolicyOverview(page);
@@ -488,7 +496,7 @@ test('wizard uses filesystem names, hides pool timestamps, restricts time compar
 
   await page.goto('/console/#/policies/new');
   await page.getByLabel('策略名称').fill('fs-name-policy');
-  await select(page, 'Lustre 文件系统', '生产集群 FS');
+  await select(page, 'Lustre 文件系统', '生产集群 / lustre');
 
   // 源池下拉项仅展示可用容量，不展示观测/创建时间。
   const sourceControl = page.getByLabel('源池').and(page.getByRole('combobox'));
@@ -526,12 +534,67 @@ test('wizard uses filesystem names, hides pool timestamps, restricts time compar
     spec: { enabled: true, target: { filesystem: 'lab-a' } },
   });
   const detail = drawerTitle(page, 'fs-name-policy');
-  await expect(detail.getByRole('link', { name: '生产集群 FS', exact: true })).toBeVisible();
+  await expect(detail.getByRole('link', { name: '生产集群 / lustre', exact: true })).toBeVisible();
   await expect(detail.getByRole('button', { name: '导出策略 JSON' })).toHaveCount(0);
   await expect(detail.getByText('策略原文', { exact: true })).toHaveCount(0);
   await expect(detail.getByRole('button', { name: '启用', exact: true })).toHaveCount(0);
   await expect(detail.getByRole('button', { name: '停用', exact: true })).toHaveCount(0);
   await expect(detail.getByRole('button', { name: '立即运行' })).toHaveCount(0);
+});
+
+test('editing an unrelated field preserves unchanged legacy time equality clauses', async ({ page }) => {
+  await mockWizardResources(page);
+  await mockPolicyOverview(page);
+  const legacyDefinition = {
+    apiVersion: 'hsm.storage.io/v1alpha3',
+    kind: 'Policy',
+    metadata: { name: 'legacy-time-policy', description: '旧描述' },
+    spec: {
+      enabled: true,
+      target: {
+        filesystem: 'lab-a',
+        objectType: 'file',
+        directoryScope: { root: '/', excludedSubtrees: [] },
+        where: { all: [{ field: 'object.last_access', op: 'eq', value: '1d' }] },
+      },
+      trigger: { type: 'periodic', interval: '1h' },
+      objective: { type: 'exhaust' },
+      rules: {
+        defaults: { action: { type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold', maxFileBytes: '10GiB' } } },
+        exclude: [],
+        entries: [{ name: '规则 1', priority: 1, match: true, decision: 'execute' }],
+      },
+      execution: {
+        activation: { mode: 'preview' },
+        budget: { run: { maxOperations: 100, maxSubmitAttempts: 100, maxObjectLogicalBytes: '100GiB', maxDuration: '30m' } },
+      },
+    },
+  };
+  let savedDefinition: Record<string, unknown> | undefined;
+  await page.route(/\/api\/policies\/77(?:\?|$)/, async (route) => {
+    if (route.request().method() === 'PUT') {
+      savedDefinition = route.request().postDataJSON() as Record<string, unknown>;
+      await route.fulfill({
+        json: { id: 77, revision: 2, idExact: '77', revisionExact: '2', definition: savedDefinition, resourceBindings: [] },
+      });
+      return;
+    }
+    await route.fulfill({
+      json: { id: 77, revision: 1, idExact: '77', revisionExact: '1', definition: savedDefinition ?? legacyDefinition, resourceBindings: [] },
+    });
+  });
+
+  await page.goto('/console/#/policies/77/edit');
+  await page.getByLabel('描述').fill('仅修改描述');
+  for (let i = 0; i < 5; i += 1) {
+    await page.getByRole('button', { name: '下一步' }).click();
+  }
+  await page.getByRole('button', { name: '保存策略' }).click();
+  await expect(page).toHaveURL(/#\/policies\/77$/);
+  expect(savedDefinition).toMatchObject({
+    metadata: { description: '仅修改描述' },
+    spec: { target: { where: { all: [{ field: 'object.last_access', op: 'eq', value: '1d' }] } } },
+  });
 });
 
 test('the compiled wizard previews and saves a real enabled revision, with exact read-only export and edit conflicts', { tag: '@daemon' }, async ({ page, request, baseURL }) => {

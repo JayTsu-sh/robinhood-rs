@@ -10,7 +10,7 @@ import RunHistoryTable from '@/components/RunHistoryTable';
 import { policyPoolPair, readEditablePolicy } from '@/domain/tieringPolicy';
 import { executionFilters, getRunStatistics, runHistoryPath } from '@/services/executions';
 import { getPolicy, policyDetailsPath, policyEditPath, type PolicyRevision } from '@/services/policies';
-import { listResourceManagement } from '@/services/resourceManagement';
+import { filesystemDisplayNames, listResourceManagement } from '@/services/resourceManagement';
 import { filesystemDetailsPath } from '@/services/tiering';
 import { useInventory } from '@/services/useInventory';
 import { usePolicyEvents } from '@/services/usePolicyEvents';
@@ -103,8 +103,8 @@ export default function PolicyDetailDrawer({ id, revision, onClose }: Props) {
       listResourceManagement(signal).catch(() => undefined),
     ]);
     const fsId = row.definition.spec.target.filesystem;
-    const registration = management?.resources.find((item) => item.id === fsId);
-    const filesystemName = registration?.name || registration?.source?.match(/:\/([^/]+)/)?.[1] || fsId;
+    const names = filesystemDisplayNames([{ id: fsId }], management?.resources);
+    const filesystemName = names[fsId] || fsId;
     return { row, filesystemName };
   }, [id, revision]);
   const { state, refresh } = useInventory(load, load, { keepPrevious: true, queueRefresh: true });

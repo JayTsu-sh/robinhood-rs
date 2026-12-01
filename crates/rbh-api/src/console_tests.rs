@@ -87,10 +87,9 @@ async fn console_registration_is_authorized_and_restored_without_mounting() {
         )
         .unwrap();
     let mut events = open_resource_events(&server).await;
-    let id = FileSystemId::new(format!("mount-{}", &observer[..12])).unwrap();
     let endpoint = "/api/filesystems/management";
     let request = json!({
-        "id": id, "name": "Lustre 测试资源",
+        "name": "Lustre 测试资源",
         "mount": { "type": "managed", "filesystem": "testfs", "mgsNids": "192.0.2.1@tcp",
           "mountNow": false, "autoMount": true }
     });
@@ -100,18 +99,30 @@ async fn console_registration_is_authorized_and_restored_without_mounting() {
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
     server.add_header(AUTHORIZATION, "Bearer mount-rest-test");
-    let unsafe_path = json!({
-        "id": id, "name": "Lustre 测试资源",
+    let explicit_id_rejected = json!({
+        "id": "manual-id", "name": "Lustre 测试资源",
+        "mount": { "type": "managed", "filesystem": "testfs", "mgsNids": "192.0.2.1@tcp" }
+    });
+    server
+        .post(endpoint)
+        .json(&explicit_id_rejected)
+        .await
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    let explicit_path_rejected = json!({
+        "name": "Lustre 测试资源",
         "mount": { "type": "managed", "filesystem": "testfs", "mgsNids": "192.0.2.1@tcp", "path": "/tmp" }
     });
     server
         .post(endpoint)
-        .json(&unsafe_path)
+        .json(&explicit_path_rejected)
         .await
-        .assert_status_bad_request();
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
     let created = server.post(endpoint).json(&request).await;
     created.assert_status(StatusCode::CREATED);
-    let mount_path = PathBuf::from(created.json::<Value>()["path"].as_str().unwrap());
+    let created_view = created.json::<Value>();
+    let id = FileSystemId::new(created_view["id"].as_str().unwrap()).unwrap();
+    assert!(id.as_str().chars().all(|c| c.is_ascii_digit()));
+    let mount_path = PathBuf::from(created_view["path"].as_str().unwrap());
     assert_eq!(mount_path.parent(), Some(root.as_path()));
     assert!(mount_path.file_name().unwrap().to_str().unwrap().starts_with("lustre-"));
     assert!(initial.contains(&id));
@@ -227,16 +238,11 @@ async fn cluster_membership_groups_distinct_sources_and_survives_restart() {
     server.add_header(AUTHORIZATION, "Bearer cluster-rest-test");
     let endpoint = "/api/filesystems/management";
     let mut cluster_ids = Vec::new();
+    let mut member_ids = Vec::new();
     for (index, name) in ["  集群 A  ", "集群 A", "集群 B"].into_iter().enumerate() {
-        let id = format!("member-{index}-{}", &observer[..12]);
-        // A nonempty directory rejects mounting before any Lustre host command runs.
-        let path = root.join(&id);
-        std::fs::create_dir(&path).unwrap();
-        std::fs::write(path.join("occupied"), "fixture").unwrap();
         let mut request = json!({
-            "id": id,
             "mount": { "type": "managed", "filesystem": "testfs", "mgsNids": format!("192.0.2.{}@tcp", index + 1),
-                "autoMount": true, "mountNow": true }
+                "autoMount": true, "mountNow": false }
         });
         server
             .post(endpoint)
@@ -249,12 +255,24 @@ async fn cluster_membership_groups_distinct_sources_and_survives_restart() {
         let result = server.post(endpoint).json(&request).await;
         result.assert_status(StatusCode::CREATED);
         let view = result.json::<Value>();
+        let id = view["id"].as_str().unwrap().to_owned();
+        let path = PathBuf::from(view["path"].as_str().unwrap());
+        assert_eq!(path.parent(), Some(root.as_path()));
+        assert!(path.file_name().unwrap().to_str().unwrap().starts_with("lustre-"));
         assert_eq!(view["cluster"]["name"], name.trim());
         assert_eq!(view["autoMount"], true);
-        assert_eq!(view["desiredMounted"], true);
-        assert_eq!(view["lastMountError"], "挂载目录必须为空");
+        // A nonempty directory rejects mounting before any Lustre host command runs.
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("occupied"), "fixture").unwrap();
+        server
+            .post(&format!("{endpoint}/{id}"))
+            .json(&json!({"action":"mount"}))
+            .await
+            .assert_status_bad_request();
+        member_ids.push(id.parse::<u64>().unwrap());
         cluster_ids.push(view["cluster"]["id"].as_str().unwrap().to_owned());
     }
+    assert!(member_ids[0] < member_ids[1] && member_ids[1] < member_ids[2]);
     assert_eq!(cluster_ids[0], cluster_ids[1]);
     assert_ne!(cluster_ids[0], cluster_ids[2]);
 
@@ -506,22 +524,22 @@ async fn managed_removal_blocks_disabled_policy_and_recovers_last_member_on_rest
     };
     let server = gateway(make_admin());
     let endpoint = "/api/filesystems/management";
-    let id = format!("remove-{}", &observer[..12]);
-    let other = format!("other-{}", &observer[..12]);
-    let request = |id: &str, nids: &str| {
+    let request = |nids: &str| {
         json!({
-            "id": id, "clusterName": "移除测试",
+            "clusterName": "移除测试",
             "mount": { "type": "managed", "filesystem": "testfs", "mgsNids": nids, "mountNow": false }
         })
     };
-    let original = server.post(endpoint).json(&request(&id, "192.0.2.1@tcp")).await;
+    let original = server.post(endpoint).json(&request("192.0.2.1@tcp")).await;
     original.assert_status(StatusCode::CREATED);
-    let cluster = original.json::<Value>()["cluster"]["id"].clone();
-    server
-        .post(endpoint)
-        .json(&request(&other, "192.0.2.2@tcp"))
-        .await
-        .assert_status(StatusCode::CREATED);
+    let original_view = original.json::<Value>();
+    let id = original_view["id"].as_str().unwrap().to_owned();
+    let cluster = original_view["cluster"]["id"].clone();
+    let second = server.post(endpoint).json(&request("192.0.2.2@tcp")).await;
+    second.assert_status(StatusCode::CREATED);
+    let second_view = second.json::<Value>();
+    let other = second_view["id"].as_str().unwrap().to_owned();
+    let other_path = PathBuf::from(second_view["path"].as_str().unwrap());
 
     let policy_name = format!("disabled-{id}");
     let policy = sqlx::query("INSERT INTO policies (name, definition, enabled, revision) VALUES (?, ?, FALSE, 2)")
@@ -651,7 +669,7 @@ async fn managed_removal_blocks_disabled_policy_and_recovers_last_member_on_rest
     let view = server.get(endpoint).await.json::<Value>();
     assert_eq!(view["resources"].as_array().unwrap().len(), 1);
     assert_eq!(view["resources"][0]["cluster"]["id"], cluster);
-    std::fs::create_dir(root.join(&other)).unwrap();
+    std::fs::create_dir(&other_path).unwrap();
 
     // Simulate losing the process after the durable intent and kernel unmount.
     sqlx::query(
@@ -669,8 +687,10 @@ async fn managed_removal_blocks_disabled_policy_and_recovers_last_member_on_rest
     let server = gateway(restarted);
     let view = server.get(endpoint).await.json::<Value>();
     assert_eq!(view["resources"], json!([]));
-    assert!(root.join(&other).is_dir());
-    let added = server.post(endpoint).json(&request(&other, "192.0.2.2@tcp")).await;
+    assert!(other_path.is_dir());
+    let added = server.post(endpoint).json(&request("192.0.2.2@tcp")).await;
     added.assert_status(StatusCode::CREATED);
-    assert_ne!(added.json::<Value>()["cluster"]["id"], cluster);
+    let added_view = added.json::<Value>();
+    assert_ne!(added_view["id"], other);
+    assert_ne!(added_view["cluster"]["id"], cluster);
 }
