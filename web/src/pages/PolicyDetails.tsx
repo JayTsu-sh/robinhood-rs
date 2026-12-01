@@ -108,7 +108,7 @@ function Details({ row, historical, refresh }: { row: PolicyRevision; historical
                   }] : []),
                   ...(!historical ? [{
                     key: 'run', label: '当前或最近运行', span: { xs: 1, sm: 2, lg: 3 },
-                    children: <LatestRunLink run={row.latestRun} />,
+                    children: <LatestRunLink run={row.latestRun} inline />,
                   }] : []),
                 ]} />
               </Card>
