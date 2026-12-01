@@ -32,10 +32,17 @@ async function select(page: Page, label: string, option: string) {
   await expect(page.locator('.ant-select-dropdown:visible')).toHaveCount(0);
   const control = page.getByLabel(label, { exact: false }).and(page.getByRole('combobox'));
   await settle(control);
-  await control.press('ArrowDown');
-  const list = page.locator(`[id="${await control.getAttribute('aria-controls')}"]`);
   const escaped = option.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  await list.getByRole('option', { name: new RegExp(`^${escaped}(?:$| (?:可用|容量))`) }).click();
+  const pattern = new RegExp(`^${escaped}(?:$| (?:可用|容量))`);
+  await expect(async () => {
+    if ((await control.getAttribute('aria-expanded')) !== 'true') {
+      await control.press('ArrowDown');
+    }
+    const list = page.locator(`[id="${await control.getAttribute('aria-controls')}"]`);
+    const item = list.getByRole('option', { name: pattern });
+    await expect(item).toBeVisible({ timeout: 2_000 });
+    await item.click({ timeout: 2_000 });
+  }).toPass({ timeout: 10_000 });
 }
 
 async function mockWizardResources(page: Page) {
@@ -66,7 +73,7 @@ async function mockPolicyOverview(page: Page, policies: Record<string, unknown>[
   await page.route('**/api/runs/summary', (route) => route.fulfill({ json: runSummary }));
 }
 
-test('a tiering draft can be resumed and revalidated after changing the filesystem', async ({ page }) => {
+test('the wizard validates filesystem changes and discards unsaved forms without draft actions', async ({ page }) => {
   await mockWizardResources(page);
   await mockPolicyOverview(page);
   await page.goto('/console/#/policies');
@@ -84,8 +91,7 @@ test('a tiering draft can be resumed and revalidated after changing the filesyst
   await page.getByLabel('起始目录').fill('/team');
   await page.getByRole('button', { name: '添加排除目录' }).click();
   await page.getByLabel('排除子目录 1').fill('/team/archive');
-  await page.getByRole('button', { name: '保存草稿' }).click();
-  await expect(page.getByText('草稿已保存到当前浏览器')).toBeVisible();
+  await expect(page.getByRole('button', { name: /保存草稿|恢复草稿/ })).toHaveCount(0);
   const nav = page.getByRole('navigation', { name: '控制台导航' });
   const lustreLink = () => nav.getByRole('link', { name: 'Lustre 文件系统' });
   // 分组在 SubMenu 里，先展开才能点到「Lustre 文件系统」。
@@ -96,12 +102,32 @@ test('a tiering draft can be resumed and revalidated after changing the filesyst
   page.once('dialog', (dialog) => dialog.accept());
   await lustreLink().click();
   await expect(pageTitle(page, 'Lustre 文件系统')).toBeVisible();
-  await page.goto('/console/#/policies/new');
-  await page.getByRole('button', { name: '恢复草稿' }).click();
-  await expect(page.getByLabel('策略名称')).toHaveValue('daily-tiering');
-  await page.getByRole('button', { name: '下一步' }).click();
-  await expect(page.getByLabel('排除子目录 1')).toHaveValue('/team/archive');
-  await page.getByRole('button', { name: '上一步' }).click();
+  await page.evaluate(() => {
+    localStorage.setItem('rbh.console.policy-draft.v1.new.legacy', JSON.stringify({
+      version: 1,
+      slot: 'legacy',
+      values: {
+        name: 'legacy-draft-name',
+        filesystem: 'lab-a',
+        sourcePool: 'hot',
+        targetPool: 'cold',
+        scoped: true,
+        root: '/legacy',
+        excludedSubtrees: [],
+        include: { join: 'all', clauses: [] },
+        exclude: { join: 'any', clauses: [] },
+        rules: [],
+      },
+      settings: { enabled: false, mode: 'preview' },
+    }));
+  });
+  await page.goto('/console/#/policies/new?draft=legacy');
+  await expect(page.getByLabel('策略名称')).toHaveValue('');
+  await expect(page.getByRole('button', { name: /保存草稿|恢复草稿/ })).toHaveCount(0);
+  await page.getByLabel('策略名称').fill('fresh-tiering');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  await select(page, '源池', 'hot');
+  await select(page, '目标池', 'cold');
   await select(page, 'Lustre 文件系统', 'lab-b');
   await expect(page.getByText('选择源池', { exact: true })).toBeVisible();
   await expect(page.getByText('选择目标池', { exact: true })).toBeVisible();
@@ -490,10 +516,11 @@ test('the compiled wizard previews and saves a real disabled revision, with exac
   )).toBe(false);
 
   await saveWithWriter();
-  await expect(drawerTitle(page, name)).toBeVisible();
-  await expect(page.getByText('已停用', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '启用策略' })).toBeVisible();
-  await expect(page.getByRole('button', { name: '立即运行' })).toBeDisabled();
+  const savedDrawer = drawerTitle(page, name);
+  await expect(savedDrawer).toBeVisible();
+  await expect(savedDrawer.getByText('已停用', { exact: true })).toBeVisible();
+  await expect(savedDrawer.getByRole('button', { name: '启用', exact: true })).toBeVisible();
+  await expect(savedDrawer.getByRole('button', { name: '立即运行' })).toBeDisabled();
   const pathMatch = /\/policies\/(\d+)$/.exec(page.url());
   expect(pathMatch).not.toBeNull();
   const id = pathMatch![1];

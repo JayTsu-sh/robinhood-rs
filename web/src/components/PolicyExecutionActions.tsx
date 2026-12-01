@@ -1,13 +1,14 @@
 import { Link, useNavigate } from '@umijs/max';
 import { Alert, Button, Flex, Input, Modal, Tooltip, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
 import { runDetailsPath, type LatestRun } from '@/services/executions';
 import { deletePolicy, requestPolicyRun, setPolicyEnabled, writeError, writerTransportAllowed } from '@/services/policies';
 import { requestError } from '@/services/useInventory';
 import { isActiveRun } from './ExecutionStatus';
 
-const labels = { enable: '启用策略', disable: '停用策略', run: '立即运行', delete: '删除策略' };
+const linkStyle = { padding: 0, height: 'auto', lineHeight: 'inherit', border: 0 };
+
+const labels = { enable: '启用', disable: '停用', run: '立即运行', delete: '删除' };
 type Action = keyof typeof labels;
 const explanations: Record<Action, string> = {
   enable: '启用会保存一个新修订，并按策略配置的周期调度。',
@@ -25,12 +26,11 @@ interface Props {
   showToggle?: boolean;
   showDelete?: boolean;
   onRefresh: () => void;
-  /** 自定义触发入口：传入后组件只保留确认弹窗，入口由调用方渲染 */
-  trigger?: (openRun: () => void) => ReactNode;
+  compact?: boolean;
 }
 
 export default function PolicyExecutionActions(
-  { id, revision, name, enabled, latestRun, showToggle, showDelete, onRefresh, trigger }: Props,
+  { id, revision, name, enabled, latestRun, showToggle, showDelete, onRefresh, compact = false }: Props,
 ) {
   const [action, setAction] = useState<Action>();
   const [saving, setSaving] = useState(false);
@@ -107,24 +107,22 @@ export default function PolicyExecutionActions(
   }
 
   return (
-    <Flex gap={12} align="center" wrap>
-      {trigger ? trigger(() => setAction('run')) : <>
-        {showToggle && <Button onClick={() => setAction(enabled ? 'disable' : 'enable')}>
-          {enabled ? labels.disable : labels.enable}
-        </Button>}
-        {enabled && active
-          ? <Link to={runDetailsPath(latestRun.id)}>查看当前运行</Link>
-          : <Button type={showToggle ? 'default' : 'link'} style={showToggle ? undefined : { padding: 0 }}
-              disabled={!enabled} onClick={() => setAction('run')}>{labels.run}</Button>}
-      </>}
+    <Flex gap={compact ? 10 : 12} align="center" wrap={!compact}>
+      {showToggle && <Button type={compact ? 'link' : 'default'} style={compact ? linkStyle : undefined} onClick={() => setAction(enabled ? 'disable' : 'enable')}>
+        {enabled ? labels.disable : labels.enable}
+      </Button>}
+      {enabled && active
+        ? <Link to={runDetailsPath(latestRun.id)}>查看当前运行</Link>
+        : <Button type={showToggle && !compact ? 'default' : 'link'} style={showToggle && !compact ? undefined : linkStyle}
+            disabled={!enabled} onClick={() => setAction('run')}>{labels.run}</Button>}
       {showDelete && (hasActiveRun ? (
         <Tooltip title="策略存在派发中/待核对运行，结束后可删除">
           <span className="rbh-disabled-action" style={{ display: 'inline-block', cursor: 'not-allowed' }}>
-            <Button type="link" danger style={{ padding: 0 }} disabled>{labels.delete}</Button>
+            <Button type="link" danger style={linkStyle} disabled>{labels.delete}</Button>
           </span>
         </Tooltip>
       ) : (
-        <Button type="link" danger style={{ padding: 0 }} onClick={() => setAction('delete')}>{labels.delete}</Button>
+        <Button type="link" danger style={linkStyle} onClick={() => setAction('delete')}>{labels.delete}</Button>
       ))}
       <Modal title={action && labels[action]} open={action !== undefined} onCancel={close} onOk={submit}
         okText={action && labels[action]} cancelText="取消" confirmLoading={saving}
