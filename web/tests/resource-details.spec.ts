@@ -141,7 +141,9 @@ test('shows a restored mount and shares managed removal between the list and det
   await expect(row).toContainText('已挂载');
   await expect(row).toContainText('正在等待首次资源快照');
   const metrics = page.locator('.lustre-metric-value');
-  await expect(metrics).toHaveText(['0']);
+  // 注册态 mounted=true 经 withLiveMountStatus 归一为 mounted + collection pending，
+  // 该集群落 pending（不计入正常/异常），未归属挂载点为空，故三项全 0。
+  await expect(metrics).toHaveText(['0', '0', '0']);
   const label = '卸载并移除';
   // 操作列收拢为「详情 + ⋮」：次级操作从下拉菜单进入，危险项用危险色。
   await row.getByRole('button', { name: '更多操作', exact: true }).click();
@@ -193,7 +195,7 @@ test('shows a restored mount and shares managed removal between the list and det
   await expect(confirm).toBeEnabled();
   await confirm.click();
   await expect(page).toHaveURL(/resources$/);
-  await expect(metrics).toHaveText(['0']);
+  await expect(metrics).toHaveText(['0', '0', '0']);
   await expect(row).toHaveCount(0);
 });
 
@@ -233,9 +235,9 @@ test('filters whole clusters, retains the filter on return, and retries the fail
   await page.setViewportSize({ width: 390, height: 850 });
   await page.goto('/console/#/resources');
   const metrics = page.locator('.lustre-metric-value');
-  await expect(metrics).toHaveText(['1']);
+  await expect(metrics).toHaveText(['1', '1', '1']);
   await expect(page.getByText('待确认集群成员')).toBeVisible();
-  // 集群统计已隐藏：用 URL 深链验证整集群筛选，行过滤与响应式行为不变。
+  // 三项统计已渲染：用 URL 深链验证整集群筛选，行过滤与响应式行为不变。
   await page.goto('/console/#/resources?health=abnormal');
   await expect(page.getByRole('row').filter({ hasText: name })).toHaveCount(2);
   await expect(page.getByText('待确认集群成员')).toHaveCount(0);
@@ -262,7 +264,7 @@ test('filters whole clusters, retains the filter on return, and retries the fail
   await row.getByRole('button', { name: '更多操作', exact: true }).click();
   await page.locator('.ant-dropdown:visible').getByRole('button', { name: '重试挂载' }).click();
   await page.getByRole('dialog', { name: '重试挂载' }).getByRole('button', { name: '确认' }).click();
-  await expect(metrics).toHaveText(['1']);
+  await expect(metrics).toHaveText(['1', '0', '1']);
   await expect(row).toHaveCount(0);
   await page.goto('/console/#/resources');
   await expect(row).toContainText('已挂载');
@@ -660,9 +662,9 @@ test('updates the open resource on notification and follows an associated policy
 
   const nav = page.getByRole('navigation', { name: '控制台导航' });
   const storageGroup = nav.locator('.ant-menu-submenu-title').filter({ hasText: '存储资源' });
-  // 新外壳把「Lustre 文件系统」收进 SubMenu，未展开时链接不可点。
+  // 新外壳把「Lustre 集群」收进 SubMenu，未展开时链接不可点。
   if (await storageGroup.getAttribute('aria-expanded') !== 'true') await storageGroup.click();
-  await nav.getByRole('link', { name: 'Lustre 文件系统' }).click();
+  await nav.getByRole('link', { name: 'Lustre 集群' }).click();
   const row = (id: string) => page.getByRole('row').filter({
     has: page.locator(`a[href="#/resources/detail?filesystem=${id}"]`),
   });
@@ -957,7 +959,7 @@ test('drawer clicks never replace the navigation that triggered them', async ({ 
   await expect(page).toHaveURL(/#\/policies$/);
   await expect(page.getByRole('dialog', { name: 'lab-a' })).toHaveCount(0);
 
-  // 侧栏「Lustre 文件系统」：先打开详情，再从侧栏导航回列表。
+  // 侧栏「Lustre 集群」：先打开详情，再从侧栏导航回列表。
   // 若侧栏链接被抽屉的关闭逻辑吞掉，URL 会落成带筛选的 #/resources?health=normal。
   await page.goto('/console/#/resources?health=normal');
   await page.getByRole('link', { name: 'lab-a', exact: true }).click();
@@ -965,7 +967,7 @@ test('drawer clicks never replace the navigation that triggered them', async ({ 
   const nav = page.getByRole('navigation', { name: '控制台导航' });
   const storage = nav.locator('.ant-menu-submenu-title').filter({ hasText: '存储资源' });
   if (await storage.getAttribute('aria-expanded') !== 'true') await storage.click();
-  await nav.getByRole('link', { name: 'Lustre 文件系统' }).click();
+  await nav.getByRole('link', { name: 'Lustre 集群' }).click();
   await expect(page).toHaveURL(/#\/resources$/);
   await expect(page.getByRole('dialog', { name: 'lab-a' })).toHaveCount(0);
 
@@ -1061,7 +1063,7 @@ test('closing from outside keeps the list filter and a detail route without a fi
   await expect(drawerTitle(page, 'lab-a')).toBeVisible();
 
   // 点抽屉外的页头标题：关闭抽屉，回列表并保留 health 筛选。
-  await page.locator('.ant-page-header-heading-title').filter({ hasText: 'Lustre 文件系统' }).click();
+  await page.locator('.ant-page-header-heading-title').filter({ hasText: 'Lustre 集群' }).click();
   await expect(page.getByRole('dialog', { name: 'lab-a' })).toHaveCount(0);
   await expect(page).toHaveURL(/#\/resources\?health=normal$/);
   await expect(page.getByRole('button', { name: '清除筛选' })).toBeVisible();
