@@ -316,6 +316,10 @@ test('shows -- statistics and disables cluster filters when mount ownership is u
   }
   await expect(page.getByRole('alert')).toContainText('集群挂载信息读取失败');
   await expect(page.getByRole('alert')).toContainText('挂载信息暂时不可用');
+  // 归属快照缺失时不能把整表判成「未归属」：集群名列与统计一致显示 --。
+  const clusterCell = page.getByRole('row').filter({ hasText: 'orphan' }).getByRole('cell').nth(2);
+  await expect(clusterCell).toHaveText('--');
+  await expect(clusterCell).not.toHaveText('未归属');
   await page.getByRole('button', { name: '筛选正常集群' }).click({ force: true });
   await expect(page).toHaveURL(/#\/resources$/);
   await expect(page.getByRole('row').filter({ hasText: 'orphan' })).toBeVisible();

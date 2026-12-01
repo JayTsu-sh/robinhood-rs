@@ -44,7 +44,7 @@ const pagination: TablePaginationConfig = {
 
 function resourceColumns(
   now: number, filter: ResourceFilter | null, refresh: () => void,
-  selectRemoval: (resource: ResourceRegistration) => void,
+  selectRemoval: (resource: ResourceRegistration) => void, membershipAvailable: boolean,
 ): ProColumns<ClusterRow>[] {
   return [
     {
@@ -105,9 +105,10 @@ function resourceColumns(
     {
       title: '集群名称',
       width: 110,
+      // 没有归属快照时无法判定「未归属」：与统计不可用态一致显示 --，避免整表误报。
       render: (_, { registration }) => registration?.cluster
         ? <span className="lustre-long-value">{registration.cluster.name}</span>
-        : <span className="lustre-cell-note">未归属</span>,
+        : <span className="lustre-cell-note">{membershipAvailable ? '未归属' : EMPTY_TEXT}</span>,
     },
     {
       title: '挂载路径',
@@ -378,7 +379,7 @@ export default function Resources() {
         <h2 className="lustre-table-title">Lustre 文件系统</h2>
         <div className="rbh-table-panel">
           <ProTable
-            columns={resourceColumns(now, healthFilter, refreshResources, selectRemoval)}
+            columns={resourceColumns(now, healthFilter, refreshResources, selectRemoval, metricsAvailable)}
             dataSource={rows}
             rowKey="key"
             search={false}
