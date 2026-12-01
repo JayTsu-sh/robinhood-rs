@@ -1879,11 +1879,7 @@ pub(crate) mod scoped_api_tests {
         assert_eq!(history.json::<Value>(), created);
 
         let nested = resource_document("Selector", &alias, json!({"where": {"selectorRef": name}}));
-        server
-            .post(base)
-            .json(&nested)
-            .await
-            .assert_status(StatusCode::CREATED);
+        server.post(base).json(&nested).await.assert_status(StatusCode::CREATED);
         let cycle = resource_document("Selector", &name, json!({"where": {"selectorRef": alias}}));
         let response = server.put(&selector_url).json(&cycle).await;
         response.assert_status_bad_request();

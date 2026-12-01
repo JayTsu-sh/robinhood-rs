@@ -172,9 +172,7 @@ impl PolicyStore {
             .collect::<std::collections::BTreeSet<_>>();
         let mut bindings: Vec<_> = resources
             .iter()
-            .filter(|resource| {
-                resource.kind == ResourceKind::Selector && compiled.selectors.contains(&resource.name)
-            })
+            .filter(|resource| resource.kind == ResourceKind::Selector && compiled.selectors.contains(&resource.name))
             .map(ResourceRevision::binding)
             .collect();
         bindings.extend(actions.into_iter().map(|action| ResourceBinding {
