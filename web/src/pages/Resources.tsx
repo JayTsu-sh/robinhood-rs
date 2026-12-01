@@ -80,10 +80,10 @@ function resourceColumns(
         if (registration?.owner === 'daemon') {
           actions.push({
             key: 'remove',
-            title: '卸载并移除',
+            title: '移除',
             danger: true,
             node: <Button type="link" size="small" danger className="lustre-table-button"
-              onClick={() => selectRemoval(registration)}>卸载并移除</Button>,
+              onClick={() => selectRemoval(registration)}>移除</Button>,
           });
           if (mountStatus !== 'mounted' && registration.lastMountError && !registration.removePending) {
             actions.push({

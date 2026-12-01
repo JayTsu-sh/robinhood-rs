@@ -28,6 +28,7 @@ export const conditionFields = {
 export const comparisons = { eq: '=', ne: '≠', lt: '<', lte: '≤', gt: '>', gte: '≥' };
 export const namespaceComparisons = { eq: '=', ne: '≠', glob: '通配匹配' };
 export const ageComparisons = { older_than: '超过', lt: '<', lte: '≤', gt: '>', gte: '≥' };
+const readableAgeComparisons = { ...ageComparisons, ...comparisons };
 export const candidateOrders = {
   fid: '按 FID', oldest_access: '最久未访问优先', newest_access: '最近访问优先',
   oldest_modification: '最久未修改优先', largest_first: '大文件优先',
@@ -246,7 +247,7 @@ function readGroup(expression: unknown): ConditionGroup {
       if (!Object.hasOwn(namespaceComparisons, op) || typeof value !== 'string') throw new Error('Unsupported path filter');
       return { field, op, amount: value, unit: '' };
     }
-    const supported = Object.hasOwn(field === 'object.size' || identity ? comparisons : ageComparisons, op);
+    const supported = Object.hasOwn(field === 'object.size' || identity ? comparisons : readableAgeComparisons, op);
     if (!supported) throw new Error('Unsupported comparison');
     if (identity) {
       if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 0xffffffff) {
@@ -394,6 +395,9 @@ export function validateStep(step: WizardStep, v: WizardValues, filesystems: Fil
       } else if (clause.field === 'object.size') {
         checkQuantity(path, clause, sizeFactors, maxI64, true);
       } else {
+        if (!Object.hasOwn(ageComparisons, clause.op)) {
+          report([...path, 'op'], '时间条件不支持等于或不等于');
+        }
         checkQuantity(path, clause, durationFactors, BigInt(90_000_000) * durationFactors.d);
       }
     });

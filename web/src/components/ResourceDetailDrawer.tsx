@@ -205,8 +205,6 @@ export default function ResourceDetailDrawer({ id, onClose }: Props) {
         width={1000}
         title={registration?.name || resource?.id || id}
         icon={<ClusterOutlined />}
-        // 副标题用真实挂载路径，避免与标题里的文件系统名重复。
-        subTitle={resource?.mountPath ? `挂载于 ${resource.mountPath}` : undefined}
         onClose={onClose}
         activeKey={tab}
         onTabChange={changeTab}

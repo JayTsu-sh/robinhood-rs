@@ -143,11 +143,11 @@ test('shows a restored mount and shares managed removal between the list and det
   const metrics = page.locator('.lustre-metric-value');
   await expect(metrics).toHaveText(['0']);
   const label = '卸载并移除';
-  // 操作列去掉「详情」后全部平铺展示，不再折叠到「⋮」下拉菜单。
+  // 操作列去掉「详情」后全部平铺展示，不再折叠到「⋮」下拉菜单；移除按钮简写为「移除」。
   await expect(row.getByRole('link', { name: '详情' })).toHaveCount(0);
   await expect(row.getByRole('button', { name: '更多操作' })).toHaveCount(0);
   await expect(row.getByRole('button', { name: '编辑名称', exact: true })).toBeVisible();
-  const removeButton = row.getByRole('button', { name: label, exact: true });
+  const removeButton = row.getByRole('button', { name: '移除', exact: true });
   await expect(removeButton).toBeVisible();
   await expect(removeButton).toHaveClass(/ant-btn-dangerous/);
   await removeButton.click();
@@ -179,7 +179,7 @@ test('shows a restored mount and shares managed removal between the list and det
   // 未筛选列表里该行仍在（health=abnormal 过滤在详情打开期间可能刷新掉该行）。
   await page.goto('/console/#/resources');
   await expect(row).toBeVisible();
-  await row.getByRole('button', { name: label, exact: true }).click();
+  await row.getByRole('button', { name: '移除', exact: true }).click();
   const confirm = dialog.getByRole('button', { name: /卸载并移除$/ });
   await expect(confirm).toBeEnabled();
   blocked = true;
@@ -386,7 +386,7 @@ test('updates the open resource on notification and follows an associated policy
   await expect(header.locator('.rbh-drawer-detail-icon')).toHaveCount(1);
   await expect(header.getByRole('heading', { name: 'lab-a', exact: true })).toHaveCount(1);
   await expect(header.locator('.rbh-drawer-detail-title')).toHaveText('lab-a');
-  await expect(header.locator('.rbh-drawer-detail-subtitle')).toHaveText('挂载于 /mnt/lab');
+  await expect(header.locator('.rbh-drawer-detail-subtitle')).toHaveCount(0);
   // 任务 37：内容区浅灰底 + 整块单白卡；分区卡不再自带边框。
   const drawerContent = detail.locator('.rbh-drawer-detail-content');
   await expect(detail.locator('.rbh-drawer-detail-body'))
@@ -793,7 +793,7 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
   await expect(narrowHeader.locator('.rbh-drawer-detail-icon')).toHaveCount(1);
   await expect(narrowHeader.getByRole('heading', { name: 'lab-ost', exact: true })).toHaveCount(1);
   await expect(narrowHeader.locator('.rbh-drawer-detail-title')).toHaveText('lab-ost');
-  await expect(narrowHeader.locator('.rbh-drawer-detail-subtitle')).toHaveText('挂载于 /mnt/lab');
+  await expect(narrowHeader.locator('.rbh-drawer-detail-subtitle')).toHaveCount(0);
   expect(await narrowHeader.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   const ostTable = page.getByRole('region', { name: 'OST 容量' });
   await expect(ostTable.getByRole('columnheader'))
