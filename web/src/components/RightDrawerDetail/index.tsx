@@ -41,7 +41,7 @@ export type RightDrawerDetailProps = {
  * 详情抽屉内部还会叠加 680 表单抽屉、中弹确认框与 Popover，
  * 它们都由 Portal 渲染在 body 下，需要统一排除，避免嵌套操作把外层详情关掉。
  */
-const overlaySelector = [
+export const overlaySelector = [
   '.ant-drawer',
   '.ant-modal-root',
   '.ant-popover',
@@ -60,7 +60,7 @@ const overlaySelector = [
  *
  * 必须比较完整 hash（含 query），只比 pathname 会把同一详情的不同页签误判成同一条。
  */
-function targetsCurrentHash(nodes: EventTarget[]): boolean {
+export function targetsCurrentHash(nodes: EventTarget[]): boolean {
   const anchor = nodes.find((node): node is HTMLAnchorElement => node instanceof HTMLAnchorElement);
   if (!anchor) return false;
   const href = anchor.getAttribute('href');

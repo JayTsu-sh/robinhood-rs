@@ -9,6 +9,7 @@ import { isActiveRun, LatestRunLink, runStateOptions } from '@/components/Execut
 import InventoryPage from '@/components/InventoryPage';
 import InventoryStatistics from '@/components/InventoryStatistics';
 import PolicyDetailDrawer from '@/components/PolicyDetailDrawer';
+import PolicyWizardDrawer from '@/pages/PolicyWizard';
 import PolicyExecutionActions from '@/components/PolicyExecutionActions';
 import type { StatisticIconKind } from '@/components/Statistic';
 import { getRunStatistics, runDetailsPath, runHistoryPath } from '@/services/executions';
@@ -101,13 +102,21 @@ const pagination: TablePaginationConfig = {
 };
 
 export default function Policies() {
-  // `/policies/*` 是单条 splat 路由：列表时 splat 为空串，详情时是
-  // `<id>`（当前修订）或 `<id>/revisions/<修订>`（历史修订）。
+  // `/policies/*` 是单条 splat 路由：
+  // - `new` / `<id>/edit` 打开表单抽屉（新建 / 编辑策略）；
+  // - `<id>` / `<id>/revisions/<修订>` 打开详情抽屉；
+  // - 空串是列表。三者同属一条路由，开关抽屉不会卸载列表，筛选与分页得以保留。
   const { '*': splat = '' } = useParams();
-  const detail = splat ? /^([^/]+?)(?:\/revisions\/([^/]+))?$/.exec(splat) : null;
+  const creating = splat === 'new';
+  const editing = creating ? null : /^([^/]+)\/edit$/.exec(splat);
+  const wizardActive = creating || Boolean(editing);
+  const wizardId = editing?.[1];
+  const detail = !wizardActive && splat
+    ? /^([^/]+?)(?:\/revisions\/([^/]+))?$/.exec(splat) : null;
   const detailId = detail?.[1];
   const detailRevision = detail?.[2];
   const [params, setParams] = useSearchParams();
+  const draftSlot = params.get('draft') ?? undefined;
   const navigate = useNavigate();
 
   const loadPolicies = useCallback((signal: AbortSignal) =>
@@ -142,6 +151,15 @@ export default function Policies() {
     setPage(1);
   }
 
+  // 打开新建/编辑表单抽屉时保留列表筛选与分页参数（?filesystem= / ?enabled= 等），
+  // 关闭抽屉后地址原样回来；只剔除表单自己的 ?draft= 与详情抽屉的 ?tab=。
+  const wizardQuery = (() => {
+    const next = new URLSearchParams(params);
+    next.delete('draft');
+    next.delete('tab');
+    return next.size ? `?${next}` : '';
+  })();
+
   // 操作列：编辑、立即运行（或查看当前运行）内联，运行记录收进「更多」下拉。
   // 「立即运行」保持 Button 语义与禁用条件，触发 PolicyExecutionActions 的确认弹窗。
   const actions: ProColumns<TieringPolicy> = {
@@ -151,7 +169,7 @@ export default function Policies() {
       const active = row.latestRun?.revision === row.revision && isActiveRun(row.latestRun?.state);
       return (
         <Flex gap={16} align="center" wrap onClick={(event) => event.stopPropagation()}>
-          {row.editable && <Link to={policyEditPath(row.id)}>编辑</Link>}
+          {row.editable && <Link to={`${policyEditPath(row.id)}${wizardQuery}`}>编辑</Link>}
           <PolicyExecutionActions
             key={row.revision}
             id={row.id}
@@ -231,7 +249,7 @@ export default function Policies() {
   // 工具栏左组：新建策略锚点（保留链接语义）在最左，其后是 URL 来源标签。
   const toolbarLeft = (
     <Flex className="rbh-policies-leading" align="center" gap={8} wrap>
-      <Button type="primary" href="#/policies/new">新建策略</Button>
+      <Button type="primary" href={`#/policies/new${wizardQuery}`}>新建策略</Button>
       {filesystem && <Tag closable onClose={() => dropParam('filesystem')}>文件系统 {filesystem}</Tag>}
       {statusLabel && <Tag closable onClose={() => dropParam('enabled')}>{statusLabel}</Tag>}
       {policyId && <Tag closable onClose={() => dropParam('policy')}>策略 ID {policyId}</Tag>}
@@ -286,6 +304,19 @@ export default function Policies() {
     if (!splat || route !== `/policies/${splat}`) return;
     const next = new URLSearchParams(hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '');
     next.delete('tab');
+    navigate(`/policies${next.size ? `?${next}` : ''}`);
+  }
+
+  /**
+   * 关闭表单抽屉：回 `/policies` 并保留列表来源参数（如 ?filesystem=），
+   * 只剔除表单自己的 ?draft=；列表筛选与分页状态原样保留。
+   */
+  function closeWizard() {
+    const hash = window.location.hash;
+    const route = hash.replace(/^#/, '').split('?')[0];
+    if (!wizardActive || route !== `/policies/${splat}`) return;
+    const next = new URLSearchParams(hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '');
+    next.delete('draft');
     navigate(`/policies${next.size ? `?${next}` : ''}`);
   }
 
@@ -349,6 +380,15 @@ export default function Policies() {
           id={detailId}
           revision={detailRevision}
           onClose={closeDetail}
+        />
+      )}
+
+      {wizardActive && (
+        <PolicyWizardDrawer
+          key={`${wizardId ?? 'new'}/${draftSlot ?? ''}`}
+          id={wizardId}
+          slot={draftSlot}
+          onClose={closeWizard}
         />
       )}
     </>

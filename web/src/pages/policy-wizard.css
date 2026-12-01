@@ -1,12 +1,24 @@
 /*
- * 策略向导（/policies/new 与 /policies/:id/edit）。
- * 结构：Steps 卡 → 草稿工具条 → 左表单卡 / 右确认摘要卡 → 底部操作条。
+ * 策略向导（/policies/new 与 /policies/:id/edit）—— 右侧表单抽屉内的分步表单。
+ * 结构：[滚动区：Steps 卡 → 草稿工具条 → 表单卡 / 确认摘要卡] + [sticky 底部操作条]。
  */
 
 .rbh-wizard {
   display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* 仅内容区滚动；底部操作条固定在抽屉下沿，长表单滚到底不遮挡最后一行。 */
+.rbh-wizard-scroll {
+  display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 16px;
+  min-height: 0;
+  padding: 16px 24px;
+  overflow-y: auto;
 }
 
 /* 步骤条上方留白收紧，窄屏允许横向滚动 */
@@ -15,8 +27,9 @@
   overflow-x: auto;
 }
 
+/* 720 抽屉的内容宽约 672：步骤条压到 600 以内，宽屏不出现横向滚动。 */
 .rbh-wizard .rbh-wizard-steps .ant-steps {
-  min-width: 680px;
+  min-width: 600px;
 }
 
 /* 卡片内再套卡片（分步配置、预览结果）时拍平为分组块，避免双重描边 */
@@ -75,15 +88,24 @@
   padding-top: 8px;
 }
 
-/* 底部操作条：位于内容之后，不浮在表单之上，避免遮挡表单控件 */
+/* 底部操作条：sticky 在抽屉下沿，始终可见且不覆盖滚动内容 */
 .rbh-wizard-footer {
-  padding: 12px 16px;
-  border: 1px solid #f0f0f0;
-  border-radius: var(--rbh-radius);
+  flex: 0 0 auto;
+  padding: 12px 24px;
+  border-top: 1px solid #f0f0f0;
   background: #fff;
 }
 
+/* 抽屉内的读取失败 / 只读提示状态 */
+.rbh-wizard-state {
+  padding: 24px;
+}
+
 @media (max-width: 575px) {
+  .rbh-wizard-scroll {
+    padding: 12px;
+  }
+
   .rbh-wizard .rbh-wizard-steps > .ant-card-body {
     padding: 12px;
   }

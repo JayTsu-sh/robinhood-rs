@@ -530,3 +530,73 @@
   font-size: 12px;
 }
 
+/*
+ * LISA 右侧表单抽屉壳（RightDrawerPanel）：无遮罩、只有标题行 + 内容区，
+ * 表单内容自己负责「内部滚动 + sticky footer」；宽度由组件传入（680-760）。
+ * 注意与 `RightDrawerForm`（ProComponents DrawerForm 封装，.rbh-drawer-form）区分。
+ */
+.rbh-drawer-panel .ant-drawer-content-wrapper {
+  max-width: 92vw;
+}
+
+.rbh-drawer-panel .ant-drawer-content {
+  border-left: 1px solid #eef2f7;
+  box-shadow: -8px 0 24px rgba(15, 35, 65, 0.08);
+}
+
+.rbh-drawer-panel .ant-drawer-body {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+}
+
+.rbh-drawer-panel-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: #fff;
+}
+
+.rbh-drawer-panel-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 24px;
+  border-bottom: 1px solid #eef2f7;
+}
+
+.rbh-drawer-panel-heading {
+  min-width: 0;
+}
+
+.rbh-drawer-panel-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rbh-drawer-panel-title.ant-typography {
+  margin: 0;
+  color: var(--rbh-text-color);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.rbh-drawer-panel-subtitle.ant-typography {
+  font-size: 13px;
+}
+
+.rbh-drawer-panel-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}

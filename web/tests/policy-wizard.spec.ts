@@ -26,7 +26,7 @@ test('a tiering draft can be resumed and revalidated after changing the filesyst
   }
   await page.goto('/console/#/policies');
   await page.getByRole('link', { name: '新建策略' }).click();
-  await expect(pageTitle(page, '新建策略')).toBeVisible();
+  await expect(drawerTitle(page, '新建策略')).toBeVisible();
   await expect(page.getByRole('radio', { name: '集群内分层' })).toBeChecked();
   await expect(page.getByRole('radio', { name: /跨存储分层.*暂未开放/ })).toBeDisabled();
   await page.getByRole('button', { name: '下一步' }).click();
@@ -47,7 +47,7 @@ test('a tiering draft can be resumed and revalidated after changing the filesyst
   await nav.locator('.ant-menu-submenu-title').filter({ hasText: '存储资源' }).click();
   page.once('dialog', (dialog) => dialog.dismiss());
   await lustreLink().click();
-  await expect(pageTitle(page, '新建策略')).toBeVisible();
+  await expect(drawerTitle(page, '新建策略')).toBeVisible();
   page.once('dialog', (dialog) => dialog.accept());
   await lustreLink().click();
   await expect(pageTitle(page, 'Lustre 文件系统')).toBeVisible();
@@ -131,7 +131,7 @@ test('the wizard hides approval policy UI but keeps governance.approvalPolicyRef
 
   // 编辑沿用原值：字段依旧隐藏，提交载荷继续保持 approvalPolicyRef。
   await page.getByRole('link', { name: '编辑策略' }).click();
-  await expect(pageTitle(page, '编辑策略')).toBeVisible();
+  await expect(drawerTitle(page, '编辑策略')).toBeVisible();
   for (let i = 0; i < 4; i += 1) await page.getByRole('button', { name: '下一步' }).click();
   await expect(approvalField).toHaveCount(0);
   await page.getByRole('button', { name: '下一步' }).click();
@@ -140,6 +140,85 @@ test('the wizard hides approval policy UI but keeps governance.approvalPolicyRef
   await expect.poll(() => saves.length).toBe(2);
   expect(saves[1].spec.governance).toEqual({ authorizationRef: 'builtin-preview', approvalPolicyRef: 'builtin-preview' });
   expect(saves[1].metadata.name).toBe('approval-hidden');
+});
+
+test('the policy form drawer keeps a sticky footer and preserves list filters when closed', async ({ page }) => {
+  const capacity: Capacity = { status: 'missing', attemptedAt: null, sample: null, reason: null };
+  await page.route('**/api/filesystems', (route) => route.fulfill({
+    json: ['lab-a', 'lab-b'].map((id): FilesystemResource => ({
+      id, mountPath: `/mnt/${id}`, mountStatus: 'mounted', collectionStatus: 'collected',
+      observedAt: null, mount: null, capacity, tieringAvailable: true, previewAvailable: true, reason: null,
+      pools: ['hot', 'cold'].map((name, index) => ({ name, eligible: true, ostIndices: [index], reason: null, capacity })),
+    })),
+  }));
+  for (const resource of ['execution-profiles', 'authorization-policies', 'approval-policies']) {
+    await page.route(`**/api/${resource}`, (route) => route.fulfill({
+      json: [{ name: 'builtin-preview', revision: 1 }],
+    }));
+  }
+  await page.route('**/api/runs/summary', (route) => route.fulfill({ json: {
+    total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
+    exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
+  } }));
+  await page.route('**/api/policies?configuredOnly=true&includeLatestRun=true', (route) =>
+    route.fulfill({ json: Array.from({ length: 12 }, (_, index) => ({
+      id: 100 + index, revision: 1, idExact: String(100 + index), revisionExact: '1',
+      definition: {
+        metadata: { name: `策略 ${String(index + 1).padStart(2, '0')}` },
+        spec: {
+          target: { filesystem: 'lab-a' },
+          rules: { entries: [{ decision: 'execute', action: {
+            type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold' },
+          } }] },
+        },
+      },
+    })) }),
+  );
+
+  // 视口压矮，保证首屏表单就超过内容区高度，才能验证「内部滚动 + sticky footer」。
+  await page.setViewportSize({ width: 1440, height: 420 });
+  await page.goto('/console/#/policies?filesystem=lab-a');
+  await expect(page.getByRole('row').filter({ hasText: '策略 01' })).toBeVisible();
+  await page.locator('.ant-pagination-item-2').click();
+  await expect(page.locator('.ant-pagination-item-active')).toHaveText('2');
+
+  await page.getByRole('link', { name: '新建策略' }).click();
+  const drawer = drawerTitle(page, '新建策略');
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByLabel('策略名称')).toBeVisible();
+  // 表单抽屉宽度收在 680-760：比详情抽屉（1100）窄，比常规表单宽。
+  const drawerBox = await drawer.boundingBox();
+  expect(drawerBox).not.toBeNull();
+  expect(drawerBox!.width).toBeGreaterThanOrEqual(680);
+  expect(drawerBox!.width).toBeLessThanOrEqual(760);
+
+  // 长表单在抽屉内部滚动；footer 固定在抽屉下沿，不遮挡滚到底后的最后一行字段。
+  const scroll = drawer.locator('.rbh-wizard-scroll');
+  expect(await scroll.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  await scroll.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  expect(await scroll.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  const footer = drawer.locator('.rbh-wizard-footer');
+  const lastField = drawer.getByLabel('目标池').and(drawer.getByRole('combobox'));
+  const [footerBox, lastFieldBox] = await Promise.all([footer.boundingBox(), lastField.boundingBox()]);
+  expect(footerBox).not.toBeNull();
+  expect(lastFieldBox).not.toBeNull();
+  expect(lastFieldBox!.y + lastFieldBox!.height).toBeLessThanOrEqual(footerBox!.y + 1);
+  // footer 也贴住抽屉底边：它 sticky 在滚动区之外，而不是跟着内容滚走。
+  expect(Math.abs(footerBox!.y + footerBox!.height - (drawerBox!.y + drawerBox!.height))).toBeLessThanOrEqual(1);
+
+  // 取消不改列表状态：地址保留 ?filesystem=，分页仍在第 2 页。
+  await drawer.getByRole('button', { name: '取消' }).click();
+  await expect(page).toHaveURL(/#\/policies\?filesystem=lab-a$/);
+  await expect(drawer).toHaveCount(0);
+  await expect(page.locator('.ant-pagination-item-active')).toHaveText('2');
+  await expect(page.getByRole('row').filter({ hasText: '策略 11' })).toBeVisible();
+
+  // 「关闭抽屉」按钮同样保留筛选与分页。
+  await page.getByRole('link', { name: '新建策略' }).click();
+  await expect(drawerTitle(page, '新建策略')).toBeVisible();
+  await page.getByRole('button', { name: '关闭抽屉' }).click();
+  await expect(page).toHaveURL(/#\/policies\?filesystem=lab-a$/);
+  await expect(page.locator('.ant-pagination-item-active')).toHaveText('2');
 });
 
 test('the compiled wizard previews and saves a real disabled revision, with exact read-only export and edit conflicts', { tag: '@daemon' }, async ({ page, request, baseURL }) => {
@@ -216,7 +295,7 @@ test('the compiled wizard previews and saves a real disabled revision, with exac
   )).toBe(false);
 
   await saveWithWriter();
-  await expect(pageTitle(page, name)).toBeVisible();
+  await expect(drawerTitle(page, name)).toBeVisible();
   await expect(page.getByText('已停用', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '启用策略' })).toBeVisible();
   await expect(page.getByRole('button', { name: '立即运行' })).toBeDisabled();

@@ -144,12 +144,12 @@ export default function PolicyDetailDrawer({ id, revision, onClose }: Props) {
             <div className="rbh-detail-meta">
               {historical && <Link to={`${policyDetailsPath(row.idExact)}${listQuery}`}>查看当前修订</Link>}
               {!historical && !decoded && readPolicyDraft(row.idExact) && (
-                <Link to={policyEditPath(row.idExact)}>查看本地草稿</Link>
+                <Link to={`${policyEditPath(row.idExact)}${listQuery}`}>查看本地草稿</Link>
               )}
             </div>
           )}
           <Flex gap={12} align="center" wrap className="rbh-policy-detail-actions">
-            {!historical && decoded && <Link to={policyEditPath(row.idExact)}>编辑策略</Link>}
+            {!historical && decoded && <Link to={`${policyEditPath(row.idExact)}${listQuery}`}>编辑策略</Link>}
             {previous > 0n && (
               <Link to={`${policyDetailsPath(row.idExact, previous.toString())}${listQuery}`}>查看上一修订</Link>
             )}

@@ -44,11 +44,9 @@ export const NAV_SECTIONS: NavSection[] = [
 export const ROUTES: ConsoleRoute[] = [
   { path: '/', redirect: '/policies' },
   { path: '/policies/preview', component: '@/pages/PolicyPreview' },
-  { path: '/policies/new', component: '@/pages/PolicyWizard' },
-  { path: '/policies/:id/edit', component: '@/pages/PolicyWizard' },
-  // 列表与详情合并成一条 splat 路由（/policies ↔ /policies/:id、
-  // /policies/:id/revisions/:revision）：Umi 才不会在打开/关闭详情时
-  // 卸载列表实例，抽屉关闭后的列表刷新也才可控。
+  // 列表、详情与表单抽屉合并成一条 splat 路由（/policies ↔ /policies/:id、
+  // /policies/:id/revisions/:revision、/policies/new、/policies/:id/edit）：
+  // Umi 才不会在开关抽屉时卸载列表实例，筛选与分页得以保留。
   { path: '/policies/*', component: '@/pages/Policies' },
   // 列表与详情必须合并成「一条」路由：Umi 会为每条路由单独生成 React.lazy，
   // 即使 component 相同，两条路由也是两个组件类型，切换时仍会卸载重挂。
