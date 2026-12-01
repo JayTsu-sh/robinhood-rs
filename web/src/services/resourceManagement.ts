@@ -57,7 +57,7 @@ export function filesystemDisplayNames(
     };
   });
   const labels = new Map<string, string>(qualified.map(({ id, label }) => [id, label]));
-  for (let pass = 0; pass < 3; pass += 1) {
+  for (;;) {
     const counts = new Map<string, number>();
     for (const label of labels.values()) {
       counts.set(label, (counts.get(label) ?? 0) + 1);
@@ -65,8 +65,7 @@ export function filesystemDisplayNames(
     const duplicates = [...labels.entries()].filter(([, label]) => (counts.get(label) ?? 0) > 1);
     if (!duplicates.length) break;
     for (const [id, label] of duplicates) {
-      const suffix = ` (#${id})`;
-      labels.set(id, label.endsWith(suffix) ? `${label} [ID:${id}]` : `${label}${suffix}`);
+      labels.set(id, `${label} [ID:${id}]`);
     }
   }
   return Object.fromEntries(labels);

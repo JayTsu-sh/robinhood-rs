@@ -384,17 +384,16 @@ export function validateStep(
   };
   const sameClause = (left: Clause, right: Clause) =>
     left.field === right.field && left.op === right.op && left.amount === right.amount && left.unit === right.unit;
-  const legacyClauses = (field: FieldPath): Clause[] => {
+  const remainingRuleClauses = initial ? initial.rules.flatMap((rule) => rule.condition.clauses) : [];
+  const remainingFor = (field: FieldPath): Clause[] => {
     if (!initial) return [];
-    if (field.length === 1 && field[0] === 'include') return initial.include.clauses;
-    if (field.length === 1 && field[0] === 'exclude') return initial.exclude.clauses;
-    if (field[0] === 'rules' && typeof field[1] === 'number') {
-      return initial.rules.flatMap((rule) => rule.condition.clauses);
-    }
+    if (field.length === 1 && field[0] === 'include') return [...initial.include.clauses];
+    if (field.length === 1 && field[0] === 'exclude') return [...initial.exclude.clauses];
+    if (field[0] === 'rules' && typeof field[1] === 'number') return remainingRuleClauses;
     return [];
   };
   const checkGroup = (field: FieldPath, group: ConditionGroup) => {
-    const remaining = [...legacyClauses(field)];
+    const remaining = remainingFor(field);
     group.clauses.forEach((clause, i) => {
       const path = [...field, 'clauses', i];
       if (isNamespaceField(clause.field)) {

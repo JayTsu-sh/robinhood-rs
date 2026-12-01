@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { filesystemDisplayNames, type ResourceRegistration } from '../src/services/resourceManagement';
 import type { Capacity, FilesystemResource } from '../src/services/tiering';
 import { drawerTitle, pageTitle } from './page-title';
 import { installMockEventSource } from './resource-events';
@@ -633,9 +634,15 @@ test('the compiled wizard previews and saves a real enabled revision, with exact
     await expect(result.locator('.ant-statistic-content').first()).toHaveText(String(expected));
   }
 
+  const [filesystems, management] = await Promise.all([
+    request.get('/api/filesystems').then((res) => res.json() as Promise<FilesystemResource[]>),
+    request.get('/api/filesystems/management').then((res) => res.ok() ? res.json() as Promise<{ resources: ResourceRegistration[] }> : undefined),
+  ]);
+  const filesystemLabel = filesystemDisplayNames(filesystems, management?.resources)[filesystem!] || filesystem!;
+
   await page.goto('/console/#/policies/new');
   await page.getByLabel('策略名称').fill(name);
-  await select(page, 'Lustre 文件系统', filesystem!);
+  await select(page, 'Lustre 文件系统', filesystemLabel);
   await select(page, '源池', 'hot');
   await select(page, '目标池', 'cold');
   await next();

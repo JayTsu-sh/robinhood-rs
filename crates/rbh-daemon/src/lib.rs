@@ -88,7 +88,26 @@ pub async fn run() -> anyhow::Result<()> {
         .context("failed to open entry store")?;
     let runtime_registry = runtime::RuntimeRegistry::from_env()?;
     for filesystem in runtime_registry.iter() {
-        entry_store.register_filesystem(&filesystem.config).await?;
+        let mut tx = pool.begin().await.context("begin deployment filesystem registration")?;
+        let console_owned: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM console_lustre_resources
+             WHERE filesystem_id = ?
+               AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.removed')), 'false') != 'true'
+             LIMIT 1
+             FOR UPDATE",
+        )
+        .bind(filesystem.config.id.as_str())
+        .fetch_optional(&mut *tx)
+        .await
+        .context("check console ownership for deployment filesystem")?;
+        if console_owned.is_some() {
+            anyhow::bail!(
+                "deployment filesystem ID '{}' is already claimed by a console-managed registration",
+                filesystem.config.id
+            );
+        }
+        rbh_entry_store::store::EntryStore::register_filesystem_in_transaction(&filesystem.config, &mut tx).await?;
+        tx.commit().await.context("commit deployment filesystem registration")?;
         tracing::info!(
             filesystem = %filesystem.config.id,
             backend = ?filesystem.config.backend,
