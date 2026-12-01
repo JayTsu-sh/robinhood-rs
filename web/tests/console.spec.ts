@@ -304,7 +304,7 @@ test('editable active policy fits all compact actions without horizontal overflo
   }));
   await page.goto('/console/#/policies');
   const row = page.getByRole('row').filter({ hasText: '活跃可编辑策略' });
-  await expect(row.getByRole('link', { name: '编辑' })).toBeVisible();
+  await expect(row.getByRole('link', { name: '编辑', exact: true })).toBeVisible();
   await expect(row.getByRole('button', { name: '停用' })).toBeVisible();
   await expect(row.getByRole('link', { name: '查看当前运行' })).toHaveAttribute('href', '#/runs/501');
   await expect(row.getByRole('button', { name: '删除' })).toBeDisabled();
