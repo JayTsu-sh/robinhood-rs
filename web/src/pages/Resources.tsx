@@ -64,11 +64,11 @@ function resourceColumns(
     },
     {
       title: '操作',
-      width: 130,
+      width: 180,
       fixed: 'left',
       render: (_, { resource, registration, mountStatus }) => {
         if (!resource) return null;
-        // 详情入口收敛到文件系统名称列；操作列保留编辑名称与次级操作。
+        // 详情入口收敛到文件系统名称列；操作列平铺编辑名称、卸载并移除与重试挂载。
         const actions: ActionColumnItem[] = [];
         if (registration && !registration.removePending) {
           actions.push({
@@ -78,13 +78,12 @@ function resourceColumns(
           });
         }
         if (registration?.owner === 'daemon') {
-          // 下拉项只留 handle：ActionColumn 对「有 handle 的动作」渲染标题文本
-          // （danger 上危险色），node 永不渲染，二者并存会误导后续维护。
           actions.push({
             key: 'remove',
             title: '卸载并移除',
             danger: true,
-            handle: () => selectRemoval(registration),
+            node: <Button type="link" size="small" danger className="lustre-table-button"
+              onClick={() => selectRemoval(registration)}>卸载并移除</Button>,
           });
           if (mountStatus !== 'mounted' && registration.lastMountError && !registration.removePending) {
             actions.push({
@@ -95,7 +94,7 @@ function resourceColumns(
           }
         }
         if (!actions.length) return null;
-        return <ActionColumn actions={actions} showNum={1} spaceSize={8} />;
+        return <ActionColumn actions={actions} showNum={actions.length} spaceSize={8} />;
       },
     },
     {
@@ -387,7 +386,7 @@ export default function Resources() {
                 icon={<RedoOutlined aria-hidden />} loading={refreshing} onClick={refreshResources} />,
             ]}
             pagination={pagination}
-            scroll={{ x: 1215 }}
+            scroll={{ x: 1265 }}
             locale={{
               emptyText: <NoData description={allRows.length ? '没有符合筛选条件的文件系统' : '暂无 Lustre 资源'} />,
             }}

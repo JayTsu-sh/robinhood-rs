@@ -143,14 +143,14 @@ test('shows a restored mount and shares managed removal between the list and det
   const metrics = page.locator('.lustre-metric-value');
   await expect(metrics).toHaveText(['0']);
   const label = '卸载并移除';
-  // 操作列去掉「详情」后：「编辑名称」内联，次级危险操作在「⋮」下拉菜单中。
+  // 操作列去掉「详情」后全部平铺展示，不再折叠到「⋮」下拉菜单。
   await expect(row.getByRole('link', { name: '详情' })).toHaveCount(0);
+  await expect(row.getByRole('button', { name: '更多操作' })).toHaveCount(0);
   await expect(row.getByRole('button', { name: '编辑名称', exact: true })).toBeVisible();
-  await row.getByRole('button', { name: '更多操作', exact: true }).click();
-  const actionMenu = page.locator('.ant-dropdown:visible');
-  const dangerItem = actionMenu.locator('.ant-dropdown-menu-item-danger').filter({ hasText: label });
-  await expect(dangerItem).toHaveCount(1);
-  await dangerItem.click();
+  const removeButton = row.getByRole('button', { name: label, exact: true });
+  await expect(removeButton).toBeVisible();
+  await expect(removeButton).toHaveClass(/ant-btn-dangerous/);
+  await removeButton.click();
   const dialog = page.getByRole('dialog', { name: label });
   await expect(dialog).toContainText(name);
   await expect(dialog).toContainText(path);
@@ -179,9 +179,7 @@ test('shows a restored mount and shares managed removal between the list and det
   // 未筛选列表里该行仍在（health=abnormal 过滤在详情打开期间可能刷新掉该行）。
   await page.goto('/console/#/resources');
   await expect(row).toBeVisible();
-  await row.getByRole('button', { name: '更多操作', exact: true }).click();
-  await page.locator('.ant-dropdown:visible').locator('.ant-dropdown-menu-item-danger')
-    .filter({ hasText: label }).click();
+  await row.getByRole('button', { name: label, exact: true }).click();
   const confirm = dialog.getByRole('button', { name: /卸载并移除$/ });
   await expect(confirm).toBeEnabled();
   blocked = true;
@@ -260,8 +258,7 @@ test('filters whole clusters, retains the filter on return, and retries the fail
   await expect(page).toHaveURL(/#\/resources\?health=abnormal$/);
   await expect(page.getByRole('button', { name: '清除筛选' })).toBeVisible();
   await expect(page.getByRole('row').filter({ hasText: name })).toHaveCount(2);
-  await row.getByRole('button', { name: '更多操作', exact: true }).click();
-  await page.locator('.ant-dropdown:visible').getByRole('button', { name: '重试挂载' }).click();
+  await row.getByRole('button', { name: '重试挂载', exact: true }).click();
   await page.getByRole('dialog', { name: '重试挂载' }).getByRole('button', { name: '确认' }).click();
   await expect(metrics).toHaveText(['1']);
   await expect(row).toHaveCount(0);
