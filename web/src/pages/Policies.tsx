@@ -204,7 +204,10 @@ export default function Policies() {
   // 「草稿」只代表本地草稿，策略表不再有行；其余状态按精确启用值匹配。
   const matchesStatus = (row: TieringPolicy) =>
     statusFilter === 'all' || (statusFilter !== 'draft' && row.enabled === (statusFilter === 'enabled'));
+  // ?filesystem= 仍是客户端过滤：与启用状态、关键字、运行状态组合生效；
+  // 工具栏 Tag 只负责回显与移除，不再让筛选只剩外观。
   const rows = allRows.filter((row) =>
+    (!filesystem || row.filesystem === filesystem) &&
     matchesStatus(row) &&
     matchesQuery([row.name, row.id, row.filesystem, row.sourcePool, row.targetPool]) &&
     (applied.runState === 'all' || (row.latestRun?.state ?? 'never') === applied.runState),
@@ -296,7 +299,8 @@ export default function Policies() {
       >
         <InventoryStatistics variant="inline" items={statItems} />
 
-        <div className="rbh-table-panel">
+        {/* 页面专属 class：窄屏工具栏规则收窄到本页表卡，不外溢到共享表卡。 */}
+        <div className="rbh-table-panel rbh-policies-panel">
           <ProTable
             columns={[...policyColumns(statusFilter, Boolean(filesystem)), actions]}
             dataSource={rows}

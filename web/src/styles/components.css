@@ -457,7 +457,9 @@
 
 .rbh-capacity-track {
   position: relative;
-  display: block;
+  /* 段与段横向拼接（flex），不是纵向堆叠后被 6px 轨道裁掉。 */
+  display: flex;
+  align-items: stretch;
   flex: 1 1 auto;
   min-width: 40px;
   height: 6px;
@@ -468,7 +470,7 @@
 }
 
 .rbh-capacity-fill {
-  display: block;
+  flex: 0 0 auto;
   /* 极小占比也至少渲染成左端 6px 圆点，不出现几乎不可见的细线。 */
   min-width: 6px;
   height: 100%;
@@ -486,7 +488,7 @@
 
 /* 两段：可用（浅绿）；三段：可用按占比 + 灰色不可用段填满余量。 */
 .rbh-capacity-segment {
-  display: block;
+  flex: 0 0 auto;
   height: 100%;
 }
 

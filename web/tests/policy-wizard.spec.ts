@@ -292,7 +292,8 @@ test('the compiled wizard previews and saves a real disabled revision, with exac
   await page.getByLabel('描述').fill('编辑后仍启用');
   for (let i = 0; i < 5; i += 1) await next();
   await saveWithWriter();
-  await expect(pageTitle(page, active.metadata.name)).toBeVisible();
+  // 保存后落到策略详情抽屉（RightDrawerDetail），按 dialog 名称断言全文。
+  await expect(drawerTitle(page, active.metadata.name)).toBeVisible();
   const edited = await (await request.get(`/api/policies/${activeId}`)).json();
   expect(edited).toMatchObject({ revision: 2, definition: { spec: { enabled: true } } });
 });

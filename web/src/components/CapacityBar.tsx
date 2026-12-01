@@ -92,17 +92,14 @@ export default function CapacityBar({ sample, unit = 'bytes', label, className, 
     `可用 ${availableText}`,
     ...(hasUnavailable ? [`不可用 ${format(unavailable as number)}`] : []),
   ].join(' · ');
-  // 总量未知不画条；使用率 >0 才画填充，极小占比由 CSS min-width 保底 2px。
+  // 总量未知不画条；使用率 >0 才画填充，极小占比由 CSS min-width 保底 6px。
   const showFill = ratioKnown && sample.ratio! > 0;
-  // 分段宽度：已用按使用率；有不可用时可用按占比、余下由灰色段填满；
-  // 没有不可用维度时（OST/MDT/列表）只画两段，可用段补齐余量。
+  // 分段宽度：已用按使用率，可用按 available/total；池级不可用段由 flex 填满余量，
+  // 没有不可用维度时（OST/MDT/列表）只画两段。
   const totalPositive = totalKnown && sample.total! > 0;
-  const availablePercent = totalPositive && usable(sample.available)
+  const availableWidth = totalPositive && usable(sample.available)
     ? Math.min(100, Math.max(0, sample.available! / sample.total! * 100))
     : 0;
-  const availableWidth = hasUnavailable
-    ? availablePercent
-    : totalPositive ? Math.max(100 - percentValue, 0) : 0;
 
   const track = totalKnown ? (
     <div

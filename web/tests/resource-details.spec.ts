@@ -400,6 +400,27 @@ test('updates the open resource on notification and follows an associated policy
   await expect(pool('hot').locator('.rbh-capacity-segment-unavailable')).toHaveCount(1);
   await expect(pool('hot').locator('.rbh-capacity-segment-unavailable'))
     .toHaveCSS('background-color', 'rgb(199, 208, 219)');
+  // 几何断言：轨道是 flex 横排，已用 50% + 可用 25% + 灰色不可用 25% 横向拼接；
+  // 若各段 display:block 纵向堆叠，会被 6px 轨道裁掉，只剩轨道底色（背景色断言测不出）。
+  const [trackBox, availableBox, unavailableBox] = await Promise.all([
+    pool('hot').getByRole('progressbar').boundingBox(),
+    pool('hot').locator('.rbh-capacity-segment-available').boundingBox(),
+    pool('hot').locator('.rbh-capacity-segment-unavailable').boundingBox(),
+  ]);
+  expect(trackBox).not.toBeNull();
+  expect(availableBox).not.toBeNull();
+  expect(unavailableBox).not.toBeNull();
+  // 可用段从「已用 50%」处起算；灰色段右端与轨道右端对齐（±2px 容差）。
+  expect(Math.abs(availableBox!.x - (trackBox!.x + trackBox!.width * 0.5))).toBeLessThanOrEqual(2);
+  expect(Math.abs(unavailableBox!.x + unavailableBox!.width
+    - (trackBox!.x + trackBox!.width))).toBeLessThanOrEqual(2);
+  // 两段都真实可见（宽 > 0、高 > 0），顶边与轨道对齐：横向拼接而非纵向堆叠。
+  expect(availableBox!.width).toBeGreaterThan(2);
+  expect(unavailableBox!.width).toBeGreaterThan(2);
+  for (const segmentBox of [availableBox!, unavailableBox!]) {
+    expect(segmentBox.height).toBeGreaterThan(0);
+    expect(Math.abs(segmentBox.y - trackBox!.y)).toBeLessThanOrEqual(1);
+  }
   // 容量构成列足够宽（>= 400）：条、百分比与 4 项内联数据不挤压换行。
   const poolCapacityBox = await poolTable.getByRole('columnheader', { name: '容量构成' }).boundingBox();
   expect(poolCapacityBox).not.toBeNull();
@@ -512,9 +533,9 @@ test('updates the open resource on notification and follows an associated policy
   await page.getByRole('link', { name: '全部关联 1 条' }).click();
   await expect(page).toHaveURL(/#\/policies\?filesystem=lab-a$/);
   await page.reload();
-  // 策略列表改为全量：lab-a/lab-b 同时可见，文件系统筛选以工具栏 Tag 回显。
+  // ?filesystem= 恢复客户端过滤：只显示 lab-a 的策略，Tag 只负责回显与移除。
   await expect(page.getByRole('row').filter({ hasText: '数据降温 lab-a' })).toBeVisible();
-  await expect(page.getByRole('row').filter({ hasText: '数据降温 lab-b' })).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: '数据降温 lab-b' })).toHaveCount(0);
   await expect(page.locator('.rbh-policies-leading').getByText('文件系统 lab-a', { exact: true })).toBeVisible();
   await expect(page.getByText('可用于分层', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '编辑 Pool 层级' })).toHaveCount(0);

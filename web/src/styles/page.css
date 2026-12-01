@@ -99,7 +99,8 @@
 }
 
 .rbh-page.ant-pro-page-container > .ant-pro-page-container-warp-page-header {
-  padding: 0 16px 16px;
+  /* 16px 基线统一走 token，页面左右与底部留白不再硬编码。 */
+  padding: 0 var(--rbh-content-padding) var(--rbh-content-padding);
   background-color: transparent;
 }
 
@@ -134,14 +135,14 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 0 16px 16px;
+  padding: 0 var(--rbh-content-padding) var(--rbh-content-padding);
 }
 
 .rbh-page .rbh-page-content {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--rbh-content-padding);
   min-width: 0;
 }
 

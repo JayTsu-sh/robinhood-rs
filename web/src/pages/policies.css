@@ -16,13 +16,15 @@
   max-width: 100%;
 }
 
-/* ---------------- 窄屏：左右两组上下堆叠 ---------------- */
+/* ---------------- 窄屏：左右两组上下堆叠 ----------------
+ * 只命中策略页自己的表卡（.rbh-policies-panel）：SPA 内访问过 /policies 后，
+ * 共享的 .rbh-table-panel 规则不会把 /resources、/runs 的窄屏工具栏一起改掉。 */
 @media (max-width: 768px) {
-  .rbh-table-panel .ant-pro-table-list-toolbar-container {
+  .rbh-policies-panel .ant-pro-table-list-toolbar-container {
     flex-wrap: wrap;
   }
 
-  .rbh-table-panel .ant-pro-table-list-toolbar-right {
+  .rbh-policies-panel .ant-pro-table-list-toolbar-right {
     flex: 1 1 100%;
     justify-content: flex-start;
   }

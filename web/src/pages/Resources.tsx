@@ -5,7 +5,7 @@ import { Alert, Button, Flex, Popover, Tag, type TablePaginationConfig } from 'a
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ActionColumn, { type ActionColumnItem } from '@/components/Display/ActionColumn';
 import NoData from '@/components/Display/NoData';
-import FilesystemRemoval, { FilesystemRemovalButton } from '@/components/FilesystemRemoval';
+import FilesystemRemoval from '@/components/FilesystemRemoval';
 import InventoryPage from '@/components/InventoryPage';
 import ResourceDetailDrawer from '@/components/ResourceDetailDrawer';
 import ResourceManagement, { useResourceManagement } from '@/components/ResourceManagement';
@@ -82,11 +82,12 @@ function resourceColumns(
           });
         }
         if (registration?.owner === 'daemon') {
+          // 下拉项只留 handle：ActionColumn 对「有 handle 的动作」渲染标题文本
+          // （danger 上危险色），node 永不渲染，二者并存会误导后续维护。
           actions.push({
             key: 'remove',
             title: '卸载并移除',
             danger: true,
-            node: <FilesystemRemovalButton compact onClick={() => selectRemoval(registration)} />,
             handle: () => selectRemoval(registration),
           });
           if (mountStatus !== 'mounted' && registration.lastMountError && !registration.removePending) {

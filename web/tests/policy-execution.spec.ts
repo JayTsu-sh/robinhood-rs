@@ -175,9 +175,11 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   await expect(page.getByRole('button', { name: '立即运行' })).toBeDisabled();
   await page.getByRole('button', { name: '启用策略' }).click();
   await confirm('启用策略');
-  await expect(page.getByText('修订 2', { exact: true })).toBeVisible();
+  // 详情开在右侧抽屉：修订号在副标题「策略 #id · 修订 N」，关闭走抽屉按钮。
+  await expect(page.locator('.rbh-drawer-detail-subtitle')).toHaveText(/· 修订 2$/);
 
-  await page.getByRole('link', { name: '返回策略列表' }).click();
+  await page.getByRole('button', { name: '关闭抽屉' }).click();
+  await expect(page).toHaveURL(/#\/policies$/);
   const policyRow = page.getByRole('row').filter({ hasText: label });
   await policyRow.getByRole('button', { name: '立即运行' }).click();
   await confirm('立即运行');
@@ -258,7 +260,7 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   await page.goto(`/console/#/policies/${policy}`);
   await page.getByRole('button', { name: '停用策略' }).click();
   await confirm('停用策略');
-  await expect(page.getByText('修订 3', { exact: true })).toBeVisible();
+  await expect(page.locator('.rbh-drawer-detail-subtitle')).toHaveText(/· 修订 3$/);
   await expect(page.getByRole('button', { name: '立即运行' })).toBeDisabled();
   expect((await readRun(request, manualRun)).revisionExact).toBe('2');
 
