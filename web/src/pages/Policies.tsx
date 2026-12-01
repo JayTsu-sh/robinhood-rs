@@ -4,7 +4,6 @@ import { Link, useSearchParams } from '@umijs/max';
 import { Button, Empty, Flex, Input, Select, Tag } from 'antd';
 import { useCallback, useState } from 'react';
 import { LatestRunLink, runStateOptions } from '@/components/ExecutionStatus';
-import FilesystemTiering from '@/components/FilesystemTiering';
 import InventoryPage from '@/components/InventoryPage';
 import InventoryStatistics from '@/components/InventoryStatistics';
 import PolicyExecutionActions from '@/components/PolicyExecutionActions';
@@ -91,22 +90,12 @@ export default function Policies() {
   const visibleDrafts = !filesystem && !policyId && runState === 'all' && ['all', 'draft'].includes(enabled) ? drafts.filter(({ values }) =>
     [values.name, values.filesystem, values.sourcePool, values.targetPool].some((value) => value.toLowerCase().includes(query))) : [];
 
-  function changeFilesystem(id: string | undefined) {
-    const next = new URLSearchParams(params);
-    if (id) next.set('filesystem', id);
-    else next.delete('filesystem');
-    next.delete('policy');
-    if (id && enabled === 'draft') next.delete('enabled');
-    setParams(next);
-  }
-
   return (
     <InventoryPage
       title="分层策略"
       status={state.status}
       error={state.status === 'error' ? state.message : undefined}
       refresh={() => { refresh(); refreshStats(); }}
-      headerContent={<FilesystemTiering filesystem={filesystem} onChange={changeFilesystem} />}
       action={<Link to="/policies/new" className="ant-btn ant-btn-primary">新建策略</Link>}
     >
       <InventoryStatistics items={[
@@ -162,6 +151,7 @@ export default function Policies() {
           >
             重置筛选
           </Button>
+          {filesystem && <Tag>文件系统 {filesystem}</Tag>}
           {policyId && <Tag>策略 ID {policyId}</Tag>}
         </div>
         {(enabled !== 'draft' && (rows.length > 0 || !visibleDrafts.length)) && <ProTable

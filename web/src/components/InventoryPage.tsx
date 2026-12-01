@@ -13,14 +13,13 @@ interface Props {
   refreshLabel?: string;
   refreshing?: boolean;
   children: ReactNode;
-  headerContent?: ReactNode;
   action?: ReactNode;
   primaryAction?: ReactNode;
 }
 
 export default function InventoryPage({
   title, description, status, error, refreshError, refresh, retry = refresh, refreshLabel = '刷新', refreshing,
-  children, headerContent, action, primaryAction,
+  children, action, primaryAction,
 }: Props) {
   return (
     <section>
@@ -39,7 +38,6 @@ export default function InventoryPage({
           {primaryAction}
         </Flex>
       </div>
-      {headerContent}
       {status === 'error' && (
         <Alert
           type="error"
