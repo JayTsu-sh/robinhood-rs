@@ -344,13 +344,12 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   const policySection = policyContent.locator('.ant-card.rbh-card').first();
   await expect(policySection).toHaveCSS('border-top-width', '0px');
   await expect(policySection.locator('.ant-card-head')).toHaveCSS('border-bottom-width', '1px');
-  const [policyDrawerBox, policySectionTitleBox] = await Promise.all([
-    policyDetail.boundingBox(),
-    policySection.locator('.ant-card-head-title').first().boundingBox(),
-  ]);
-  expect(policyDrawerBox).not.toBeNull();
-  expect(policySectionTitleBox).not.toBeNull();
-  expect(Math.abs(policySectionTitleBox!.x - policyDrawerBox!.x - 32)).toBeLessThanOrEqual(2);
+  const sectionTitle = policySection.locator('.ant-card-head-title').first();
+  await expect.poll(() => sectionTitle.evaluate((title) => {
+    const drawer = title.closest('[role="dialog"]')!;
+    const inset = title.getBoundingClientRect().left - drawer.getBoundingClientRect().left;
+    return Math.abs(inset - 32);
+  })).toBeLessThanOrEqual(2);
   await policyDetail.getByRole('button', { name: '关闭抽屉' }).click();
   await expect(policyDetail).toHaveCount(0);
   await expect(row).toBeVisible();
