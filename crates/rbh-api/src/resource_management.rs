@@ -207,7 +207,8 @@ enum NewMount {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RegisterRequest {
-    id: FileSystemId,
+    #[serde(default)]
+    id: Option<FileSystemId>,
     #[serde(alias = "name")]
     cluster_name: String,
     mount: NewMount,
@@ -483,12 +484,32 @@ impl ResourceAdministration {
         }
     }
 
+    async fn next_filesystem_id(
+        &self, records: &[Registration], catalog: &[FileSystemConfig], tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
+    ) -> Result<FileSystemId, ApiError> {
+        loop {
+            let seq = sqlx::query("INSERT INTO console_lustre_resource_ids () VALUES ()")
+                .execute(&mut **tx)
+                .await
+                .map_err(database_error)?
+                .last_insert_id();
+            let candidate =
+                FileSystemId::new(seq.to_string()).map_err(|error| ApiError::Internal(error.to_string()))?;
+            let used = self.observations.contains(&candidate)
+                || records.iter().any(|r| r.id == candidate)
+                || catalog.iter().any(|r| r.id == candidate);
+            if !used {
+                return Ok(candidate);
+            }
+        }
+    }
+
     fn mount_path(&self, id: &FileSystemId, path: Option<PathBuf>) -> Result<PathBuf, ApiError> {
         let root = self
             .managed_root
             .as_deref()
             .ok_or_else(|| bad("部署未配置 daemon 挂载目录"))?;
-        let path = path.unwrap_or_else(|| root.join(id.as_str()));
+        let path = path.unwrap_or_else(|| root.join(format!("lustre-{}", uuid::Uuid::new_v4())));
         validate_mount_path(root, id, &path)?;
         Ok(path)
     }
@@ -902,7 +923,9 @@ async fn check(
     if gateway.is_some() && matches!(request.mount, NewMount::Existing { .. }) {
         return Err(bad("外部挂载由部署管理"));
     }
-    let (registration, _, _) = registration(&admin, request)?;
+    let placeholder = FileSystemId::new("check-pending").expect("valid placeholder filesystem id");
+    let id = request.id.clone().unwrap_or(placeholder);
+    let (registration, _, _) = registration(&admin, id, request)?;
     if registration.owner == Owner::Daemon {
         let (nids, _) = registration.source.split_once(":/").expect("validated Lustre source");
         let (host, networks) = nids.split_once('@').ok_or_else(|| bad("无法从 MGS 配置提取 NID"))?;
@@ -925,11 +948,16 @@ async fn register(
         return Err(bad("外部挂载由部署管理"));
     }
     let change_guard = admin.changes.clone().lock_owned().await;
-    let (mut resource, cluster_name, mount_now) = registration(&admin, request)?;
+    let explicit_id = request.id.clone();
+    let initial_id = explicit_id
+        .clone()
+        .unwrap_or_else(|| FileSystemId::new("pending").expect("valid placeholder filesystem id"));
+    let (mut resource, cluster_name, mount_now) = registration(&admin, initial_id, request)?;
     let records = admin.records().await.map_err(database_error)?;
-    let retired_same_source = records
-        .iter()
-        .any(|r| r.removed && r.id == resource.id && r.source == resource.source && r.path == resource.path);
+    let retired_same_source = explicit_id.is_some()
+        && records
+            .iter()
+            .any(|r| r.removed && r.id == resource.id && r.source == resource.source && r.path == resource.path);
     let catalog = admin
         .app
         .entry_store
@@ -937,12 +965,16 @@ async fn register(
         .await
         .map_err(|error| ApiError::Internal(error.to_string()))?;
     let mounts = read_mounts()?;
-    if admin.observations.contains(&resource.id)
-        || records
-            .iter()
-            .any(|r| !r.removed && (r.path == resource.path || r.source == resource.source || r.id == resource.id))
+    if (explicit_id.is_some() && admin.observations.contains(&resource.id))
+        || records.iter().any(|r| {
+            !r.removed
+                && (r.path == resource.path
+                    || r.source == resource.source
+                    || (explicit_id.is_some() && r.id == resource.id))
+        })
         || catalog.iter().any(|r| {
-            ((r.id == resource.id || r.mount_path == resource.path) && (!retired_same_source || r.id != resource.id))
+            let id_conflict = explicit_id.is_some() && r.id == resource.id;
+            ((id_conflict || r.mount_path == resource.path) && (!retired_same_source || r.id != resource.id))
                 || (admin.observations.contains(&r.id)
                     && mounts.get(&r.mount_path).and_then(Option::as_deref) == Some(resource.source.as_str()))
         })
@@ -953,6 +985,9 @@ async fn register(
     let view = tokio::spawn(async move {
         let _change = change_guard;
         let mut tx = admin.app.entry_store.pool().begin().await.map_err(database_error)?;
+        if explicit_id.is_none() {
+            resource.id = admin.next_filesystem_id(&records, &catalog, &mut tx).await?;
+        }
         let cluster = admin
             .assign_cluster(&resource.id, cluster_name, false, &mut tx)
             .await
@@ -1125,7 +1160,7 @@ fn validate_mount_path(root: &Path, id: &FileSystemId, path: &Path) -> Result<()
 }
 
 fn registration(
-    admin: &ResourceAdministration, request: RegisterRequest,
+    admin: &ResourceAdministration, id: FileSystemId, request: RegisterRequest,
 ) -> Result<(Registration, String, bool), ApiError> {
     let cluster_name = valid_name(&request.cluster_name, "请输入有效的集群名称")?;
     let (path, source, owner, options, auto_mount, desired_mounted, mount_now) = match request.mount {
@@ -1171,7 +1206,7 @@ fn registration(
                 ));
             }
             let source = format!("{mgs_nids}:/{filesystem}");
-            let path = admin.mount_path(&request.id, path)?;
+            let path = admin.mount_path(&id, path)?;
             let mounts = read_mounts()?;
             if mounts.contains_key(&path) {
                 return Err(bad("挂载路径已占用，请从已有挂载接入"));
@@ -1183,11 +1218,11 @@ fn registration(
         .rsplit_once(":/")
         .map(|(_, filesystem)| filesystem.split('/').next().unwrap_or(filesystem))
         .filter(|name| !name.is_empty())
-        .unwrap_or(request.id.as_str())
+        .unwrap_or(id.as_str())
         .to_owned();
     Ok((
         Registration {
-            id: request.id,
+            id,
             name,
             owner,
             path,

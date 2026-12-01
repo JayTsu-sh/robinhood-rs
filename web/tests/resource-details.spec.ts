@@ -46,8 +46,8 @@ test('creates a Lustre mount even when a background read fails during editing', 
   await page.route('**/api/filesystems/management', (route) => {
     if (route.request().method() === 'POST') {
       expect(route.request().postDataJSON()).toEqual({
-        id: record.id, clusterName: record.cluster.name,
-        mount: { type: 'managed', filesystem: 'labfs', mgsNids: '192.0.2.1@tcp', path, autoMount: true, mountNow: true },
+        clusterName: record.cluster.name,
+        mount: { type: 'managed', filesystem: 'labfs', mgsNids: '192.0.2.1@tcp', autoMount: true, mountNow: true },
       });
       registered = true;
       return route.fulfill({ status: 201, json: record });
@@ -65,7 +65,8 @@ test('creates a Lustre mount even when a background read fails during editing', 
   await page.goto('/console/#/resources');
   await page.getByRole('button', { name: '添加文件系统' }).click();
   const form = page.getByRole('dialog', { name: '添加文件系统' });
-  await form.getByLabel('文件系统 ID').fill(record.id);
+  await expect(form.getByLabel('文件系统 ID')).toHaveCount(0);
+  await expect(form.getByLabel('挂载路径')).toHaveCount(0);
   await form.getByRole('button', { name: '添加', exact: true }).click();
   await expect(form.getByLabel('集群名称')).toHaveAttribute('aria-invalid', 'true');
   await form.getByLabel('集群名称').fill(record.cluster.name);
@@ -73,11 +74,10 @@ test('creates a Lustre mount even when a background read fails during editing', 
   await expect(form.getByLabel('接入方式')).toHaveCount(0);
   await form.getByLabel('Lustre 文件系统名称').fill('labfs');
   await form.getByLabel('MGS NID').fill('192.0.2.1@tcp');
-  await form.getByLabel('挂载路径').fill(path);
   managementFails = true;
   await send('management', '*');
   await expect(page.getByText('挂载信息暂时不可用')).toBeAttached();
-  await expect(form.getByLabel('文件系统 ID')).toHaveValue(record.id);
+  await expect(form.getByLabel('MGS NID')).toHaveValue('192.0.2.1@tcp');
   managementFails = false;
   await form.getByRole('button', { name: '添加', exact: true }).click();
   await expect(page.getByRole('link', { name: record.name })).toBeVisible();

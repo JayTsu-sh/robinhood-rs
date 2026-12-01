@@ -274,6 +274,11 @@ CREATE TABLE `console_lustre_resources` (
   PRIMARY KEY (`observer_id`, `filesystem_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
 
+CREATE TABLE `console_lustre_resource_ids` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
+
 CREATE TABLE `console_lustre_clusters` (
   `observer_id` varbinary(255) NOT NULL,
   `cluster_id` char(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -372,4 +377,4 @@ CREATE TABLE rbh_schema (
   id tinyint unsigned NOT NULL PRIMARY KEY CHECK (id = 1),
   version int unsigned NOT NULL
 ) ENGINE=InnoDB;
-INSERT INTO rbh_schema (id, version) VALUES (1, 5);
+INSERT INTO rbh_schema (id, version) VALUES (1, 6);

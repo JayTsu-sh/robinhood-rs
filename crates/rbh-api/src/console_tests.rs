@@ -109,13 +109,13 @@ async fn console_registration_is_authorized_and_restored_without_mounting() {
         .json(&unsafe_path)
         .await
         .assert_status_bad_request();
-    server
-        .post(endpoint)
-        .json(&request)
-        .await
-        .assert_status(StatusCode::CREATED);
+    let created = server.post(endpoint).json(&request).await;
+    created.assert_status(StatusCode::CREATED);
+    let mount_path = PathBuf::from(created.json::<Value>()["path"].as_str().unwrap());
+    assert_eq!(mount_path.parent(), Some(root.as_path()));
+    assert!(mount_path.file_name().unwrap().to_str().unwrap().starts_with("lustre-"));
     assert!(initial.contains(&id));
-    assert!(!root.join(id.as_str()).exists());
+    assert!(!mount_path.exists());
     expect_resource_event(&mut events, "management", id.as_str()).await;
     expect_resource_event(&mut events, "snapshot", id.as_str()).await;
     let resource = format!("{endpoint}/{id}");
@@ -132,7 +132,6 @@ async fn console_registration_is_authorized_and_restored_without_mounting() {
         .json(&json!({"action":"set_tier","pool":"cold","tier":"cold"}))
         .await
         .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
-    let mount_path = root.join(id.as_str());
     std::fs::create_dir(&mount_path).unwrap();
     std::fs::write(mount_path.join("occupied"), "mount fixture").unwrap();
     server

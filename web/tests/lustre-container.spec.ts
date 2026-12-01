@@ -7,11 +7,10 @@ const mountSource = process.env.RBH_CONSOLE_LUSTRE_MOUNT_SOURCE;
 const separator = mountSource?.lastIndexOf(':/') ?? -1;
 const managementServers = mountSource?.slice(0, separator);
 const filesystem = mountSource?.slice(separator + 2);
-const id = 'qa-managed';
 const label = '容器验收集群';
 const api = '/api/filesystems/management';
 const managedRow = (page: Page) => page.getByRole('row').filter({
-  has: page.getByRole('cell', { name: `/mnt/${id}`, exact: true }),
+  has: page.getByRole('cell', { name: label, exact: true }),
 });
 async function confirm(dialog: Locator, button: string, close = true) {
   await dialog.getByRole('button', { name: new RegExp(button + "$") }).click();
@@ -28,7 +27,8 @@ test('creates and manages a real Lustre mount through the GUI', { tag: '@daemon'
   await page.getByRole('button', { name: '添加文件系统' }).click();
   const add = page.getByRole('dialog', { name: '添加文件系统' });
   await expect(add.getByLabel('接入方式')).toHaveCount(0);
-  await add.getByLabel('文件系统 ID').fill(id);
+  await expect(add.getByLabel('文件系统 ID')).toHaveCount(0);
+  await expect(add.getByLabel('挂载路径')).toHaveCount(0);
   await add.getByLabel('集群名称').fill(label);
   await add.getByLabel('Lustre 文件系统名称').fill(filesystem!);
   await add.getByLabel('MGS NID').fill(managementServers!);
@@ -37,17 +37,23 @@ test('creates and manages a real Lustre mount through the GUI', { tag: '@daemon'
   await confirm(add, '添加');
   const row = managedRow(page);
   await expect(row.getByRole('cell', { name: label, exact: true })).toBeVisible();
-  await row.getByRole('link', { name: label, exact: true }).click();
-  const detail = drawerTitle(page, label);
+  const created = (await (await request.get(api)).json()).resources.find(
+    (item: { cluster?: { name: string } }) => item.cluster?.name === label,
+  );
+  expect(created).toBeTruthy();
+  expect(created.id).toMatch(/^\d+$/);
+  expect(created.path).toMatch(/^\/mnt\/lustre-[0-9a-f-]{36}$/);
+  await row.getByRole('link', { name: created.name, exact: true }).click();
+  const detail = drawerTitle(page, created.name);
   await expect(detail).toBeVisible();
   await expect(detail.getByRole('button', { name: '卸载并移除', exact: true })).toHaveCount(0);
   await expect(row.getByRole('button', { name: '移除', exact: true })).toBeVisible();
   await expect.poll(async () => {
     const collections = await (await request.get('/api/filesystems')).json();
-    return collections.find((item: { id: string }) => item.id === id)?.tieringAvailable;
+    return collections.find((item: { id: string }) => item.id === created.id)?.tieringAvailable;
   }).toBe(true);
   await expect.poll(async () => (await (await request.get(api)).json()).resources
-    .find((item: { id: string }) => item.id === id)).toMatchObject({ autoMount: true, desiredMounted: true });
+    .find((item: { id: string }) => item.id === created.id)).toMatchObject({ autoMount: true, desiredMounted: true });
   await page.getByRole('tab', { name: '存储池', exact: true }).click();
   const poolTable = page.getByRole('region', { name: '存储池容量' });
   await expect(poolTable.getByRole('cell', { name: 'cold', exact: true })).toBeVisible();
@@ -63,13 +69,17 @@ test('restores after container restart and removes the last cluster mount', { ta
   const row = managedRow(page);
   await expect(row).toContainText('已挂载');
   await expect(row.getByRole('cell', { name: label, exact: true })).toBeVisible();
+  const existing = (await (await request.get(api)).json()).resources.find(
+    (item: { cluster?: { name: string } }) => item.cluster?.name === label,
+  );
+  expect(existing).toBeTruthy();
   await row.getByRole('button', { name: '移除', exact: true }).click();
   const removal = page.getByRole('dialog', { name: '卸载并移除' });
-  await expect(removal).toContainText(`/mnt/${id}`);
+  await expect(removal).toContainText(existing.path);
   await expect(removal).toContainText(label);
   await confirm(removal, '卸载并移除');
   await expect.poll(async () => (await (await request.get(api)).json()).resources
-    .some((item: { id: string }) => item.id === id)).toBe(false);
+    .some((item: { id: string }) => item.id === existing.id)).toBe(false);
   await expect(page).toHaveURL(/#\/resources$/);
   await expect(row).toHaveCount(0);
 });

@@ -2,11 +2,12 @@ use sqlx::{MySql, Pool};
 
 use crate::error::{Result, StoreError};
 
-const SCHEMA_VERSION: u32 = 5;
+const SCHEMA_VERSION: u32 = 6;
 
 const REQUIRED_TABLES: &[&str] = &[
     "changelog_cursor",
     "classifiers",
+    "console_lustre_resource_ids",
     "console_lustre_resources",
     "entries",
     "filesystem_baselines",
@@ -86,10 +87,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_previous_v4_schema_and_matches_schema_sql() {
+    fn rejects_previous_v5_schema_and_matches_schema_sql() {
         assert!(matches!(
-            check_version(4),
-            Err(StoreError::SchemaVersion { actual: 4, expected: 5 })
+            check_version(5),
+            Err(StoreError::SchemaVersion { actual: 5, expected: 6 })
         ));
         assert!(check_version(SCHEMA_VERSION).is_ok());
         assert!(
