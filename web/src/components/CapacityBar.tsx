@@ -1,6 +1,3 @@
-import { InfoCircleOutlined } from '@ant-design/icons';
-import { Popover } from 'antd';
-import { useState } from 'react';
 import { EMPTY_TEXT } from './utils/symbols';
 import '../styles/components.css';
 
@@ -19,9 +16,14 @@ type Props = {
   sample: CapacityValues | null | undefined;
   /** bytes：容量单位；count：inode 等计数值。 */
   unit?: CapacityUnit;
-  /** progressbar 与 info 按钮的可访问名称。 */
+  /** progressbar 的可访问名称。 */
   label?: string;
   className?: string;
+  /**
+   * 不可用容量：仅池级统计提供。传 undefined/null 时条只画「已用 + 可用」两段，
+   * 内联数据也不展示「不可用」；不要由组件用 total-used-available 自行推算。
+   */
+  unavailable?: number | null;
 };
 
 const quantity = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
@@ -62,18 +64,19 @@ export function capacityTone(ratio: number | undefined) {
   return 'primary';
 }
 
-export default function CapacityBar({ sample, unit = 'bytes', label, className }: Props) {
-  const [open, setOpen] = useState(false);
+/**
+ * LISA 容量单元格：第一行「6px 条 + 右对齐加粗百分比」，第二行内联数据
+ * `总量 · 已用 · 可用`（池级再追加 `不可用`）。不使用 info 图标 / Popover。
+ */
+export default function CapacityBar({ sample, unit = 'bytes', label, className, unavailable }: Props) {
   if (!sample) return <span className="rbh-capacity-empty">{EMPTY_TEXT}</span>;
 
   const format = unit === 'bytes' ? formatCapacityBytes : formatCapacityCount;
   const totalText = format(sample.total);
   const usedText = format(sample.used);
   const availableText = format(sample.available);
-  // 不可用 = 总量 - 已用 - 可用；任一分量未知时显示 --，与 LISA 明细一致。
-  const unavailableText = usable(sample.total) && usable(sample.used) && usable(sample.available)
-    ? format(Math.max(sample.total - sample.used - sample.available, 0))
-    : EMPTY_TEXT;
+  // 不可用只由调用方显式传入（池级统计）；OST/MDT/列表没有该维度。
+  const hasUnavailable = unavailable !== undefined && unavailable !== null;
   const ratioText = formatCapacityRatio(sample.ratio);
   const tone = capacityTone(sample.ratio);
   const ratioKnown = usable(sample.ratio);
@@ -82,9 +85,24 @@ export default function CapacityBar({ sample, unit = 'bytes', label, className }
   // aria-valuenow 用百分数（最多 4 位小数），<0.01% 这类极小值仍能被读屏正确表达。
   const ariaValue = Math.round(percentValue * 10_000) / 10_000;
   const name = label ?? '容量使用率';
-  const detailsText = `总 ${totalText} · 已用 ${usedText} · 可用 ${availableText} · 不可用 ${unavailableText}`;
+  // 第二行内联数据：沿用原始字段与既有格式化精度（不重算），池级多一项「不可用」。
+  const detailsText = [
+    `总量 ${totalText}`,
+    `已用 ${usedText}`,
+    `可用 ${availableText}`,
+    ...(hasUnavailable ? [`不可用 ${format(unavailable as number)}`] : []),
+  ].join(' · ');
   // 总量未知不画条；使用率 >0 才画填充，极小占比由 CSS min-width 保底 2px。
   const showFill = ratioKnown && sample.ratio! > 0;
+  // 分段宽度：已用按使用率；有不可用时可用按占比、余下由灰色段填满；
+  // 没有不可用维度时（OST/MDT/列表）只画两段，可用段补齐余量。
+  const totalPositive = totalKnown && sample.total! > 0;
+  const availablePercent = totalPositive && usable(sample.available)
+    ? Math.min(100, Math.max(0, sample.available! / sample.total! * 100))
+    : 0;
+  const availableWidth = hasUnavailable
+    ? availablePercent
+    : totalPositive ? Math.max(100 - percentValue, 0) : 0;
 
   const track = totalKnown ? (
     <div
@@ -99,56 +117,23 @@ export default function CapacityBar({ sample, unit = 'bytes', label, className }
       {showFill && (
         <span className={`rbh-capacity-fill rbh-capacity-fill-${tone}`} style={{ width: `${percentValue}%` }} />
       )}
+      {availableWidth > 0 && (
+        <span
+          className="rbh-capacity-segment rbh-capacity-segment-available"
+          style={{ width: `${availableWidth}%` }}
+        />
+      )}
+      {hasUnavailable && <span className="rbh-capacity-segment rbh-capacity-segment-unavailable" />}
     </div>
   ) : null;
-
-  const details = (
-    <dl className="rbh-capacity-details">
-      {[['总量', totalText], ['已用', usedText], ['可用', availableText], ['不可用', unavailableText]]
-        .map(([term, value]) => (
-          <div className="rbh-capacity-details-row" key={term}>
-            <dt>{term}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-    </dl>
-  );
 
   return (
     <div className={['rbh-capacity', className].filter(Boolean).join(' ')}>
       <div className="rbh-capacity-main">
-        <span className={`rbh-capacity-dot rbh-capacity-dot-${tone}`} aria-hidden="true" />
         {track}
         <span className="rbh-capacity-ratio">{ratioText}</span>
       </div>
-      <div className="rbh-capacity-meta">
-        <span className="rbh-capacity-available">可用 {availableText}</span>
-        <Popover
-          open={open}
-          onOpenChange={setOpen}
-          content={details}
-          trigger={['hover', 'click']}
-          placement="bottomRight"
-          arrow={false}
-        >
-          <button
-            type="button"
-            className="rbh-capacity-info"
-            aria-label={`${name}明细`}
-            aria-expanded={open}
-            onFocus={() => setOpen(true)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                // Esc 只关明细气泡，不传给抽屉（否则会连同抽屉一起关闭）。
-                event.stopPropagation();
-                setOpen(false);
-              }
-            }}
-          >
-            <InfoCircleOutlined aria-hidden />
-          </button>
-        </Popover>
-      </div>
+      <div className="rbh-capacity-summary">{detailsText}</div>
     </div>
   );
 }

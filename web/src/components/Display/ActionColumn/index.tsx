@@ -44,7 +44,10 @@ export type ActionColumnProps = {
 };
 
 /**
- * 表格操作列：前 showNum 项内联，其余收进「更多」下拉。
+ * 表格操作列：前 showNum 项内联，其余收进「⋮」下拉。
+ *
+ * LISA 形态：主操作是蓝色文字链接，右侧单个竖排三点图标（无边框/无背景）；
+ * 危险操作在菜单里用危险色。操作区内的点击都阻断冒泡，避免误触整行点击。
  *
  * 移植自 LISA `Display/ActionColumn`：去掉 Access/permissionCode，改用 action.hidden 控制显隐；
  * 保留 loading 与异步 handle 语义（返回 Promise 时按钮自 loading，且防重复点击）。
@@ -98,7 +101,7 @@ export default function ActionColumn({ actions, showNum = 2, moreNode, spaceSize
   });
 
   return (
-    <div className="rbh-action-column">
+    <div className="rbh-action-column" onClick={(event) => event.stopPropagation()}>
       <Space size={spaceSize} wrap>
         {inlineActions.map((item) => (item.node ? (
           <span key={item.key} className="rbh-action-inline">{item.node}</span>
@@ -133,9 +136,9 @@ export default function ActionColumn({ actions, showNum = 2, moreNode, spaceSize
             }}
           >
             {moreNode ?? (
-              <Typography.Link aria-label="更多操作">
-                <MoreOutlined />
-              </Typography.Link>
+              <button type="button" className="rbh-action-more" aria-label="更多操作" aria-expanded={open}>
+                <MoreOutlined className="rbh-action-more-icon" aria-hidden />
+              </button>
             )}
           </Dropdown>
         )}

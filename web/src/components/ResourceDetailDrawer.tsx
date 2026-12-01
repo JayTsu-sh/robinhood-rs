@@ -1,10 +1,9 @@
 import { ClusterOutlined } from '@ant-design/icons';
 import { Link, useSearchParams } from '@umijs/max';
 import { Alert, Button, Card, Descriptions, Result, Space, Spin, Tag, Typography } from 'antd';
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, type ReactNode } from 'react';
 import CapacityBar from '@/components/CapacityBar';
-import FilesystemRemoval, { FilesystemRemovalButton } from '@/components/FilesystemRemoval';
-import ResourceManagement, { useResourceManagement } from '@/components/ResourceManagement';
+import { useResourceManagement } from '@/components/ResourceManagement';
 import RightDrawerDetail from '@/components/RightDrawerDetail';
 import {
   CapacityStatus, CollectionStatus, MountStatus,
@@ -144,8 +143,6 @@ type Props = {
   id: string;
   /** 关闭抽屉：回列表并保留筛选。 */
   onClose: () => void;
-  /** 卸载并移除成功：关闭抽屉并刷新列表。 */
-  onRemoved: () => void;
 };
 
 /**
@@ -154,13 +151,12 @@ type Props = {
  * 数据加载、SSE 订阅与详情页时代完全一致，只是承载从整页换成了抽屉；
  * 关闭由调用方负责路由回列表，所以这里不自行 navigate。
  */
-export default function ResourceDetailDrawer({ id, onClose, onRemoved }: Props) {
+export default function ResourceDetailDrawer({ id, onClose }: Props) {
   const load = useCallback((signal: AbortSignal) => getFilesystem(id, signal), [id]);
   const { state, refresh } = useInventory(load, load, { keepPrevious: true, queueRefresh: true });
   const { management, error: managementError, refresh: reloadManagement } = useResourceManagement();
   useResourceEvents(refresh, reloadManagement, id);
   const registration = management?.resources.find((candidate) => candidate.id === id);
-  const [removalTarget, selectRemoval] = useState<ResourceRegistration>();
   const [params, setParams] = useSearchParams();
   const requestedTab = params.get('tab');
   const tab = requestedTab === 'storage' || requestedTab === 'mount' ? requestedTab : 'overview';
@@ -187,10 +183,9 @@ export default function ResourceDetailDrawer({ id, onClose, onRemoved }: Props) 
       : <Result status="404" title="Lustre 文件系统未注册" />;
 
   return (
-    <>
-      <RightDrawerDetail
+    <RightDrawerDetail
         open
-        width={850}
+        width={1100}
         title={registration?.name || resource?.id || id}
         icon={<ClusterOutlined />}
         // 副标题用真实挂载路径，避免与标题里的文件系统名重复。
@@ -232,14 +227,6 @@ export default function ResourceDetailDrawer({ id, onClose, onRemoved }: Props) 
             )}
           </div>
         )}
-        extra={registration && <>
-          {resource && !registration.removePending && <ResourceManagement resource={registration}
-            mounted={resource.mountStatus === 'mounted'} onRefresh={refreshResources} renameDrawer />}
-          {registration.owner === 'daemon' && <FilesystemRemovalButton onClick={() => selectRemoval(registration)} />}
-        </>}
-      />
-      <FilesystemRemoval resource={removalTarget} resources={management?.resources}
-        onClose={() => selectRemoval(undefined)} onRemoved={onRemoved} />
-    </>
+    />
   );
 }

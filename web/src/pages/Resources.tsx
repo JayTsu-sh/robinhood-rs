@@ -48,7 +48,8 @@ function resourceColumns(
   return [
     {
       title: '文件系统',
-      width: 180,
+      width: 140,
+      fixed: 'left',
       render: (_, { resource, registration, source }) => {
         const name = registration?.name || source?.match(/:\/([^/]+)/)?.[1] || resource?.id || '—';
         return resource ? (
@@ -62,20 +63,58 @@ function resourceColumns(
       },
     },
     {
+      title: '操作',
+      width: 130,
+      fixed: 'left',
+      render: (_, { resource, registration, mountStatus }) => {
+        if (!resource) return null;
+        // LISA 形态：只内联主操作「详情」，编辑名称 / 卸载并移除 / 重试挂载进「⋮」下拉。
+        const actions: ActionColumnItem[] = [{
+          key: 'detail',
+          title: '详情',
+          node: <Link to={filesystemDetailsPath(resource.id, filter)} className="lustre-table-link">详情</Link>,
+        }];
+        if (registration && !registration.removePending) {
+          actions.push({
+            key: 'rename',
+            title: '编辑名称',
+            node: <ResourceManagement resource={registration} renameOnly onRefresh={refresh} />,
+          });
+        }
+        if (registration?.owner === 'daemon') {
+          actions.push({
+            key: 'remove',
+            title: '卸载并移除',
+            danger: true,
+            node: <FilesystemRemovalButton compact onClick={() => selectRemoval(registration)} />,
+            handle: () => selectRemoval(registration),
+          });
+          if (mountStatus !== 'mounted' && registration.lastMountError && !registration.removePending) {
+            actions.push({
+              key: 'retry',
+              title: '重试挂载',
+              node: <ResourceManagement resource={registration} retryOnly onRefresh={refresh} />,
+            });
+          }
+        }
+        return <ActionColumn actions={actions} showNum={1} spaceSize={8} />;
+      },
+    },
+    {
       title: '集群名称',
-      width: 140,
+      width: 110,
       render: (_, { registration }) => registration?.cluster
         ? <span className="lustre-long-value">{registration.cluster.name}</span>
         : <span className="lustre-cell-note">未归属</span>,
     },
     {
       title: '挂载路径',
-      width: 200,
+      width: 140,
       render: (_, { mountPath }) => <span className="console-mono lustre-long-value">{mountPath}</span>,
     },
     {
       title: '挂载状态',
-      width: 100,
+      width: 90,
       align: 'center',
       render: (_, { registration, mountStatus }) => {
         const error = registration?.lastMountError;
@@ -95,7 +134,7 @@ function resourceColumns(
     },
     {
       title: '健康状态',
-      width: 145,
+      width: 110,
       align: 'center',
       render: (_, { resource, health }) => {
         if (!resource) return <span className="lustre-cell-note">未采集</span>;
@@ -117,8 +156,9 @@ function resourceColumns(
       },
     },
     {
+      // 与详情抽屉同一套容量渲染：条 + 百分比 + 一行内联数据（总量 · 已用 · 可用）。
       title: '容量使用',
-      width: 180,
+      width: 340,
       render: (_, { resource }) => {
         if (!resource) return '--';
         const { capacity } = resource;
@@ -136,7 +176,7 @@ function resourceColumns(
     },
     {
       title: '存储池数',
-      width: 90,
+      width: 70,
       align: 'center',
       render: (_, { resource }) => {
         const pools = resource?.pools;
@@ -162,36 +202,6 @@ function resourceColumns(
             )}
           </>
         );
-      },
-    },
-    {
-      title: '操作',
-      width: 175,
-      render: (_, { resource, registration, mountStatus }) => {
-        if (!resource) return null;
-        // 前两项内联（详情保留 Link 语义、重试挂载保留 Button 语义），其余收进「更多」下拉。
-        const actions: ActionColumnItem[] = [{
-          key: 'detail',
-          title: '详情',
-          node: <Link to={filesystemDetailsPath(resource.id, filter)} className="lustre-table-link">详情</Link>,
-        }];
-        if (registration?.owner === 'daemon') {
-          if (mountStatus !== 'mounted' && registration.lastMountError && !registration.removePending) {
-            actions.push({
-              key: 'retry',
-              title: '重试挂载',
-              node: <ResourceManagement resource={registration} retryOnly onRefresh={refresh} />,
-            });
-          }
-          actions.push({
-            key: 'remove',
-            title: '卸载并移除',
-            danger: true,
-            node: <FilesystemRemovalButton compact onClick={() => selectRemoval(registration)} />,
-            handle: () => selectRemoval(registration),
-          });
-        }
-        return <ActionColumn actions={actions} />;
       },
     },
   ];
@@ -378,7 +388,7 @@ export default function Resources() {
                 icon={<RedoOutlined aria-hidden />} loading={refreshing} onClick={refreshResources} />,
             ]}
             pagination={pagination}
-            scroll={{ x: 1210 }}
+            scroll={{ x: 1215 }}
             locale={{
               emptyText: <NoData description={allRows.length ? '没有符合筛选条件的文件系统' : '暂无 Lustre 资源'} />,
             }}
@@ -387,7 +397,7 @@ export default function Resources() {
       </InventoryPage>
       <FilesystemRemoval resource={removalTarget} resources={management?.resources}
         onClose={() => selectRemoval(undefined)} onRemoved={refreshResources} />
-      {detailId && <ResourceDetailDrawer id={detailId} onClose={dismissDetail} onRemoved={dismissDetail} />}
+      {detailId && <ResourceDetailDrawer id={detailId} onClose={dismissDetail} />}
     </div>
   );
 }

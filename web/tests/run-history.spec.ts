@@ -131,7 +131,7 @@ test('execution history opens a pinned run and refreshes operations after dispat
 
   const listReadsBeforeOpen = listQueries;
   await page.getByRole('link', { name: `#${run.idExact}`, exact: true }).click();
-  // 运行详情不再是整页：列表之上打开 850 抽屉，URL 落到 /runs/<id> 并保留列表筛选（policyName）。
+  // 运行详情不再是整页：列表之上打开 1100 抽屉，URL 落到 /runs/<id> 并保留列表筛选（policyName）。
   const detail = drawerTitle(page, `运行 #${run.idExact}`);
   await expect(detail).toBeVisible();
   // LISA 头部：运行图标 + 唯一标题 + 策略名副标题（fixture 无 startedAt，不拼假时间）。

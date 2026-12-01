@@ -252,8 +252,8 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   await expect(page.getByRole('heading', { name: '文件系统列表' })).toHaveCount(0);
   await expect(page.locator('.rbh-table-panel .ant-pro-table-list-toolbar').getByRole('heading')).toHaveCount(0);
   await expect(page.getByRole('columnheader')).toHaveText([
-    '文件系统', '集群名称', '挂载路径', '挂载状态', '健康状态',
-    '容量使用', '存储池数', '操作',
+    '文件系统', '操作', '集群名称', '挂载路径', '挂载状态', '健康状态',
+    '容量使用', '存储池数',
   ]);
   const metrics = page.locator('.lustre-metrics');
   // 集群统计暂隐藏（showClusterStats=false）：只渲染文件系统归属一项。
@@ -281,10 +281,21 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   const row = page.getByRole('row').filter({ hasText: '测试集群' });
   const cells = row.getByRole('cell');
   await expect(cells.nth(0)).toHaveText('lab');
-  await expect(cells.nth(1)).toHaveText('测试集群');
-  await expect(cells.nth(2)).toHaveText('/mnt/lab');
-  await expect(cells.nth(4).getByText('异常', { exact: true })).toBeVisible();
-  await expect(row.getByRole('link', { name: '详情' })).toHaveAttribute('href', '#/resources/detail?filesystem=lab-a');
+  await expect(cells.nth(2)).toHaveText('测试集群');
+  await expect(cells.nth(3)).toHaveText('/mnt/lab');
+  await expect(cells.nth(5).getByText('异常', { exact: true })).toBeVisible();
+  // 操作列：主操作「详情」+ 单个竖排三点；触发器无边框/背景，次级操作在菜单里。
+  const actionsCell = cells.nth(1);
+  await expect(actionsCell.getByRole('link', { name: '详情' })).toHaveAttribute('href', '#/resources/detail?filesystem=lab-a');
+  const moreButton = actionsCell.getByRole('button', { name: '更多操作' });
+  await expect(moreButton).toHaveCount(1);
+  await expect(moreButton).toHaveCSS('border-top-width', '0px');
+  await expect(moreButton).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await moreButton.click();
+  const actionMenu = page.locator('.ant-dropdown:visible');
+  await expect(actionMenu.getByText('编辑名称', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(actionMenu).toBeHidden();
   const pools = row.getByRole('button', { name: '查看 4 个存储池' });
   await pools.click();
   await expect(page.getByText('cold', { exact: true })).toBeVisible();
@@ -298,9 +309,9 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   readOnly = true;
   observedAt -= 301;
   await send('snapshot', 'lab-a');
-  await expect(cells.nth(3)).toHaveText('已挂载');
-  await expect(cells.nth(4).getByText('异常', { exact: true })).toBeVisible();
-  await expect(cells.nth(4)).toContainText('挂载为只读');
+  await expect(cells.nth(4)).toHaveText('已挂载');
+  await expect(cells.nth(5).getByText('异常', { exact: true })).toBeVisible();
+  await expect(cells.nth(5)).toContainText('挂载为只读');
   await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0']);
 
   mountMissing = true;
@@ -308,9 +319,9 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   await expect(row).toContainText('未挂载');
   await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0']);
   await expect(cells.nth(0)).toHaveText('lab');
-  await expect(cells.nth(1)).toHaveText('测试集群');
-  await expect(cells.nth(5)).toContainText('--');
-  await expect(cells.nth(6)).toHaveText('—');
+  await expect(cells.nth(2)).toHaveText('测试集群');
+  await expect(cells.nth(6)).toContainText('--');
+  await expect(cells.nth(7)).toHaveText('—');
   await expect(row.getByRole('button', { name: '存储池异常' })).toHaveCount(0);
   await expect(row).toContainText('配置路径未挂载 Lustre');
   await row.getByRole('button', { name: '挂载异常' }).press('Enter');
@@ -319,7 +330,7 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   managementFails = true;
   await send('management', '*');
   await expect(page.getByRole('alert')).toContainText('无法读取注册信息');
-  await expect(cells.nth(1)).toContainText('测试集群');
+  await expect(cells.nth(2)).toContainText('测试集群');
   await expect(page.getByRole('button', { name: '添加文件系统' })).toHaveCount(0);
   managementFails = false;
   externalMount = true;
@@ -465,6 +476,6 @@ test('hosts the add action in the table toolbar and keeps statistics compact at 
   expect(refreshBox).not.toBeNull();
   expect(addBox!.x).toBeLessThan(refreshBox!.x);
   expect(await refresh.evaluate((el) => Boolean(el.closest('.ant-pro-table-list-toolbar-right')))).toBe(true);
-  // toolbar 与表格间距按 LISA 参考收紧到 8-12px。
-  await expect(panel.locator('.ant-pro-table-list-toolbar-container')).toHaveCSS('padding-bottom', '10px');
+  // 任务 34/布局基线：toolbar 与表格间距统一 16px。
+  await expect(panel.locator('.ant-pro-table-list-toolbar-container')).toHaveCSS('padding-bottom', '16px');
 });

@@ -44,6 +44,8 @@ interface Props {
   clusterNames?: string[];
   retryOnly?: boolean;
   tierOnly?: boolean;
+  /** 只渲染「编辑名称」入口（列表操作列使用），表单仍走默认中弹。 */
+  renameOnly?: boolean;
   /** 展示形态：默认弹窗；drawer 用 680px 右滑抽屉承载登记表单 */
   presentation?: 'modal' | 'drawer';
   /** 仅「编辑名称」改用 680 右滑抽屉（嵌套在详情抽屉之上），挂载/重试挂载仍走中弹 */
@@ -52,7 +54,7 @@ interface Props {
 }
 
 export default function ResourceManagement({
-  resource, pools = [], mounted, clusterNames = [], retryOnly, tierOnly, presentation = 'modal', renameDrawer, onRefresh,
+  resource, pools = [], mounted, clusterNames = [], retryOnly, tierOnly, renameOnly, presentation = 'modal', renameDrawer, onRefresh,
 }: Props) {
   const [form] = Form.useForm<Values>();
   const [action, setAction] = useState<Action>();
@@ -202,6 +204,8 @@ export default function ResourceManagement({
   return (
     <>
       {tierOnly ? <Button disabled={!resource || !pools.length} onClick={() => open('set_tier')}>{labels.set_tier}</Button>
+        : renameOnly ? <Button type="link" size="small" className="lustre-table-button"
+          disabled={!resource} onClick={() => open('rename')}>{labels.rename}</Button>
         : retryOnly ? <Button type="link" size="small" className="lustre-table-button" onClick={() => open('mount')}>
         重试挂载
       </Button> : resource ? <Space wrap>

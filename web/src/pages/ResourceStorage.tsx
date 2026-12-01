@@ -54,7 +54,8 @@ export default function ResourceStorage({ resource, now }: {
         </Button>,
     },
     {
-      title: '容量使用',
+      // 池级「容量构成」：已用 + 可用 + 不可用三维；列宽保证条、百分比与内联数据不挤压。
+      title: '容量构成', width: 440,
       // 与列表 / OST / MDT 共用同一容量条组件与格式化，避免存储池出现第二套口径。
       render: (_, { capacity }) => {
         const sample = capacity?.sample;
@@ -63,7 +64,10 @@ export default function ResourceStorage({ resource, now }: {
           used: sample.usedBytes,
           available: sample.availableBytes,
           ratio: sample.usedRatio,
-        } : null} />;
+        } : null} unavailable={sample
+          // 池级统计包含「不可用」维度；由调用方显式传入，组件不做全局推算。
+          ? Math.max(sample.totalBytes - sample.usedBytes - sample.availableBytes, 0)
+          : undefined} />;
       },
     },
     {
@@ -92,7 +96,8 @@ export default function ResourceStorage({ resource, now }: {
       ) : <Typography.Text type="secondary">{membershipUnknown ? '池成员未知' : '未加入存储池'}</Typography.Text>,
     },
     {
-      title: '容量使用', width: 260,
+      // OST 级「容量使用」只有已用 + 可用两维（严禁出现「不可用」）。
+      title: '容量使用', width: 440,
       // 原「总容量/已用/可用/使用率」四列合并为一条容量条，仍按使用率排序。
       sorter: (a, b, order) => {
         const left = a.capacity?.sample?.usedRatio;
@@ -128,7 +133,7 @@ export default function ResourceStorage({ resource, now }: {
   const mdtColumns: TableColumnsType<MdtResource> = [
     { title: '目标名称', dataIndex: 'name', render: (name) => <span className="console-mono">{name}</span> },
     {
-      title: '容量使用', width: 260,
+      title: '容量使用', width: 400,
       // 与 OST 容量列同一组件与格式化；inode 用计数值而不是字节单位。
       sorter: (a, b, order) => {
         const left = a.inodes.sample?.usedRatio;

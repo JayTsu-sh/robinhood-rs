@@ -8,11 +8,20 @@
   outline-offset: 2px;
 }
 
-/* 列宽交给列定义；不再给表格设最小宽度，避免 850 抽屉里出现横向滚动条。 */
-.storage-pool-table .ant-table,
-.storage-ost-table .ant-table,
+/*
+ * 列宽合计作为表格最小宽度：1100 抽屉里表格铺满内容区；
+ * 窄屏（<1280）表格在 .storage-table-scroll 内横向滚动，容量列不被压缩换行。
+ */
+.storage-pool-table .ant-table {
+  min-width: 924px;
+}
+
+.storage-ost-table .ant-table {
+  min-width: 970px;
+}
+
 .storage-mdt-table .ant-table {
-  min-width: 0;
+  min-width: 890px;
 }
 
 .resource-storage .ant-table-thead th.ant-table-column-has-sorters:focus-visible {
@@ -47,29 +56,11 @@
   min-width: 0;
 }
 
-/* 390 窄屏：表格改百分比列宽，容量单元格保持两行，抽屉内不横向滚动。 */
+/*
+ * 390 窄屏：容量列保持 420-460 的固定宽度，表格在自身滚动容器里横向滚动；
+ * 这里只收紧单元格内边距，不再把列按百分比压缩（否则条与内联数据会挤压换行）。
+ */
 @media (max-width: 575px) {
-  .storage-pool-table .ant-table table,
-  .storage-ost-table .ant-table table,
-  .storage-mdt-table .ant-table table {
-    table-layout: fixed !important;
-    width: 100% !important;
-  }
-
-  .storage-pool-table col:nth-child(1) { width: 24% !important; }
-  .storage-pool-table col:nth-child(2) { width: 20% !important; }
-  .storage-pool-table col:nth-child(3) { width: 34% !important; }
-  .storage-pool-table col:nth-child(4) { width: 22% !important; }
-
-  .storage-ost-table col:nth-child(1) { width: 20% !important; }
-  .storage-ost-table col:nth-child(2) { width: 18% !important; }
-  .storage-ost-table col:nth-child(3) { width: 40% !important; }
-  .storage-ost-table col:nth-child(4) { width: 22% !important; }
-
-  .storage-mdt-table col:nth-child(1) { width: 28% !important; }
-  .storage-mdt-table col:nth-child(2) { width: 40% !important; }
-  .storage-mdt-table col:nth-child(3) { width: 32% !important; }
-
   .resource-storage .ant-table-cell {
     padding: 6px 4px;
   }

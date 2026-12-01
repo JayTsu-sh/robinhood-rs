@@ -87,9 +87,9 @@
 /*
  * 页面容器（LISA PageContainer 口径）。
  *
- * 页头内边距参考 LISA global.less：padding-right 0 / padding-bottom 14 / padding-left 8；
- * 内容容器 padding 0 16px 16px；高度用 flex + min-height 自适应，
- * 不使用 LISA 里的 calc(100% - 70px)，避免页头换行时把内容截断。
+ * 页头与内容容器统一 16px 左右内边距：页标题、统计、toolbar 与表格左边缘
+ * 对齐同一条 16px 基线；页标题→统计→toolbar→表格的行间距都是 16px。
+ * 高度用 flex + min-height 自适应，不使用固定 calc 高度。
  */
 .rbh-page.ant-pro-page-container {
   display: flex;
@@ -99,7 +99,7 @@
 }
 
 .rbh-page.ant-pro-page-container > .ant-pro-page-container-warp-page-header {
-  padding: 0 0 14px 8px;
+  padding: 0 16px 16px;
   background-color: transparent;
 }
 
@@ -257,20 +257,6 @@
   line-height: inherit;
 }
 
-@media (max-width: 575px) {
-  .rbh-card > .ant-card-head {
-    padding: 10px 12px;
-  }
-
-  .rbh-card > .ant-card-body {
-    padding: 12px;
-  }
-
-  .rbh-table-card > .ant-card-body {
-    padding: 0;
-  }
-}
-
 /* ---------------- 列表页：无卡片外壳的表格面板 ---------------- */
 /*
  * LISA「监控管理 > 任务列表」口径：表格直接铺在页面上，不再套 Card。
@@ -279,6 +265,14 @@
  */
 .rbh-table-panel {
   min-width: 0;
+}
+
+/*
+ * ProTable 默认把工具栏与表格包在 24px 内边距的 ProCard 里，
+ * 会让表格相对统计条再缩进 24px；列表页直接铺在 16px 内容区上，故清零。
+ */
+.rbh-table-panel .ant-pro-card-body {
+  padding: 0;
 }
 
 .rbh-table-panel .ant-pro-table,
@@ -311,9 +305,9 @@
   padding: 32px 16px;
 }
 
-/* LISA 参考：toolbar 与表格间距收紧到 10px，不留标题占位的空白。 */
+/* LISA 基线：toolbar 与表格之间同样 16px，且 toolbar 自身不留标题占位。 */
 .rbh-table-panel .ant-pro-table-list-toolbar-container {
-  padding: 0 0 10px;
+  padding: 0 0 16px;
 }
 
 /* 工具栏末位的刷新按钮：32×32、6px 圆角（对齐 LISA 任务列表）。 */
@@ -335,7 +329,7 @@
 
 @media (max-width: 768px) {
   .rbh-table-panel .ant-pro-table-list-toolbar-left {
-    margin-bottom: 12px;
+    margin-bottom: 16px;
   }
 }
 
@@ -473,16 +467,3 @@
   padding: 0;
 }
 
-@media (max-width: 575px) {
-  .rbh-details .ant-card > .ant-card-head {
-    padding: 10px 12px;
-  }
-
-  .rbh-details .ant-card > .ant-card-body {
-    padding: 12px;
-  }
-
-  .rbh-details .ant-card.rbh-table-card > .ant-card-body {
-    padding: 0;
-  }
-}

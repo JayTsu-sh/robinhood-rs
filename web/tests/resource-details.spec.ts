@@ -122,7 +122,13 @@ test('shows a restored mount and shares managed removal between the list and det
   const metrics = page.locator('.lustre-metric-value');
   await expect(metrics).toHaveText(['0']);
   const label = '卸载并移除';
-  await row.getByRole('button', { name: label, exact: true }).click();
+  // 操作列收拢为「详情 + ⋮」：次级操作从下拉菜单进入，危险项用危险色。
+  await row.getByRole('button', { name: '更多操作', exact: true }).click();
+  const actionMenu = page.locator('.ant-dropdown:visible');
+  await expect(actionMenu.getByText('编辑名称', { exact: true })).toBeVisible();
+  const dangerItem = actionMenu.locator('.ant-dropdown-menu-item-danger').filter({ hasText: label });
+  await expect(dangerItem).toHaveCount(1);
+  await dangerItem.click();
   const dialog = page.getByRole('dialog', { name: label });
   await expect(dialog).toContainText(name);
   await expect(dialog).toContainText(path);
@@ -141,8 +147,19 @@ test('shows a restored mount and shares managed removal between the list and det
   await expect(page).toHaveURL(/#\/resources\/detail\?filesystem=restored-fs&health=abnormal$/);
   await expect(page.getByRole('button', { name: '卸载', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '设置自动恢复', exact: true })).toHaveCount(0);
+  // 抽屉头部/正文不再放操作：卸载并移除仍从列表操作列的 ⋮ 菜单进入。
+  await expect(detail.getByRole('button', { name: label, exact: true })).toHaveCount(0);
+  await expect(detail.getByRole('button', { name: '编辑名称', exact: true })).toHaveCount(0);
   blocked = false;
-  await detail.getByRole('button', { name: label, exact: true }).click();
+  await detail.getByRole('button', { name: '关闭抽屉' }).click();
+  await expect(detail).toHaveCount(0);
+  await expect(page).toHaveURL(/resources\?health=abnormal$/);
+  // 未筛选列表里该行仍在（health=abnormal 过滤在详情打开期间可能刷新掉该行）。
+  await page.goto('/console/#/resources');
+  await expect(row).toBeVisible();
+  await row.getByRole('button', { name: '更多操作', exact: true }).click();
+  await page.locator('.ant-dropdown:visible').locator('.ant-dropdown-menu-item-danger')
+    .filter({ hasText: label }).click();
   const confirm = dialog.getByRole('button', { name: /卸载并移除$/ });
   await expect(confirm).toBeEnabled();
   blocked = true;
@@ -154,7 +171,7 @@ test('shows a restored mount and shares managed removal between the list and det
   await dialog.getByRole('button', { name: '重新检查' }).click();
   await expect(confirm).toBeEnabled();
   await confirm.click();
-  await expect(page).toHaveURL(/resources\?health=abnormal$/);
+  await expect(page).toHaveURL(/resources$/);
   await expect(metrics).toHaveText(['0']);
   await expect(row).toHaveCount(0);
 });
@@ -204,9 +221,12 @@ test('filters whole clusters, retains the filter on return, and retries the fail
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
   const row = page.getByRole('row').filter({ hasText: longName });
-  await expect(row.getByRole('cell').nth(2)).toHaveText(longPath);
+  await expect(row.getByRole('cell').nth(3)).toHaveText(longPath);
   await row.getByRole('button', { name: '挂载异常' }).press('Enter');
   await expect(page.getByText('连接超时', { exact: true })).toBeVisible();
+  // 关闭挂载失败 Popover，避免它浮在抽屉页签上拦截点击。
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.ant-popover:visible')).toHaveCount(0);
   await row.getByRole('link', { name: longName }).press('Enter');
   const detail = drawerTitle(page, longName);
   await expect(detail).toBeVisible();
@@ -218,7 +238,8 @@ test('filters whole clusters, retains the filter on return, and retries the fail
   await expect(page).toHaveURL(/#\/resources\?health=abnormal$/);
   await expect(page.getByRole('button', { name: '清除筛选' })).toBeVisible();
   await expect(page.getByRole('row').filter({ hasText: name })).toHaveCount(2);
-  await row.getByRole('button', { name: '重试挂载' }).click();
+  await row.getByRole('button', { name: '更多操作', exact: true }).click();
+  await page.locator('.ant-dropdown:visible').getByRole('button', { name: '重试挂载' }).click();
   await page.getByRole('dialog', { name: '重试挂载' }).getByRole('button', { name: '确认' }).click();
   await expect(metrics).toHaveText(['1']);
   await expect(row).toHaveCount(0);
@@ -239,9 +260,9 @@ test('lists an externally discovered mount without registering it', async ({ pag
   await page.goto('/console/#/resources');
   const row = page.getByRole('row').filter({ hasText: path });
   await expect(row.getByRole('cell').nth(0)).toHaveText(`external${source}`);
-  await expect(row.getByRole('cell').nth(1)).toHaveText('未归属');
+  await expect(row.getByRole('cell').nth(2)).toHaveText('未归属');
   await page.getByRole('button', { name: '筛选未归属文件系统' }).click();
-  await expect(row.getByRole('cell').nth(2)).toHaveText(path);
+  await expect(row.getByRole('cell').nth(3)).toHaveText(path);
   await expect(row).toContainText('已挂载');
   await expect(row.getByRole('link')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '添加文件系统' })).toHaveCount(0);
@@ -351,16 +372,38 @@ test('updates the open resource on notification and follows an associated policy
   await expect(header.locator('.rbh-drawer-detail-subtitle')).toHaveText('挂载于 /mnt/lab');
   const poolTable = page.getByRole('region', { name: '存储池容量' });
   const pool = (name: string) => poolTable.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }) });
-  await expect(poolTable.getByRole('columnheader')).toHaveText(['池名称', 'OST 数量', '容量使用', '最近成功采集']);
-  // LISA 两行结构：百分比在条右侧，第二行只显示可用值与 info 入口。
+  await expect(poolTable.getByRole('columnheader')).toHaveText(['池名称', 'OST 数量', '容量构成', '最近成功采集']);
+  // LISA 两行结构：第一行条 + 右侧百分比，第二行内联数据（池级 4 项，含不可用）。
+  await expect(pool('hot')).toContainText('总量 1 KiB');
+  await expect(pool('hot')).toContainText('已用 512 B');
   await expect(pool('hot')).toContainText('可用 256 B');
+  await expect(pool('hot')).toContainText('不可用 256 B');
   await expect(pool('hot')).toContainText('50%');
-  await pool('hot').getByRole('button', { name: '存储池容量使用率明细' }).click();
-  const poolDetails = page.locator('.rbh-capacity-details:visible');
-  await expect(poolDetails.locator('dt')).toHaveText(['总量', '已用', '可用', '不可用']);
-  await expect(poolDetails.locator('dd')).toHaveText(['1 KiB', '512 B', '256 B', '256 B']);
-  await page.keyboard.press('Escape');
-  await expect(poolDetails).toBeHidden();
+  const poolRatio = pool('hot').locator('.rbh-capacity-ratio');
+  await expect(poolRatio).toHaveText('50%');
+  await expect(poolRatio).toHaveCSS('color', 'rgb(42, 104, 191)');
+  await expect(poolRatio).toHaveCSS('font-size', '14px');
+  const poolRatioBox = await poolRatio.boundingBox();
+  expect(poolRatioBox).not.toBeNull();
+  expect(poolRatioBox!.width).toBeGreaterThanOrEqual(72);
+  // 轨道浅蓝灰底，两行总高 44-48，不撑高整行。
+  await expect(pool('hot').getByRole('progressbar')).toHaveCSS('background-color', 'rgb(233, 238, 246)');
+  const poolCellBox = await pool('hot').locator('.rbh-capacity').boundingBox();
+  expect(poolCellBox).not.toBeNull();
+  expect(poolCellBox!.height).toBeGreaterThanOrEqual(44);
+  expect(poolCellBox!.height).toBeLessThanOrEqual(48);
+  // 不再有 ⓘ 图标 / Popover 明细。
+  await expect(pool('hot').getByRole('button', { name: '容量详情' })).toHaveCount(0);
+  await expect(page.locator('.rbh-capacity-details')).toHaveCount(0);
+  // 池级三维：已用段 + 浅绿可用段 + 灰色不可用段，三段拼满整条。
+  await expect(pool('hot').locator('.rbh-capacity-segment-available')).toHaveCount(1);
+  await expect(pool('hot').locator('.rbh-capacity-segment-unavailable')).toHaveCount(1);
+  await expect(pool('hot').locator('.rbh-capacity-segment-unavailable'))
+    .toHaveCSS('background-color', 'rgb(199, 208, 219)');
+  // 容量构成列足够宽（>= 400）：条、百分比与 4 项内联数据不挤压换行。
+  const poolCapacityBox = await poolTable.getByRole('columnheader', { name: '容量构成' }).boundingBox();
+  expect(poolCapacityBox).not.toBeNull();
+  expect(poolCapacityBox!.width).toBeGreaterThanOrEqual(400);
   await expect(pool('empty')).toContainText('可用 0 B');
   await expect(pool('incomplete')).toContainText('部分缺失');
   await expect(pool('incomplete')).toContainText('最近尝试');
@@ -469,19 +512,12 @@ test('updates the open resource on notification and follows an associated policy
   await page.getByRole('link', { name: '全部关联 1 条' }).click();
   await expect(page).toHaveURL(/#\/policies\?filesystem=lab-a$/);
   await page.reload();
+  // 策略列表改为全量：lab-a/lab-b 同时可见，文件系统筛选以工具栏 Tag 回显。
   await expect(page.getByRole('row').filter({ hasText: '数据降温 lab-a' })).toBeVisible();
-  await expect(page.getByRole('row').filter({ hasText: '数据降温 lab-b' })).toHaveCount(0);
-  await expect(page.getByText('可用于分层', { exact: true })).toBeVisible();
-  const tierRow = (name: string) => page.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }) });
-  await expect(tierRow('hot')).toContainText('热层');
-  await page.getByRole('button', { name: '编辑 Pool 层级' }).click();
-  const editor = page.getByRole('dialog', { name: '编辑 Pool 层级' });
-  await editor.getByRole('combobox', { name: /Pool$/ }).press('ArrowDown');
-  await page.getByRole('option', { name: 'hot', exact: true }).click();
-  await editor.getByRole('combobox', { name: '应用侧层级' }).press('ArrowDown');
-  await page.getByRole('option', { name: '温层' }).click();
-  await editor.getByRole('button', { name: '确认' }).click();
-  await expect(tierRow('hot')).toContainText('温层');
+  await expect(page.getByRole('row').filter({ hasText: '数据降温 lab-b' })).toBeVisible();
+  await expect(page.locator('.rbh-policies-leading').getByText('文件系统 lab-a', { exact: true })).toBeVisible();
+  await expect(page.getByText('可用于分层', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '编辑 Pool 层级' })).toHaveCount(0);
 
   const nav = page.getByRole('navigation', { name: '控制台导航' });
   const storageGroup = nav.locator('.ant-menu-submenu-title').filter({ hasText: '存储资源' });
@@ -492,6 +528,10 @@ test('updates the open resource on notification and follows an associated policy
     has: page.locator(`a[href="#/resources/detail?filesystem=${id}"]`),
   });
   await expect(row('lab-a')).toContainText('可用 256 B');
+  // 列表容量列同样是「条 + 百分比 + 内联数据」，不再有 ⓘ 图标。
+  const listCapacity = row('lab-a').getByRole('cell').nth(6);
+  await expect(listCapacity.getByRole('button', { name: '容量详情' })).toHaveCount(0);
+  await expect(listCapacity).toContainText('总量 1 KiB');
   await expect(row('lab-b')).toContainText('异常');
   await expect(page.getByRole('combobox', { name: '分层可用性' })).toHaveCount(0);
   await row('lab-b').getByRole('link', { name: '详情' }).click();
@@ -552,24 +592,23 @@ test('sorts MDT inode usage and distinguishes missing samples from zero on narro
   expect(mdtRatioBox).not.toBeNull();
   expect(mdtRatioBox!.x).toBeGreaterThanOrEqual(mdtTrackBox!.x + mdtTrackBox!.width);
   const usedInodes = row('lab-MDT0000').getByRole('cell').nth(1);
+  // inode 使用率用计数值：内联数据同样是计数而非字节，且 MDT 没有「不可用」维度。
+  await expect(usedInodes).toContainText('总量 100');
+  await expect(usedInodes).toContainText('已用 80');
   await expect(usedInodes).toContainText('可用 20');
+  await expect(usedInodes).not.toContainText('不可用');
   await expect(usedInodes).toContainText('80%');
   await expect(usedInodes.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '80');
-  // inode 使用率用计数值：Popover 四行同样是计数而非字节。
-  await usedInodes.getByRole('button', { name: 'MDT inode 使用率明细' }).click();
-  const mdtDetails = page.locator('.rbh-capacity-details:visible');
-  await expect(mdtDetails.locator('dt')).toHaveText(['总量', '已用', '可用', '不可用']);
-  await expect(mdtDetails.locator('dd')).toHaveText(['100', '80', '20', '0']);
-  await page.keyboard.press('Escape');
-  await expect(mdtDetails).toBeHidden();
+  await expect(usedInodes.getByRole('button', { name: '容量详情' })).toHaveCount(0);
   await expect(row('lab-MDT0001')).toHaveCount(0);
 
-  // 合并列后 375 宽不再需要横向滚动：表格与抽屉内容都不得溢出。
+  // 375 窄屏：容量列保持 400 宽，表格改在自身滚动容器内横向滚动，页面不横溢。
   const group = mdts.getByRole('group', { name: 'MDT 表格' });
   await group.focus();
   await expect(group).toBeFocused();
-  const scroller = mdts.locator('.ant-table-wrapper');
-  expect(await scroller.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  // antd Table 自身（.ant-table-wrapper）是横向滚动容器，列宽不被压缩。
+  const mdtScroller = mdts.locator('.ant-table-wrapper');
+  expect(await mdtScroller.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
 
   const ratio = mdts.getByRole('columnheader', { name: '容量使用' });
@@ -631,8 +670,8 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
   await expect(tiny).toContainText('<0.01%');
   const tinyBar = tiny.getByRole('progressbar');
   await expect(tinyBar).toHaveAttribute('aria-valuenow', '0.005');
-  // >0 的极小占比保底 2px，仍然可见。
-  await expect(tiny.locator('.rbh-capacity-fill')).toHaveCSS('width', '2px');
+  // >0 的极小占比保底 6px 圆点，仍然可见。
+  await expect(tiny.locator('.rbh-capacity-fill')).toHaveCSS('width', '6px');
   const tinyRatio = tiny.locator('.rbh-capacity-ratio');
   await expect(tinyRatio).toHaveText('<0.01%');
   const [tinyTrackBox, tinyRatioBox] = await Promise.all([tinyBar.boundingBox(), tinyRatio.boundingBox()]);
@@ -647,6 +686,7 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
   await expect(highBar).toHaveAttribute('aria-valuenow', '90');
   await expect(highBar).toHaveCSS('height', '6px');
   await expect(highBar).toHaveCSS('border-radius', '3px');
+  await expect(highBar).toHaveCSS('background-color', 'rgb(233, 238, 246)');
   await expect(high.locator('.rbh-capacity-fill')).toHaveCSS('background-color', 'rgb(206, 17, 38)');
   const highRatio = high.locator('.rbh-capacity-ratio');
   await expect(highRatio).toHaveText('90%');
@@ -655,20 +695,25 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
   expect(highRatioBox).not.toBeNull();
   expect(highRatioBox!.x).toBeGreaterThanOrEqual(highTrackBox!.x + highTrackBox!.width);
 
-  // 390 宽：Popover 四行完整落在视口内，明细不换行截断。
-  await high.getByRole('button', { name: 'OST 容量使用率明细' }).click();
-  const narrowDetails = page.locator('.rbh-capacity-details:visible');
-  await expect(narrowDetails.locator('dt')).toHaveText(['总量', '已用', '可用', '不可用']);
-  const detailsBox = await narrowDetails.boundingBox();
-  expect(detailsBox).not.toBeNull();
-  expect(detailsBox!.x).toBeGreaterThanOrEqual(0);
-  expect(detailsBox!.x + detailsBox!.width).toBeLessThanOrEqual(390);
-  expect(await narrowDetails.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-  await page.keyboard.press('Escape');
-  await expect(narrowDetails).toBeHidden();
+  // OST 两维：内联数据只有总量 / 已用 / 可用，严禁出现「不可用」。
+  await expect(high).toContainText('总量 1,000 B');
+  await expect(high).toContainText('已用 900 B');
+  await expect(high).toContainText('可用 100 B');
+  await expect(high).not.toContainText('不可用');
+  await expect(high.getByRole('button', { name: '容量详情' })).toHaveCount(0);
+  // OST 条只画已用 + 可用两段，不出现灰色不可用段。
+  await expect(high.locator('.rbh-capacity-segment-available')).toHaveCount(1);
+  await expect(high.locator('.rbh-capacity-segment-unavailable')).toHaveCount(0);
+  // 容量列宽 >= 400：390 视口下在抽屉内横向滚动，而不是压缩列。
+  const ostCapacityBox = await ostTable.getByRole('columnheader', { name: '容量使用' }).boundingBox();
+  expect(ostCapacityBox).not.toBeNull();
+  expect(ostCapacityBox!.width).toBeGreaterThanOrEqual(400);
+  // 390 视口：antd Table 自身横向滚动，容量列宽保持 400。
+  const ostScroller = ostTable.locator('.ant-table-wrapper');
+  expect(await ostScroller.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
-  expect(await ostTable.locator('.ant-table-wrapper').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  // 表格在自身容器内滚动，页面与 .resource-storage 都不横向溢出。
   expect(await page.locator('.resource-storage').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
 });
 
@@ -715,7 +760,7 @@ test('drawer clicks never replace the navigation that triggered them', async ({ 
     if (path === '/api/filesystems') listReads += 1;
     if (path === '/api/filesystems/management') managementReads += 1;
   });
-  // 850 抽屉遮住右侧：用更宽的视口让统计卡落在可见区，断言的是点击语义而不是遮罩几何。
+  // 1100 抽屉遮住右侧：用更宽的视口让统计卡落在可见区，断言的是点击语义而不是遮罩几何。
   await page.setViewportSize({ width: 1920, height: 900 });
   await page.goto('/console/#/resources?health=normal');
   await expect(page.getByRole('row').filter({ hasText: 'lab-a' })).toBeVisible();

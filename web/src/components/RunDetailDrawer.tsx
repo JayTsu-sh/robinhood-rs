@@ -110,7 +110,7 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
   return (
     <RightDrawerDetail
       open
-      width={850}
+      width={1100}
       title={`运行 #${id}`}
       icon={<PlayCircleOutlined />}
       // 副标题只用真实字段：策略名与开始时间；读不到开始时间就只保留策略名。
@@ -122,13 +122,6 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
       activeKey={tab}
       onTabChange={(value) => setParams(executionFilters(params, { tab: value === 'overview' ? undefined : value }))}
       destroyInactiveTabs
-      extra={<>
-        <Tooltip title="刷新运行">
-          <Button type="text" aria-label="刷新运行" icon={<RedoOutlined aria-hidden />}
-            loading={refreshing} onClick={refreshRun} />
-        </Tooltip>
-        {run && <RunControls run={run} refresh={refreshRun} />}
-      </>}
       banner={(
         <div className="rbh-details rbh-run-details">
           <Flex gap={16} vertical>
@@ -146,6 +139,11 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
                 <Link to={runHistoryPath(run.policyIdExact)}>该策略的执行记录</Link>
               </>}
               {updating && <Checkbox checked={autoRefresh} onChange={(event) => setAutoRefresh(event.target.checked)}>自动刷新</Checkbox>}
+              <Tooltip title="刷新运行">
+                <Button type="text" aria-label="刷新运行" icon={<RedoOutlined aria-hidden />}
+                  loading={refreshing} onClick={refreshRun} />
+              </Tooltip>
+              {run && <RunControls run={run} refresh={refreshRun} />}
             </div>
             {run?.hasPendingOperations && <Alert type="warning" showIcon message="仍有文件操作待核对"
               description="刷新可读取后端最新的核对结果。" />}
