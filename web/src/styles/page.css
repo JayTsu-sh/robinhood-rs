@@ -1,0 +1,470 @@
+/*
+ * 控制台页面级样式契约。
+ *
+ * 从 layouts/layout.css 原样迁出的 .console-* 页面类：类名与规则保持不变，
+ * 14 个使用文件（pages/* 与 components/*）无需改动即可继续生效。
+ */
+
+.console-title,
+.console-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.console-pagination {
+  justify-content: flex-end;
+  padding: 12px 16px;
+  border-top: 1px solid #eaf0f6;
+}
+
+.console-execution-filter {
+  min-width: 155px;
+}
+
+.console-execution-reason {
+  white-space: pre-wrap;
+}
+
+.console-title {
+  margin-bottom: 20px;
+}
+
+.console-title h1.ant-typography {
+  margin: 0;
+  color: #16263a;
+  font-size: 28px;
+  line-height: 1.3;
+}
+
+.console-table {
+  border: 1px solid #e0e7ef;
+  border-radius: 12px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.console-controls {
+  justify-content: flex-start;
+  padding: 16px;
+  border-bottom: 1px solid #eaf0f6;
+}
+
+.console-search {
+  flex: 0 1 320px;
+}
+
+.console-empty,
+.console-loading {
+  margin: 0;
+  padding: 48px 12px;
+  text-align: center;
+}
+
+.console-mono {
+  font-family: ui-monospace, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.console-status-reason {
+  max-width: 280px;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+/* 页面容器预留：后续页面可用白色容器承载内容。 */
+.whiteBg {
+  background-color: #fff;
+}
+
+/* LISA 风格微调：仅统一圆角，不改变任何类名语义。 */
+.console-table {
+  border-radius: var(--rbh-radius);
+}
+
+/*
+ * 页面容器（LISA PageContainer 口径）。
+ *
+ * 页头与内容容器统一 16px 左右内边距：页标题、统计、toolbar 与表格左边缘
+ * 对齐同一条 16px 基线；页标题→统计→toolbar→表格的行间距都是 16px。
+ * 高度用 flex + min-height 自适应，不使用固定 calc 高度。
+ */
+.rbh-page.ant-pro-page-container {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  background-color: #fff;
+}
+
+.rbh-page.ant-pro-page-container > .ant-pro-page-container-warp-page-header {
+  /* 16px 基线统一走 token，页面左右与底部留白不再硬编码。 */
+  padding: 0 var(--rbh-content-padding) var(--rbh-content-padding);
+  background-color: transparent;
+}
+
+.rbh-page .ant-pro-page-container-warp-page-header .ant-page-header-heading {
+  margin-top: 0;
+  align-items: center;
+}
+
+/* 标题：20px 粗体由容器统一下发，页面不再各自控制 h1。 */
+.rbh-page .ant-pro-page-container-warp-page-header .ant-page-header-heading-title {
+  color: var(--rbh-text-color);
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 28px;
+}
+
+/* 刷新按钮：44px 高、ghost primary、图标按钮，文案走 Tooltip。 */
+.rbh-page-refresh.ant-btn {
+  height: 44px;
+  min-width: 44px;
+  padding-inline: 12px;
+}
+
+/* 内容区：flex 撑满剩余高度，避免固定高度算错导致页面被截断。 */
+.rbh-page > .ant-pro-grid-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0;
+}
+
+.rbh-page .ant-pro-page-container-children-container {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 var(--rbh-content-padding) var(--rbh-content-padding);
+}
+
+.rbh-page .rbh-page-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--rbh-content-padding);
+  min-width: 0;
+}
+
+/*
+ * 白底铺满内容区：ProLayout 祖先链默认按内容高度收缩，min-height:100% 没有可参照高度。
+ * 仅在渲染 LISA 页面容器（.rbh-page）时把高度沿 flex 链路传下去，
+ * 非目标页面保持外壳原行为；不引入任何固定高度或 calc 计算。
+ */
+.console-shell:has(.rbh-page) {
+  display: flex;
+  flex-direction: column;
+}
+
+.console-shell:has(.rbh-page) > .ant-layout {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 页头文字型操作：与 44px 刷新按钮等高对齐，主色、悬停显示下划线。 */
+.rbh-page .ant-page-header-heading-extra .rbh-header-link {
+  display: inline-flex;
+  align-items: center;
+  height: 44px;
+  color: var(--rbh-color-primary);
+  font-weight: 500;
+}
+
+.rbh-page .ant-page-header-heading-extra .rbh-header-link:hover {
+  color: var(--rbh-color-primary);
+  text-decoration: underline;
+}
+
+/*
+ * LISA 卡片契约：页面白卡与表卡。
+ *
+ * 原先只定义在 pages/policies.css，其它页面直接访问时该文件不会加载，
+ * 因此上移到全局页面样式（随外壳加载），类名与规则保持原样。
+ */
+.rbh-card {
+  background: #fff;
+  border: 1px solid #f0f0f0;
+  border-radius: var(--rbh-radius);
+  box-shadow: none;
+}
+
+.rbh-card > .ant-card-head {
+  min-height: 0;
+  padding: 12px 16px;
+  border-bottom: 1px solid #f0f0f0;
+  border-radius: var(--rbh-radius) var(--rbh-radius) 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.rbh-card > .ant-card-head .ant-card-head-title {
+  padding: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.rbh-card > .ant-card-body {
+  padding: var(--rbh-content-padding);
+}
+
+/* 普通卡片里的表格：窄屏只在卡片内滚动 */
+.rbh-card:not(.rbh-table-card) .ant-table-wrapper {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* ---------------- 表卡：卡头 + 无内边距表体 + 表内滚动 ---------------- */
+.rbh-table-card > .ant-card-body {
+  padding: 0;
+}
+
+.rbh-table-card .ant-pro-table,
+.rbh-table-card .ant-table-wrapper,
+.rbh-table-card .ant-table,
+.rbh-table-card .ant-table-container,
+.rbh-table-card .ant-table-content {
+  min-width: 0;
+}
+
+.rbh-table-card .ant-table {
+  border-radius: 0 0 var(--rbh-radius) var(--rbh-radius);
+}
+
+/* 表头：LISA 口径（浅灰底、600 字重、去掉列分隔竖线） */
+.rbh-table-card .ant-table-thead > tr > th {
+  background: #fafafa;
+  color: var(--rbh-text-color);
+  font-weight: 600;
+}
+
+.rbh-table-card .ant-table-thead > tr > th::before {
+  display: none;
+}
+
+.rbh-table-card .ant-table-tbody > tr > td {
+  border-bottom-color: #f0f0f0;
+}
+
+/* 空态：统一走 NoData（Empty simple），给占位行留出呼吸感 */
+.rbh-table-card .ant-table-placeholder .ant-table-cell {
+  padding: 32px 16px;
+}
+
+/* 表内文字按钮：与链接同高，不撑行高 */
+.rbh-table-action.ant-btn {
+  height: auto;
+  padding: 0;
+  line-height: inherit;
+}
+
+/* ---------------- 列表页：无卡片外壳的表格面板 ---------------- */
+/*
+ * LISA「监控管理 > 任务列表」口径：表格直接铺在页面上，不再套 Card。
+ * 表头浅灰、无外边框/圆角、行线 #f0f0f0；ProTable 工具栏只保留下边距，
+ * 与 .rbh-page-content 的 16px gap 共同构成列表与统计条的 16px 间距。
+ */
+.rbh-table-panel {
+  min-width: 0;
+}
+
+/*
+ * ProTable 默认把工具栏与表格包在 24px 内边距的 ProCard 里，
+ * 会让表格相对统计条再缩进 24px；列表页直接铺在 16px 内容区上，故清零。
+ */
+.rbh-table-panel .ant-pro-card-body {
+  padding: 0;
+}
+
+.rbh-table-panel .ant-pro-table,
+.rbh-table-panel .ant-table-wrapper,
+.rbh-table-panel .ant-table,
+.rbh-table-panel .ant-table-container,
+.rbh-table-panel .ant-table-content {
+  min-width: 0;
+}
+
+.rbh-table-panel .ant-table {
+  border-radius: 0;
+}
+
+.rbh-table-panel .ant-table-thead > tr > th {
+  background: #fafafa;
+  color: var(--rbh-text-color);
+  font-weight: 600;
+}
+
+.rbh-table-panel .ant-table-thead > tr > th::before {
+  display: none;
+}
+
+.rbh-table-panel .ant-table-tbody > tr > td {
+  border-bottom-color: #f0f0f0;
+}
+
+.rbh-table-panel .ant-table-placeholder .ant-table-cell {
+  padding: 32px 16px;
+}
+
+/* LISA 基线：toolbar 与表格之间同样 16px，且 toolbar 自身不留标题占位。 */
+.rbh-table-panel .ant-pro-table-list-toolbar-container {
+  padding: 0 0 var(--rbh-content-padding);
+}
+
+/* 工具栏末位的刷新按钮：32×32、6px 圆角（对齐 LISA 任务列表）。 */
+.rbh-table-refresh.ant-btn {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 6px;
+}
+
+/* 无卡片外壳时的表内小标题（如「本地草稿」）。 */
+.rbh-table-title {
+  color: var(--rbh-text-color);
+  font-weight: 600;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+@media (max-width: 768px) {
+  .rbh-table-panel .ant-pro-table-list-toolbar-left {
+    margin-bottom: 16px;
+  }
+}
+
+/*
+ * 筛选卡契约：卡片内的筛选表单统一「字段网格 + 右对齐操作区」。
+ *
+ * RunHistoryTable 同时在 /runs 与策略详情页使用，故与卡片契约一起放在全局样式里；
+ * 字段网格按可用宽度自动增减列，窄屏自然堆叠，不产生页面横向滚动。
+ */
+.rbh-filter-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.rbh-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px;
+}
+
+.rbh-filter-item {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--rbh-text-color);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.rbh-filter-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 575px) {
+  .rbh-filter-actions .ant-btn {
+    flex: 1 1 0;
+  }
+}
+
+/* ---------------- 详情页：LISA 大号页签 ---------------- */
+.rbh-tabs.ant-tabs > .ant-tabs-nav {
+  margin: 0 0 var(--rbh-content-padding);
+}
+
+.rbh-tabs.ant-tabs > .ant-tabs-nav::before {
+  border-bottom-color: #f0f0f0;
+}
+
+.rbh-tabs.ant-tabs .ant-tabs-tab {
+  padding: 12px 0;
+}
+
+.rbh-tabs.ant-tabs .ant-tabs-tab + .ant-tabs-tab {
+  margin-left: 32px;
+}
+
+.rbh-tabs.ant-tabs .ant-tabs-tab .ant-tabs-tab-btn {
+  color: var(--rbh-text-color);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 28px;
+}
+
+.rbh-tabs.ant-tabs .ant-tabs-tab-active .ant-tabs-tab-btn {
+  color: var(--rbh-color-primary);
+}
+
+.rbh-tabs.ant-tabs .ant-tabs-ink-bar {
+  height: 2px;
+}
+
+@media (max-width: 575px) {
+  .rbh-tabs.ant-tabs .ant-tabs-tab {
+    padding: 10px 0;
+  }
+
+  .rbh-tabs.ant-tabs .ant-tabs-tab + .ant-tabs-tab {
+    margin-left: 20px;
+  }
+
+  .rbh-tabs.ant-tabs .ant-tabs-tab .ant-tabs-tab-btn {
+    font-size: 16px;
+    line-height: 24px;
+  }
+}
+
+/* 详情页 meta 行：修订/状态标签、次级入口与自动刷新开关 */
+.rbh-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  color: var(--rbh-text-color);
+}
+
+.rbh-detail-meta .ant-tag {
+  margin: 0;
+}
+
+/* ---------------- 详情页卡片归一 ---------------- */
+/*
+ * 详情页直接复用 RunTelemetry、RunResults 等子组件，卡片无法逐个加类，
+ * 因此在页面根节点用 .rbh-details 统一描边、圆角与内边距，与列表页表卡同一口径。
+ */
+.rbh-details .ant-card {
+  border-color: #f0f0f0;
+  border-radius: var(--rbh-radius);
+  box-shadow: none;
+}
+
+.rbh-details .ant-card > .ant-card-head {
+  min-height: 0;
+  padding: 12px 16px;
+  border-bottom-color: #f0f0f0;
+}
+
+.rbh-details .ant-card > .ant-card-head .ant-card-head-title {
+  padding: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.rbh-details .ant-card > .ant-card-body {
+  padding: var(--rbh-content-padding);
+}
+
+/* 表卡：表体保持零内边距，表格自行贴边 */
+.rbh-details .ant-card.rbh-table-card > .ant-card-body {
+  padding: 0;
+}
+

@@ -1,7 +1,7 @@
-import { history, Link, useParams } from '@umijs/max';
-import { Alert, Button, Card, Col, Flex, Form, Input, Modal, Row, Steps, Tag, Typography } from 'antd';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import InventoryPage from '@/components/InventoryPage';
+import { history, Link } from '@umijs/max';
+import { Alert, Button, Card, Col, Flex, Form, Input, Modal, Row, Spin, Steps, Tag, Typography } from 'antd';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import RightDrawerPanel from '@/components/RightDrawerPanel';
 import { PolicyConfiguration } from '@/components/PolicyConfiguration';
 import PolicyPreviewResult from '@/components/PolicyPreviewResult';
 import PolicyWizardFields from '@/components/PolicyWizardFields';
@@ -16,15 +16,33 @@ import {
 } from '@/services/policies';
 import { listFilesystems, type FilesystemResource } from '@/services/tiering';
 import { requestError, useInventory } from '@/services/useInventory';
+import './policy-wizard.css';
 
 type PreviewState = { loading: true } | { data: PolicyPreview } | { error: string };
 type SaveFailure = { message: string; conflict?: string };
 
-function Editor({ initial, settings: initialSettings, base: initialBase, filesystems, reload }: {
+/** 语义化卡片标题：保留 h2/h3 层级，字号与字重继承 Card 标题，视觉不变。 */
+function CardHeading({ level, children }: { level: 2 | 3; children: ReactNode }) {
+  const Heading: 'h2' | 'h3' = level === 2 ? 'h2' : 'h3';
+  return <Heading className="rbh-card-heading">{children}</Heading>;
+}
+
+/** 从当前 hash 里取查询参数，剔除表单自己的 ?draft= 与详情抽屉的 ?tab=。 */
+function listQueryFromHash() {
+  const hash = window.location.hash;
+  const next = new URLSearchParams(hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '');
+  next.delete('draft');
+  next.delete('tab');
+  return next.size ? `?${next}` : '';
+}
+
+function Editor({ initial, settings: initialSettings, base: initialBase, filesystems, reload, onClose }: {
   initial: WizardValues; settings: PolicySettings; base?: SavedRevision; filesystems: FilesystemResource[];
   reload: (signal: AbortSignal) => Promise<void>;
+  onClose: () => void;
 }) {
   const [form] = Form.useForm();
+  const scrollRef = useRef<HTMLDivElement>(null);
   const [initialValues] = useState(initial);
   const [values, setValues] = useState(initialValues);
   const [base, setBase] = useState(initialBase);
@@ -60,6 +78,11 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     });
     return unblock;
   }, [dirty, saving]);
+
+  // 切换步骤回到滚动区顶部；校验失败时紧随其后的 scrollToField 再把首个错误字段滚进来。
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [step]);
 
   useEffect(() => {
     if (!invalid.length) return;
@@ -176,7 +199,8 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     try {
       const saved = await savePolicy(policyDocument(config, settings), base, token);
       allowNavigation.current = true;
-      history.replace(policyDetailsPath(saved.idExact));
+      // 保存后进入详情抽屉；保留列表来源参数（如 ?filesystem=），剔除 ?draft= / ?tab=。
+      history.replace(`${policyDetailsPath(saved.idExact)}${listQueryFromHash()}`);
     } catch (error) {
       const response = writeError(error);
       if (response?.status === 401) {
@@ -213,60 +237,69 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
   const validationMessage = invalid.find(({ name }) => name.length === 1 && name[0] === 'rules');
   const busy = saving || reloading;
   return (
-    <Flex vertical gap={16}>
-      <Card>
-        <Steps current={step} onChange={(index) => { setStep(index); setInvalid([]); }}
-          items={steps.map(({ title }, index) => ({
-            title, disabled: index > confirmed || busy, status: index < confirmed && index !== step ? 'finish' : undefined,
-          }))} />
-      </Card>
-      <Flex gap={8} wrap align="center">
-        {initialBase && <Tag>编辑修订 {base?.revision}</Tag>}
-        <Button disabled={busy} onClick={reset}>重置表单</Button>
-      </Flex>
-      {failure && (
-        <Alert showIcon type="error"
-          message={failure.conflict ? `修订冲突 · 当前修订 ${failure.conflict}` : '保存失败'}
-          description={failure.message}
-          action={failure.conflict && <Button loading={reloading} onClick={reloadCurrent}>重新加载</Button>} />
-      )}
-      {reloadError && <Alert showIcon type="error" message="重新加载失败" description={reloadError} />}
-      <Row gutter={[16, 16]}>
-        <Col xs={24} xl={step < 5 ? 16 : 24}>
-          <Card title={<Typography.Title level={2} style={{ fontSize: 18, margin: 0 }}>{steps[step].title}</Typography.Title>}>
-            <Form form={form} name="tiering-policy-wizard" layout="vertical" initialValues={initialValues}
-              onValuesChange={changed} disabled={busy}>
-              <PolicyWizardFields step={steps[step].id} filesystems={filesystems} settings={settings}
-                setMode={(mode) => { setSettings({ ...settings, mode }); changed({}); }}
-                allowScopeToggle={!initial.scoped && !settings.enabled} />
-            </Form>
-            {validationMessage && <Alert type="error" showIcon message={validationMessage.message} />}
-            {step === 5 && (
-              <Flex vertical gap={16}>
-                <PolicyConfiguration values={values} settings={settings} />
-                <Alert type="info" showIcon message={base ? `保存时保留当前${settings.enabled ? '启用' : '停用'}状态` : '新策略保存为停用状态'} />
-                {preview && 'error' in preview && <Alert type="error" showIcon message="预览失败" description={preview.error} />}
-                {preview && 'data' in preview && <PolicyPreviewResult preview={preview.data} />}
-              </Flex>
-            )}
-            <Flex justify="space-between" gap={8} wrap style={{ marginTop: 18 }}>
-              <Button disabled={step === 0 || busy} onClick={() => { setInvalid([]); setStep(step - 1); }}>上一步</Button>
-              {step < 5 ? <Button disabled={busy} type="primary" onClick={next}>下一步</Button> : (
-                <Flex gap={8} wrap>
-                  <Button disabled={busy} loading={!!preview && 'loading' in preview} onClick={runPreview}>计算预览</Button>
-                  <Button disabled={reloading} type="primary" loading={saving} onClick={() => submit()}>保存策略</Button>
+    <div className="rbh-wizard">
+      <div className="rbh-wizard-scroll" ref={scrollRef}>
+        <Card className="rbh-card rbh-wizard-steps">
+          <Steps current={step} onChange={(index) => { setStep(index); setInvalid([]); }}
+            items={steps.map(({ title }, index) => ({
+              title, disabled: index > confirmed || busy, status: index < confirmed && index !== step ? 'finish' : undefined,
+            }))} />
+        </Card>
+        <div className="rbh-detail-meta">
+          {initialBase && <Tag>编辑修订 {base?.revision}</Tag>}
+          <Button disabled={busy} onClick={reset}>重置表单</Button>
+        </div>
+        {failure && (
+          <Alert showIcon type="error"
+            message={failure.conflict ? `修订冲突 · 当前修订 ${failure.conflict}` : '保存失败'}
+            description={failure.message}
+            action={failure.conflict && <Button loading={reloading} onClick={reloadCurrent}>重新加载</Button>} />
+        )}
+        {reloadError && <Alert showIcon type="error" message="重新加载失败" description={reloadError} />}
+        <Row gutter={[16, 16]}>
+          <Col span={24}>
+            <Card className="rbh-card rbh-wizard-form" title={<CardHeading level={2}>{steps[step].title}</CardHeading>}
+              extra={<Typography.Text type="secondary">第 {step + 1} / {steps.length} 步</Typography.Text>}>
+              <Form form={form} name="tiering-policy-wizard" layout="vertical" initialValues={initialValues}
+                onValuesChange={changed} disabled={busy}>
+                <PolicyWizardFields step={steps[step].id} filesystems={filesystems} settings={settings}
+                  setMode={(mode) => { setSettings({ ...settings, mode }); changed({}); }}
+                  allowScopeToggle={!initial.scoped && !settings.enabled} />
+              </Form>
+              {validationMessage && <Alert type="error" showIcon message={validationMessage.message} />}
+              {step === 5 && (
+                <Flex vertical gap={16}>
+                  <PolicyConfiguration values={values} settings={settings} />
+                  <Alert type="info" showIcon message={base ? `保存时保留当前${settings.enabled ? '启用' : '停用'}状态` : '新策略保存为停用状态'} />
+                  {preview && 'error' in preview && <Alert type="error" showIcon message="预览失败" description={preview.error} />}
+                  {preview && 'data' in preview && <PolicyPreviewResult preview={preview.data} />}
                 </Flex>
               )}
-            </Flex>
-          </Card>
-        </Col>
-        {step < 5 && (
-          <Col xs={24} xl={8}>
-            <Typography.Title level={3} style={{ fontSize: 16 }}>已确认配置</Typography.Title>
-            <PolicyConfiguration values={values} settings={settings} confirmed={confirmed} />
+            </Card>
           </Col>
-        )}
-      </Row>
+          {step < 5 && (
+            <Col span={24}>
+              <Card className="rbh-card rbh-wizard-summary" title={<CardHeading level={3}>已确认配置</CardHeading>}>
+                <PolicyConfiguration values={values} settings={settings} confirmed={confirmed} />
+              </Card>
+            </Col>
+          )}
+        </Row>
+      </div>
+      <div className="rbh-wizard-footer">
+        <Flex justify="space-between" align="center" gap={8} wrap>
+          <Button disabled={busy} onClick={onClose}>取消</Button>
+          <Flex gap={8} wrap>
+            <Button disabled={step === 0 || busy} onClick={() => { setInvalid([]); setStep(step - 1); }}>上一步</Button>
+            {step < 5 ? <Button disabled={busy} type="primary" onClick={next}>下一步</Button> : (
+              <>
+                <Button disabled={busy} loading={!!preview && 'loading' in preview} onClick={runPreview}>计算预览</Button>
+                <Button disabled={reloading} type="primary" loading={saving} onClick={() => submit()}>保存策略</Button>
+              </>
+            )}
+          </Flex>
+        </Flex>
+      </div>
       <Modal title="策略写入凭据" open={writerPrompt} confirmLoading={saving} okText="提交保存"
         onCancel={() => { if (!saving) { setWriterPrompt(false); setWriterToken(''); } }}
         okButtonProps={{ disabled: !writerToken.trim() }}
@@ -276,11 +309,18 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
           onChange={({ target }) => setWriterToken(target.value)} />
         {failure && <Typography.Paragraph type="danger" role="alert">{failure.message}</Typography.Paragraph>}
       </Modal>
-    </Flex>
+    </div>
   );
 }
 
-function PolicyWizardPage({ id }: { id?: string }) {
+/**
+ * 新建/编辑策略的表单抽屉：挂在 `/policies/*` 路由内（Policies 页面之上），
+ * 打开与关闭都不卸载列表，因此工具栏筛选、关键字与分页原样保留。
+ *
+ * 关闭（取消/关闭按钮/点抽屉外）统一走 onClose → `/policies` + 保留列表查询参数；
+ * 保存成功后 history.replace 到 `/policies/:id`，由详情抽屉接管。
+ */
+function PolicyWizardDrawer({ id, onClose }: { id?: string; onClose: () => void }) {
   const load = useCallback(async (signal: AbortSignal) => {
     const [filesystems, row] = await Promise.all([
       listFilesystems(signal), id ? getPolicy(id, signal) : Promise.resolve(undefined),
@@ -300,28 +340,40 @@ function PolicyWizardPage({ id }: { id?: string }) {
   const editable = data?.editable;
   const title = id ? '编辑策略' : '新建策略';
   return (
-    <InventoryPage title={title} status={state.status} error={state.status === 'error' ? state.message : undefined}
-      refresh={state.status === 'error' ? refresh : undefined}
-      action={<Link to={id ? policyDetailsPath(id) : '/policies'}>返回{id ? '策略详情' : '策略列表'}</Link>}>
+    <RightDrawerPanel
+      open
+      title={title}
+      width={720}
+      subTitle={row ? `策略 #${row.idExact} · 修订 ${row.revisionExact}` : undefined}
+      onClose={onClose}
+    >
+      {state.status === 'loading' && (
+        <div className="console-loading" role="status"><Spin /> <span>正在读取</span></div>
+      )}
+      {state.status === 'error' && (
+        <div className="rbh-wizard-state">
+          <Alert type="error" showIcon message="读取失败" description={state.message}
+            action={<Button onClick={refresh}>重试</Button>} />
+        </div>
+      )}
       {data && (
         row && !editable ? (
-          <Alert type="info" showIcon message="此修订可只读查看和导出"
-            action={<Flex align="center" wrap gap={8}>
-              <Link to={policyDetailsPath(row.idExact, row.revisionExact)}>查看策略修订</Link>
-            </Flex>} />
+          <div className="rbh-wizard-state">
+            <Alert type="info" showIcon message="此修订可只读查看和导出"
+              action={<Flex align="center" wrap gap={8}>
+                <Link to={policyDetailsPath(row.idExact, row.revisionExact)}>查看策略修订</Link>
+              </Flex>} />
+          </div>
         ) : (
           <Editor key={row?.revisionExact ?? 'new'}
             initial={editable?.values ?? newWizardValues()}
             settings={editable?.settings ?? { enabled: false, mode: 'preview' }}
             base={row && { id: row.idExact, revision: row.revisionExact }}
-            filesystems={data.filesystems} reload={reload} />
+            filesystems={data.filesystems} reload={reload} onClose={onClose} />
         )
       )}
-    </InventoryPage>
+    </RightDrawerPanel>
   );
 }
 
-export default function PolicyWizard() {
-  const { id } = useParams();
-  return <PolicyWizardPage key={id ?? 'new'} id={id} />;
-}
+export default PolicyWizardDrawer;

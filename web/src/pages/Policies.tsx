@@ -1,54 +1,115 @@
-import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
+import { SearchOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
-import { Link, useSearchParams } from '@umijs/max';
-import { Button, Empty, Flex, Input, Select, Tag, Typography } from 'antd';
-import { useCallback, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from '@umijs/max';
+import { Button, Flex, Grid, Input, Select, Tag, Typography, type TablePaginationConfig } from 'antd';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import ActionColumn from '@/components/Display/ActionColumn';
+import NoData from '@/components/Display/NoData';
 import { LatestRunLink, runStateOptions } from '@/components/ExecutionStatus';
 import InventoryPage from '@/components/InventoryPage';
 import InventoryStatistics from '@/components/InventoryStatistics';
+import PolicyDetailDrawer from '@/components/PolicyDetailDrawer';
+import PolicyWizardDrawer from '@/pages/PolicyWizard';
 import PolicyExecutionActions from '@/components/PolicyExecutionActions';
+import type { StatisticIconKind } from '@/components/Statistic';
+import { getRunStatistics, runHistoryPath } from '@/services/executions';
 import { policyDetailsPath, policyEditPath } from '@/services/policies';
-import { getRunStatistics } from '@/services/executions';
 import { filesystemDetailsPath, listTieringPolicies, type TieringPolicy } from '@/services/tiering';
 import { useInventory } from '@/services/useInventory';
 import { usePolicyEvents } from '@/services/usePolicyEvents';
+import './policies.css';
 
-const columns: ProColumns<TieringPolicy>[] = [
-  { title: '策略 ID', dataIndex: 'id', width: 85 },
-  {
-    title: '策略名称',
-    dataIndex: 'name',
-    width: 200,
-    ellipsis: true,
-    render: (_, row) => <Link to={policyDetailsPath(row.id)}>{row.name}</Link>,
-  },
-  { title: '当前修订', dataIndex: 'revision', width: 95 },
-  {
-    title: '文件系统',
-    dataIndex: 'filesystem',
-    width: 110,
-    render: (_, { filesystem }) => <Link className="console-mono" to={filesystemDetailsPath(filesystem)}>{filesystem}</Link>,
-  },
-  {
-    title: '源池 → 目标池',
-    width: 180,
-    render: (_, row) => <span className="console-mono">{row.sourcePool} → {row.targetPool}</span>,
-  },
-  {
-    title: '启用状态',
-    width: 105,
-    render: (_, row) => <Tag color={row.enabled ? 'success' : 'default'}>{row.enabled ? '已启用' : '已停用'}</Tag>,
-  },
-  {
-    title: '当前或最近运行',
-    width: 225,
-    render: (_, row) => <LatestRunLink run={row.latestRun} />,
-  },
-];
+/** URL 上的启用状态参数只在工具栏回显，不再静默过滤列表。 */
+const enabledLabels: Record<string, string> = { enabled: '已启用', disabled: '已停用' };
+
+/**
+ * 策略名链接：打开 `/policies/:id` 详情抽屉，同时保留列表来源参数
+ * （如 ?filesystem=）；关闭抽屉后标签与地址原样回来。
+ */
+function PolicyLink({ id, name }: { id: string; name: string }) {
+  const [params] = useSearchParams();
+  const next = new URLSearchParams(params);
+  next.delete('tab');
+  return <Link to={`${policyDetailsPath(id)}${next.size ? `?${next}` : ''}`}>{name}</Link>;
+}
+
+type StatusFilter = 'all' | 'enabled' | 'disabled';
+
+function policyColumns(status: StatusFilter, fixed: 'left' | undefined): ProColumns<TieringPolicy>[] {
+  return [
+    { title: '策略 ID', dataIndex: 'id', width: 85, fixed },
+    {
+      title: '策略名称',
+      dataIndex: 'name',
+      width: 200,
+      ellipsis: true,
+      fixed,
+      render: (_, row) => <PolicyLink id={row.id} name={row.name} />,
+    },
+    {
+      title: '文件系统',
+      dataIndex: 'filesystem',
+      width: 145,
+      render: (_, { filesystem }) => (
+        <Link className="console-mono" to={filesystemDetailsPath(filesystem)}>{filesystem}</Link>
+      ),
+    },
+    {
+      title: '源池 → 目标池',
+      width: 210,
+      render: (_, row) => <span className="console-mono">{row.sourcePool} → {row.targetPool}</span>,
+    },
+    {
+      title: '启用状态',
+      key: 'enabled',
+      width: 120,
+      filterMultiple: false,
+      filters: [
+        { text: '全部', value: 'all' },
+        { text: '已启用', value: 'enabled' },
+        { text: '已停用', value: 'disabled' },
+      ],
+      // 默认「全部」不点亮漏斗；选中后回显勾选。
+      filteredValue: status === 'all' ? null : [status],
+      // 本地不删行：行过滤由下方 rows 按 URL 状态执行，筛选只负责回写地址。
+      onFilter: () => true,
+      render: (_, row) => <Tag color={row.enabled ? 'success' : 'default'}>{row.enabled ? '已启用' : '已停用'}</Tag>,
+    },
+    {
+      title: '当前或最近运行',
+      width: 205,
+      render: (_, row) => <LatestRunLink run={row.latestRun} />,
+    },
+  ];
+}
+
+/** LISA 列表分页：右下、每页 10、不可改页大小，单页也展示总数文案。 */
+const pagination: TablePaginationConfig = {
+  defaultPageSize: 10,
+  showSizeChanger: false,
+  showTotal: (total, range) => `第 ${range[0]}-${range[1]} 条/总共 ${total} 条`,
+};
 
 export default function Policies() {
+  // `/policies/*` 是单条 splat 路由：
+  // - `new` / `<id>/edit` 打开表单抽屉（新建 / 编辑策略）；
+  // - `<id>` / `<id>/revisions/<修订>` 打开详情抽屉；
+  // - 空串是列表。三者同属一条路由，开关抽屉不会卸载列表，筛选与分页得以保留。
+  const { '*': splat = '' } = useParams();
+  const creating = splat === 'new';
+  const editing = creating ? null : /^([^/]+)\/edit$/.exec(splat);
+  const wizardActive = creating || Boolean(editing);
+  const wizardId = editing?.[1];
+  const detail = !wizardActive && splat
+    ? /^([^/]+?)(?:\/revisions\/([^/]+))?$/.exec(splat) : null;
+  const detailId = detail?.[1];
+  const detailRevision = detail?.[2];
   const [params, setParams] = useSearchParams();
   const filesystem = params.get('filesystem');
+  const navigate = useNavigate();
+
+  // 远端口径：带 ?filesystem= 查看关联策略时放开 configuredOnly，
+  // 让尚未完成配置的策略也能出现在关联视图里。
   const configuredOnly = !filesystem;
   const loadPolicies = useCallback((signal: AbortSignal) =>
     listTieringPolicies(signal, { includeLatestRun: true, configuredOnly }), [configuredOnly]);
@@ -56,127 +117,243 @@ export default function Policies() {
   const { state: statState, refresh: refreshStats } = useInventory(getRunStatistics, getRunStatistics, {
     keepPrevious: true, queueRefresh: true,
   });
+  // SSE 静默刷新：只更新数据，不改分页、不回第 1 页（运行中的策略不会把用户弹回首页）。
   const refreshAll = useCallback(() => {
     refresh();
     refreshStats();
   }, [refresh, refreshStats]);
   usePolicyEvents(refreshAll);
   const stats = statState.status === 'ready' ? statState.data : undefined;
-  const actions: ProColumns<TieringPolicy> = {
-    title: '操作',
-    width: 250,
-    render: (_, row) => <Flex gap={10} align="center" style={{ whiteSpace: 'nowrap' }}>
-      {row.editable && <Link to={policyEditPath(row.id)}>编辑</Link>}
-      <PolicyExecutionActions key={row.revision} {...row} showToggle showDelete compact onRefresh={refreshAll} />
-    </Flex>,
-  };
+
   const [search, setSearch] = useState('');
   const [runState, setRunState] = useState('all');
+  const [applied, setApplied] = useState({ q: '', runState: 'all' });
+  const [page, setPage] = useState(1);
+  // 关闭详情抽屉统一补偿一次列表刷新（详情里的启用/停用会改列表状态）。
+  // 打开详情与同页切换到另一条策略（id→id）都不触发列表请求。
+  const wasDetailOpen = useRef(false);
+  useEffect(() => {
+    if (wasDetailOpen.current && !detailId) refresh();
+    wasDetailOpen.current = Boolean(detailId);
+  }, [detailId, refresh]);
+
+  /** 用户主动刷新（重试、启停/删除后的补偿）：刷新数据并回第 1 页。 */
+  function reloadAll() {
+    setPage(1);
+    refresh();
+    refreshStats();
+  }
+
+  /** 查询两态：输入与运行状态先留在草稿里，点「查询」或回车才生效并回第 1 页。 */
+  function applyQuery() {
+    setApplied({ q: search.trim().toLowerCase(), runState });
+    setPage(1);
+  }
+
+  // 打开新建/编辑表单抽屉时保留列表筛选与分页参数（?filesystem= / ?enabled= 等），
+  // 关闭抽屉后地址原样回来；只剔除表单自己的 ?draft= 与详情抽屉的 ?tab=。
+  const wizardQuery = (() => {
+    const next = new URLSearchParams(params);
+    next.delete('draft');
+    next.delete('tab');
+    return next.size ? `?${next}` : '';
+  })();
+
+  const fixed = Grid.useBreakpoint().lg ? 'left' : undefined;
+  const actions: ProColumns<TieringPolicy> = {
+    title: '操作',
+    width: 300,
+    fixed,
+    render: (_, row) => {
+      return (
+        <Flex gap={10} align="center" style={{ whiteSpace: 'nowrap' }} onClick={(event) => event.stopPropagation()}>
+          {row.editable && <Link to={`${policyEditPath(row.id)}${wizardQuery}`}>编辑</Link>}
+          <PolicyExecutionActions
+            key={row.revision}
+            id={row.id}
+            revision={row.revision}
+            name={row.name}
+            enabled={row.enabled}
+            latestRun={row.latestRun}
+            showDelete
+            onRefresh={reloadAll}
+            compact
+            showToggle
+          />
+          <ActionColumn
+            showNum={0}
+            actions={[{
+              key: 'history',
+              title: '运行记录',
+              handle: () => navigate(runHistoryPath(row.id)),
+            }]}
+          />
+        </Flex>
+      );
+    },
+  };
+
   const policyId = params.get('policy');
   const requestedStatus = params.get('enabled');
-  const enabled = requestedStatus === 'enabled' || requestedStatus === 'disabled'
-    ? requestedStatus : 'all';
+  const statusFilter: StatusFilter = requestedStatus === 'enabled' || requestedStatus === 'disabled' ? requestedStatus : 'all';
+  const statusLabel = statusFilter === 'all' ? undefined : enabledLabels[statusFilter];
+
+  const [idColumn, nameColumn, ...otherColumns] = policyColumns(statusFilter, fixed);
+
+  function dropParam(key: string) {
+    const next = new URLSearchParams(params);
+    next.delete(key);
+    setParams(next);
+    setPage(1);
+  }
+
   const allRows = state.status === 'ready' ? state.data : [];
+  const q = applied.q;
+  const matchesQuery = (values: string[]) => !q || values.some((value) => value.toLowerCase().includes(q));
+  const matchesStatus = (row: TieringPolicy) =>
+    statusFilter === 'all' || row.enabled === (statusFilter === 'enabled');
+  // ?filesystem= 仍是客户端过滤：与启用状态、关键字、运行状态组合生效；
+  // 工具栏 Tag 只负责回显与移除，不再让筛选只剩外观。
   const scopedRows = filesystem ? allRows.filter((row) => row.filesystem === filesystem) : allRows;
-  const query = search.trim().toLowerCase();
   const rows = scopedRows.filter((row) =>
     (!policyId || String(row.id) === policyId) &&
-    (enabled === 'all' || row.enabled === (enabled === 'enabled')) &&
-    (runState === 'all' || (row.latestRun?.state ?? 'never') === runState) &&
-    [row.name, String(row.id), row.filesystem, row.sourcePool, row.targetPool]
-      .some((value) => value.toLowerCase().includes(query)),
+    matchesStatus(row) &&
+    matchesQuery([row.name, row.id, row.filesystem, row.sourcePool, row.targetPool]) &&
+    (applied.runState === 'all' || (row.latestRun?.state ?? 'never') === applied.runState),
   );
-  const filtered = rows.length !== scopedRows.length;
+  const statItems: [string, number | string, StatisticIconKind?][] = [
+    ['已启用策略', scopedRows.filter((row) => row.enabled).length, 'success'],
+    ['已停用策略', scopedRows.filter((row) => !row.enabled).length],
+    ['近 24 小时全局完成对象', stats?.completedLastDay ?? '—', 'success'],
+  ];
+
+  // 工具栏左组：新建策略锚点（保留链接语义）在最左，其后是 URL 来源标签。
+  const toolbarLeft = (
+    <Flex className="rbh-policies-leading" align="center" gap={8} wrap>
+      <Button type="primary" href={`#/policies/new${wizardQuery}`}>新建策略</Button>
+      {filesystem && <Tag closable onClose={() => dropParam('filesystem')}>文件系统 {filesystem}</Tag>}
+      {statusLabel && <Tag closable onClose={() => dropParam('enabled')}>{statusLabel}</Tag>}
+      {policyId && <Tag closable onClose={() => dropParam('policy')}>策略 ID {policyId}</Tag>}
+    </Flex>
+  );
+
+  // 右组合并成单个可换行节点：运行状态 → 搜索 → 查询（刷新按钮已随上游删除，刷新改由 SSE 驱动）。
+  const toolbarRight = (
+    <Flex key="tools" className="rbh-policies-tools" align="center" gap={8} wrap>
+      <Select
+        aria-label="当前或最近运行状态"
+        value={runState}
+        onChange={setRunState}
+        virtual={false}
+        options={[
+          { value: 'all', label: '全部运行状态' },
+          { value: 'never', label: '未执行' },
+          ...runStateOptions,
+        ]}
+      />
+      <Input
+        className="rbh-policies-search"
+        aria-label="搜索策略"
+        type="search"
+        prefix={<SearchOutlined aria-hidden />}
+        placeholder="搜索名称、ID、文件系统或池"
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+        onPressEnter={applyQuery}
+      />
+      <Button onClick={applyQuery}>查询</Button>
+      <Typography.Text type="secondary">
+        {rows.length === scopedRows.length ? `共 ${scopedRows.length} 条策略` : `显示 ${rows.length} / ${scopedRows.length} 条策略`}
+      </Typography.Text>
+    </Flex>
+  );
+
+  /**
+   * 关闭策略详情：回 `/policies` 并保留列表来源参数（如 ?filesystem=），
+   * 只剔除抽屉自己的 ?tab=。
+   *
+   * 同一次点击可能已经导航到别处（品牌链接、侧栏菜单、列表里另一条策略），
+   * 只有地址栏仍停留「当前这条详情」时才由关闭逻辑回列表，否则直接返回。
+   */
+  function closeDetail() {
+    const hash = window.location.hash;
+    const route = hash.replace(/^#/, '').split('?')[0];
+    if (!splat || route !== `/policies/${splat}`) return;
+    const next = new URLSearchParams(hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '');
+    next.delete('tab');
+    navigate(`/policies${next.size ? `?${next}` : ''}`);
+  }
+
+  /**
+   * 关闭表单抽屉：回 `/policies` 并保留列表来源参数（如 ?filesystem=），
+   * 只剔除表单自己的 ?draft=；列表筛选与分页状态原样保留。
+   */
+  function closeWizard() {
+    const hash = window.location.hash;
+    const route = hash.replace(/^#/, '').split('?')[0];
+    if (!wizardActive || route !== `/policies/${splat}`) return;
+    const next = new URLSearchParams(hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '');
+    next.delete('draft');
+    navigate(`/policies${next.size ? `?${next}` : ''}`);
+  }
 
   return (
-    <InventoryPage
-      title="分层策略"
-      status={state.status}
-      error={state.status === 'error' ? state.message : undefined}
-      refreshError={state.status === 'ready' ? state.refreshError : undefined}
-      retry={refreshAll}
-      primaryAction={<Button type="primary" icon={<PlusOutlined />} href="#/policies/new">新建策略</Button>}
-    >
-      <InventoryStatistics items={[
-        ['已启用策略', scopedRows.filter(({ enabled }) => enabled).length],
-        ['已停用策略', scopedRows.filter(({ enabled }) => !enabled).length],
-        ['近 24 小时全局完成对象', stats?.completedLastDay ?? '—'],
-      ]} />
-      <div className="console-table">
-        <div className="console-controls">
-          <Input
-            className="console-search"
-            aria-label="搜索策略"
-            type="search"
-            prefix={<SearchOutlined />}
-            placeholder="搜索名称、ID、文件系统或池"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          <Select
-            aria-label="策略启用状态"
-            style={{ minWidth: 116 }}
-            value={enabled}
-            onChange={(status) => {
+    <>
+      <InventoryPage
+        title="分层策略"
+        status={state.status}
+        error={state.status === 'error' ? state.message : undefined}
+        refreshError={state.status === 'ready' ? state.refreshError : undefined}
+        retry={reloadAll}
+      >
+        <InventoryStatistics variant="inline" items={statItems} className="rbh-policy-statistics" />
+
+        {/* 页面专属 class：窄屏工具栏规则收窄到本页表卡，不外溢到共享表卡。 */}
+        <div className="rbh-table-panel rbh-policies-panel">
+          <ProTable
+            columns={[idColumn, nameColumn, actions, ...otherColumns]}
+            size="middle"
+            dataSource={rows}
+            rowKey="id"
+            search={false}
+            options={false}
+            headerTitle={toolbarLeft}
+            toolBarRender={() => [toolbarRight]}
+            pagination={{ ...pagination, current: page, onChange: (next) => setPage(next) }}
+            onChange={(_, tableFilters, __, extra) => {
+              // 分页/排序不重置页码；只有列筛选变化才回第 1 页并把值写回 URL。
+              if (extra.action !== 'filter') return;
+              const chosen = tableFilters.enabled?.[0] == null ? 'all' : String(tableFilters.enabled[0]);
               const next = new URLSearchParams(params);
-              if (status === 'all') next.delete('enabled');
-              else next.set('enabled', status);
-              setParams(next);
+              if (chosen === 'all') next.delete('enabled'); else next.set('enabled', chosen);
+              if (next.toString() !== params.toString()) setParams(next);
+              setPage(1);
             }}
-            options={[
-              { value: 'all', label: '全部状态' },
-              { value: 'enabled', label: '已启用' },
-              { value: 'disabled', label: '已停用' },
-            ]}
-          />
-          <Select
-            aria-label="当前或最近运行状态"
-            style={{ minWidth: 136 }}
-            value={runState}
-            onChange={setRunState}
-            virtual={false}
-            options={[
-              { value: 'all', label: '全部运行状态' },
-              { value: 'never', label: '未执行' },
-              ...runStateOptions,
-            ]}
-          />
-          <Button
-            disabled={!policyId && !filesystem && !search && enabled === 'all' && runState === 'all'}
-            onClick={() => {
-              setSearch('');
-              setRunState('all');
-              const next = new URLSearchParams(params);
-              next.delete('policy');
-              next.delete('filesystem');
-              next.delete('enabled');
-              setParams(next);
+            scroll={{ x: 1300 }}
+            locale={{
+              emptyText: <NoData description={allRows.length ? '没有符合筛选条件的策略' : '暂无分层策略'} />,
             }}
-          >
-            重置筛选
-          </Button>
-          {filesystem && <Tag>文件系统 {filesystem}</Tag>}
-          {policyId && <Tag>策略 ID {policyId}</Tag>}
-          <Typography.Text type="secondary" style={{ marginLeft: 'auto', whiteSpace: 'nowrap' }}>
-            {filtered ? `显示 ${rows.length} / ${scopedRows.length} 条策略` : `共 ${scopedRows.length} 条策略`}
-          </Typography.Text>
+          />
         </div>
-        <ProTable
-          size="middle"
-          columns={[...columns, actions]}
-          dataSource={rows}
-          rowKey="id"
-          search={false}
-          toolBarRender={false}
-          pagination={rows.length > 10 ? { defaultPageSize: 10 } : false}
-          scroll={{ x: 1250 }}
-          locale={{
-            emptyText: <Empty className="console-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description={
-              allRows.length ? '没有符合筛选条件的策略' : '暂无分层策略'
-            } />,
-          }}
+
+      </InventoryPage>
+
+      {detailId && (
+        <PolicyDetailDrawer
+          key={splat}
+          id={detailId}
+          revision={detailRevision}
+          onClose={closeDetail}
         />
-      </div>
-    </InventoryPage>
+      )}
+
+      {wizardActive && (
+        <PolicyWizardDrawer
+          key={wizardId ?? 'new'}
+          id={wizardId}
+          onClose={closeWizard}
+        />
+      )}
+    </>
   );
 }

@@ -1,70 +1,70 @@
-.resource-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 14px;
+/*
+ * Lustre 资源详情页（/resources/detail）。
+ * 类名沿用 .resource-*，颜色改用设计令牌，卡片描边与列表页保持同一口径。
+ */
+
+/* 包裹层与列表页一致：继承内容区高度并传给 .rbh-page，保证白底铺满。 */
+.resource-detail {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 100%;
 }
 
-.resource-panel {
-  padding: 0 20px 20px;
-  border: 1px solid #e0e7ef;
-  border-radius: 12px;
-  background: #fff;
+.resource-detail > .rbh-page {
+  flex: 1 1 auto;
 }
 
-.resource-detail .console-title h1,
+/* 基本信息与标签页纵向排布 */
+.resource-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
 .resource-identity .ant-descriptions-item-content,
 .resource-health-detail {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.resource-identity {
-  padding-top: 16px;
-}
-
-.resource-capacity {
+/* 概览：健康状态与信息采集并排，容量与关联策略整行铺开 */
+.resource-overview {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
-  gap: 10px;
-  margin: 12px 0 24px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
 }
 
-.resource-capacity > div {
-  padding: 14px;
-  border: 1px solid #eaf0f6;
-  border-radius: 8px;
-  background: #f7f9fc;
+.resource-overview-wide {
+  grid-column: 1 / -1;
 }
 
-.resource-capacity dt {
-  color: #536780;
-  font-size: 13px;
+@media (max-width: 991px) {
+  .resource-overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
-.resource-capacity dd {
-  margin: 4px 0 0;
-  color: #263a52;
-  font-size: 21px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+/* 容量摘要：与列表 / OST / MDT 共用容量条，不再并排四格指标。 */
+.resource-capacity-summary {
+  margin-top: 12px;
 }
 
-.resource-panel h2.resource-subheading {
-  margin: 0 0 12px;
-  color: #263a52;
-  font-size: 16px;
-  font-weight: 600;
+/* 容量摘要状态行（远端口径）：只有过期/缺失样本时才有内容，
+ * 正常样本的「最新」提示由容量条自身承担，避免重复。 */
+.resource-capacity-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
 }
 
-.resource-health {
-  margin-bottom: 24px;
+.resource-capacity-status:empty {
+  display: none;
 }
 
+/* 健康状态：逐行「标签 + 状态 + 说明」 */
 .resource-health-list {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -75,106 +75,28 @@
   align-items: center;
   align-content: flex-start;
   flex-wrap: wrap;
-  gap: 6px 8px;
-  padding: 12px 14px;
-  border: 1px solid #eaf0f6;
-  border-radius: 8px;
-  background: #f7f9fc;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid #f0f0f0;
 }
 
-.resource-health-list .ant-tag,
-.resource-collection .ant-tag,
-.resource-capacity-status .ant-tag,
-.resource-mount-table .ant-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin: 0;
-  padding: 2px 8px;
-  border-color: transparent;
-  border-radius: 5px;
-  background: #edf1f6;
-  color: #506176;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.5;
-}
-
-.resource-health-list .ant-tag::before,
-.resource-collection .ant-tag::before,
-.resource-capacity-status .ant-tag::before,
-.resource-mount-table .ant-tag::before {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  content: '';
-}
-
-.resource-health-list .ant-tag-success,
-.resource-collection .ant-tag-success,
-.resource-capacity-status .ant-tag-success,
-.resource-mount-table .ant-tag-success {
-  background: #e5f5ed;
-  color: #16764f;
-}
-
-.resource-health-list .ant-tag-warning,
-.resource-collection .ant-tag-warning,
-.resource-capacity-status .ant-tag-warning,
-.resource-mount-table .ant-tag-warning {
-  background: #fff3d9;
-  color: #87580b;
-}
-
-.resource-health-list .ant-tag-error,
-.resource-collection .ant-tag-error,
-.resource-capacity-status .ant-tag-error,
-.resource-mount-table .ant-tag-error {
-  background: #fdebea;
-  color: #a33833;
+.resource-health-list > li:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 
 .resource-health-label {
-  margin-right: auto;
-  color: #536780;
+  min-width: 96px;
+  color: var(--rbh-text-color);
   font-weight: 600;
 }
 
 .resource-health-detail {
   flex-basis: 100%;
-  color: #536780;
-  font-size: 13px;
+  color: rgba(0, 0, 0, 0.65);
 }
 
-.resource-collection {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-}
-
-.resource-collection h2.resource-subheading {
-  margin: 0;
-}
-
-.resource-collection .ant-typography {
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-
-.resource-capacity-status {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  margin-top: 8px;
-}
-
-.resource-capacity-status:empty {
-  display: none;
-}
-
+/* 挂载信息（远端口径）：单列表格 + 参数 chip，详情页与抽屉共用。 */
 .resource-mount-table {
   margin-top: 2px;
 }
@@ -223,10 +145,6 @@
 }
 
 @media (max-width: 575px) {
-  .resource-health-list {
-    grid-template-columns: 1fr;
-  }
-
   .resource-mount-table .ant-descriptions-item-label {
     width: 96px;
   }
@@ -235,4 +153,13 @@
 .resource-health-detail .lustre-pool-list {
   margin: 0;
   padding-left: 18px;
+}
+
+/* 存储池分组标题（ResourceStorage 内的 h2）：沿用页面小标题口径。
+ * 详情页与详情抽屉（.resource-detail-body）共用同一选择器，避免抽屉内标题掉回默认字号。 */
+.resource-detail .ant-typography.resource-subheading,
+.resource-detail-body .ant-typography.resource-subheading {
+  color: var(--rbh-text-color);
+  font-size: 18px;
+  font-weight: 600;
 }

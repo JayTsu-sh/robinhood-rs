@@ -1,0 +1,51 @@
+/* LISA 控制台设计令牌：颜色、尺寸、排版与菜单色，供外壳与页面契约共用。 */
+:root {
+  /* 品牌与语义色 */
+  --rbh-color-primary: #2a68bf;
+  --rbh-color-warning: #f2af00;
+  --rbh-color-error: #ce1126;
+  --rbh-color-success: #869c4d;
+
+  /* 语义色的可读文本变体：亮色只用于边框/图标/强调块，文字用深色满足 WCAG AA */
+  --rbh-color-warning-text: #87580b;
+  --rbh-color-success-text: #16764f;
+
+  /* 采集状态 pill：底色与文字成对定义，测试按 token 语义断言 */
+  --rbh-pill-success-bg: #eaf5e7;
+  --rbh-pill-success-text: #52a41b;
+  --rbh-pill-danger-bg: #fbe3e6;
+  --rbh-pill-danger-text: #ce1126;
+  --rbh-pill-warning-bg: #fff4db;
+  --rbh-pill-warning-text: #87580b;
+  --rbh-pill-muted-bg: #f2f3f5;
+  --rbh-pill-muted-text: rgba(0, 0, 0, 0.45);
+
+  /* 外壳尺寸 */
+  --rbh-header-height: 64px;
+  --rbh-sider-width: 215px;
+  --rbh-sider-collapsed-width: 64px;
+  --rbh-content-padding: 16px;
+
+  /* 圆角与排版 */
+  --rbh-radius: 6px;
+  --rbh-font-size: 14px;
+  --rbh-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji',
+    'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+  --rbh-letter-spacing: 0.44px;
+  --rbh-text-color: rgba(0, 0, 0, 0.85);
+
+  /* 外壳配色 */
+  --rbh-header-bg: #001529;
+  --rbh-header-text: #ffffff;
+  --rbh-sider-bg: #ffffff;
+  --rbh-layout-bg: #f0f2f5;
+
+  /* 菜单色 */
+  --rbh-menu-bg: #f0f2f5;
+  --rbh-menu-text: rgba(0, 0, 0, 0.85);
+  --rbh-menu-hover-bg: #f0f9ff;
+  --rbh-menu-selected-bg: #f0f9ff;
+  --rbh-menu-selected-text: #2a68bf;
+  --rbh-menu-selected-border: #2a68bf;
+}

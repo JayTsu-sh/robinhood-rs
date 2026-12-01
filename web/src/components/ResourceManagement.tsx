@@ -1,6 +1,7 @@
 import { PlusOutlined } from '@ant-design/icons';
-import { Alert, AutoComplete, Button, Flex, Form, Input, Modal, Space } from 'antd';
+import { Alert, AutoComplete, Button, Card, Flex, Form, Input, Modal, Space } from 'antd';
 import { useEffect, useRef, useState } from 'react';
+import RightDrawerForm from '@/components/RightDrawerForm';
 import {
   listResourceManagement, writeResource, type ResourceRegistration,
 } from '@/services/resourceManagement';
@@ -39,11 +40,17 @@ interface Props {
   mounted?: boolean;
   clusterNames?: string[];
   retryOnly?: boolean;
+  /** 只渲染「编辑名称」入口（列表操作列使用），表单仍走默认中弹。 */
+  renameOnly?: boolean;
+  /** 展示形态：默认弹窗；drawer 用 680px 右滑抽屉承载登记表单 */
+  presentation?: 'modal' | 'drawer';
+  /** 仅「编辑名称」改用 680 右滑抽屉（嵌套在详情抽屉之上），挂载/重试挂载仍走中弹 */
+  renameDrawer?: boolean;
   onRefresh: () => void;
 }
 
 export default function ResourceManagement({
-  resource, mounted, clusterNames = [], retryOnly, onRefresh,
+  resource, mounted, clusterNames = [], retryOnly, renameOnly, presentation = 'modal', renameDrawer, onRefresh,
 }: Props) {
   const [form] = Form.useForm<Values>();
   const [action, setAction] = useState<Action>();
@@ -58,6 +65,8 @@ export default function ResourceManagement({
     ? '加入已有集群' : '创建新集群');
   const retryMount = retryOnly || !!resource?.lastMountError;
   const actionLabel = action === 'mount' && retryMount ? '重试挂载' : action && labels[action];
+  // 重命名是「表单」类操作，可在详情抽屉内改用 680 右滑抽屉；其它操作保持中弹。
+  const drawerMode = presentation === 'drawer' || (renameDrawer === true && action === 'rename');
   useEffect(() => () => pending.current?.abort(), []);
 
   function open(value: Action) {
@@ -124,60 +133,107 @@ export default function ResourceManagement({
     }
   }
 
+  // 字段、提示与底部操作三块只写一份，Modal 与 RightDrawerForm 共用。
+  const fields = (
+    <>
+      {action === 'add' && (
+        <Form.Item name="id" label="文件系统 ID" rules={[{ required: true, pattern: /^[A-Za-z0-9_.-]{1,64}$/ }]}>
+          <Input />
+        </Form.Item>
+      )}
+      {action === 'rename' && <Form.Item name="name" label="文件系统名称" rules={[{ required: true, whitespace: true }]}>
+        <Input maxLength={255} />
+      </Form.Item>}
+      {action === 'add' && <>
+        <Form.Item name="clusterName" label="集群名称" extra={<span aria-live="polite">{clusterHint}</span>}
+          rules={[
+            { required: true, whitespace: true },
+            { validator: (_, value: string | undefined) => {
+              const name = value?.trim() ?? '';
+              return new TextEncoder().encode(name).length <= 255 && !/[\p{Cc}]/u.test(name)
+                ? Promise.resolve() : Promise.reject(new Error('请输入有效的集群名称'));
+            } },
+          ]}>
+          <AutoComplete virtual={false} options={clusterNames.map((value) => ({ value }))}
+            filterOption={(value, option) => option?.value.includes(value.trim()) ?? false}
+            placeholder="选择已有集群或输入新名称" />
+        </Form.Item>
+        <Form.Item name="filesystem" label="Lustre 文件系统名称" rules={[{ required: true, pattern: /^[A-Za-z0-9_-]{1,8}$/ }]}><Input /></Form.Item>
+        <Form.Item name="nids" label="MGS NID" rules={[{ required: true }]}><Input placeholder="10.0.0.10@tcp" /></Form.Item>
+        <Form.Item name="path" label="挂载路径"><Input placeholder="留空时使用部署挂载目录下的文件系统 ID" /></Form.Item>
+        <Form.Item name="options" label="挂载参数"><Input placeholder="例如 flock,noatime" /></Form.Item>
+
+      </>}
+      {retry && <label>写入令牌<Input.Password disabled={!!operation} value={token} autoComplete="off"
+        onChange={(event) => setToken(event.target.value)} /></label>}
+    </>
+  );
+
+  const alerts = (
+    <>
+      {error && <Alert type="error" showIcon message={error} />}
+      {notice && <Alert type="success" showIcon message={notice} />}
+    </>
+  );
+
+  const footer = (
+    <Flex align="center" gap={8} justify="end">
+      {action === 'add' && !retry && <Button disabled={!!operation} loading={operation === 'check'}
+        onClick={() => submit('check')}>测试连接</Button>}
+      <Button onClick={close} disabled={!!operation}>返回</Button>
+      <Button type="primary"
+        loading={!!operation} disabled={!!retry && !token.trim()}
+        onClick={() => submit(retry ?? 'save')}>{retry ? '验证并继续' : action === 'add' ? '添加' : '确认'}</Button>
+    </Flex>
+  );
+
   return (
     <>
-      {retryOnly ? <Button type="link" size="small" className="lustre-table-button" onClick={() => open('mount')}>
+      {renameOnly ? <Button type="link" size="small" className="lustre-table-button"
+        disabled={!resource} onClick={() => open('rename')}>{labels.rename}</Button>
+        : retryOnly ? <Button type="link" size="small" className="lustre-table-button" onClick={() => open('mount')}>
         重试挂载
       </Button> : resource ? <Space wrap>
         <Button onClick={() => open('rename')}>{labels.rename}</Button>
         {resource.owner === 'daemon' && !mounted &&
           <Button onClick={() => open('mount')}>{retryMount ? '重试挂载' : labels.mount}</Button>}
       </Space> : <Button type="primary" icon={<PlusOutlined aria-hidden />} onClick={() => open('add')}>{labels.add}</Button>}
-      <Modal title={actionLabel} open={action !== undefined} onCancel={close}
-        closable={!operation} maskClosable={false} keyboard={!operation} destroyOnHidden
-        footer={<Flex align="center" gap={8} justify="end">
-          {action === 'add' && !retry && <Button disabled={!!operation} loading={operation === 'check'}
-            onClick={() => submit('check')}>测试连接</Button>}
-          <Button onClick={close} disabled={!!operation}>返回</Button>
-          <Button type="primary"
-            loading={!!operation} disabled={!!retry && !token.trim()}
-            onClick={() => submit(retry ?? 'save')}>{retry ? '验证并继续' : action === 'add' ? '添加' : '确认'}</Button>
-        </Flex>}>
-        <Form form={form} layout="vertical" disabled={!!operation} onValuesChange={() => setNotice(undefined)} preserve={false}>
-          {action === 'add' && (
-            <Form.Item name="id" label="文件系统 ID" rules={[{ required: true, pattern: /^[A-Za-z0-9_.-]{1,64}$/ }]}>
-              <Input />
-            </Form.Item>
-          )}
-          {action === 'rename' && <Form.Item name="name" label="文件系统名称" rules={[{ required: true, whitespace: true }]}>
-            <Input maxLength={255} />
-          </Form.Item>}
-          {action === 'add' && <>
-            <Form.Item name="clusterName" label="集群名称" extra={<span aria-live="polite">{clusterHint}</span>}
-              rules={[
-                { required: true, whitespace: true },
-                { validator: (_, value: string | undefined) => {
-                  const name = value?.trim() ?? '';
-                  return new TextEncoder().encode(name).length <= 255 && !/[\p{Cc}]/u.test(name)
-                    ? Promise.resolve() : Promise.reject(new Error('请输入有效的集群名称'));
-                } },
-              ]}>
-              <AutoComplete virtual={false} options={clusterNames.map((value) => ({ value }))}
-                filterOption={(value, option) => option?.value.includes(value.trim()) ?? false}
-                placeholder="选择已有集群或输入新名称" />
-            </Form.Item>
-            <Form.Item name="filesystem" label="Lustre 文件系统名称" rules={[{ required: true, pattern: /^[A-Za-z0-9_-]{1,8}$/ }]}><Input /></Form.Item>
-            <Form.Item name="nids" label="MGS NID" rules={[{ required: true }]}><Input placeholder="10.0.0.10@tcp" /></Form.Item>
-            <Form.Item name="path" label="挂载路径"><Input placeholder="留空时使用部署挂载目录下的文件系统 ID" /></Form.Item>
-            <Form.Item name="options" label="挂载参数"><Input placeholder="例如 flock,noatime" /></Form.Item>
-
-          </>}
-          {retry && <label>写入令牌<Input.Password disabled={!!operation} value={token} autoComplete="off"
-            onChange={(event) => setToken(event.target.value)} /></label>}
-        </Form>
-        {error && <Alert type="error" showIcon message={error} />}
-        {notice && <Alert type="success" showIcon message={notice} />}
-      </Modal>
+      {drawerMode ? (
+        <RightDrawerForm
+          form={form}
+          title={actionLabel}
+          open={action !== undefined}
+          onOpenChange={(next) => { if (!next) close(); }}
+          // DrawerForm 会无条件接管 drawerProps.footer，自定义底部只能经 submitter.render 注入
+          submitter={{ render: () => footer }}
+          layout="vertical"
+          disabled={!!operation}
+          autoFocusFirstInput={false}
+          onValuesChange={() => setNotice(undefined)}
+          drawerProps={{
+            // 登记表单可以预渲染；嵌套在详情抽屉里的重命名抽屉按需挂载，避免与中弹共用同一 form。
+            forceRender: presentation === 'drawer',
+            destroyOnHidden: presentation !== 'drawer',
+            keyboard: !operation,
+            maskClosable: false,
+            closable: !operation,
+          }}
+        >
+          <Card variant="outlined" className="rbh-card" styles={{ body: { padding: 16 } }}>
+            {fields}
+          </Card>
+          {alerts}
+        </RightDrawerForm>
+      ) : (
+        <Modal title={actionLabel} open={action !== undefined} onCancel={close}
+          closable={!operation} maskClosable={false} keyboard={!operation} destroyOnHidden
+          footer={footer}>
+          <Form form={form} layout="vertical" disabled={!!operation} onValuesChange={() => setNotice(undefined)} preserve={false}>
+            {fields}
+          </Form>
+          {alerts}
+        </Modal>
+      )}
     </>
   );
 }

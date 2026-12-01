@@ -8,6 +8,9 @@ export function useResourceEvents(refreshSnapshot: () => void, refreshManagement
     let batchTimer: number | undefined;
     let reconnectTimer: number | undefined;
     let snapshotPending = false;
+    // 首次 open 只代表连接建立，不携带新数据：挂载时的首读已经是新快照，
+    // 再刷一遍纯属重复。只有断线重连后的 open 才需要补刷（断开期间的事件已经丢了）。
+    let opened = false;
 
     function schedule(target: RefreshTarget) {
       snapshotPending ||= target !== 'management';
@@ -23,7 +26,13 @@ export function useResourceEvents(refreshSnapshot: () => void, refreshManagement
     function connect() {
       const connection = new EventSource('/api/filesystems/events');
       source = connection;
-      connection.addEventListener('open', () => schedule('both'));
+      connection.addEventListener('open', () => {
+        if (!opened) {
+          opened = true;
+          return;
+        }
+        schedule('both');
+      });
       connection.addEventListener('resync', () => schedule('both'));
       connection.addEventListener('snapshot', ({ data }: MessageEvent<string>) => {
         if (filesystem === undefined || filesystem === data) schedule('both');

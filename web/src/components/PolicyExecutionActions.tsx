@@ -1,5 +1,5 @@
 import { Link, useNavigate } from '@umijs/max';
-import { Alert, Button, Flex, Input, Modal, Typography } from 'antd';
+import { Alert, Button, Flex, Input, Modal, Tooltip, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { runDetailsPath, type LatestRun } from '@/services/executions';
 import { deletePolicy, requestPolicyRun, setPolicyEnabled, writeError, writerTransportAllowed } from '@/services/policies';
@@ -25,12 +25,12 @@ interface Props {
   latestRun?: LatestRun;
   showToggle?: boolean;
   showDelete?: boolean;
-  compact?: boolean;
   onRefresh: () => void;
+  compact?: boolean;
 }
 
 export default function PolicyExecutionActions(
-  { id, revision, name, enabled, latestRun, showToggle, showDelete, compact = false, onRefresh }: Props,
+  { id, revision, name, enabled, latestRun, showToggle, showDelete, onRefresh, compact = false }: Props,
 ) {
   const [action, setAction] = useState<Action>();
   const [saving, setSaving] = useState(false);
@@ -115,8 +115,15 @@ export default function PolicyExecutionActions(
         ? <Link to={runDetailsPath(latestRun.id)}>查看当前运行</Link>
         : <Button type={showToggle && !compact ? 'default' : 'link'} style={showToggle && !compact ? undefined : linkStyle}
             disabled={!enabled} onClick={() => setAction('run')}>{labels.run}</Button>}
-      {showDelete && <Button type="link" danger style={linkStyle} disabled={hasActiveRun}
-        onClick={() => setAction('delete')}>{labels.delete}</Button>}
+      {showDelete && (hasActiveRun ? (
+        <Tooltip title="策略存在派发中/待核对运行，结束后可删除">
+          <span className="rbh-disabled-action" style={{ display: 'inline-block', cursor: 'not-allowed' }}>
+            <Button type="link" danger style={linkStyle} disabled>{labels.delete}</Button>
+          </span>
+        </Tooltip>
+      ) : (
+        <Button type="link" danger style={linkStyle} onClick={() => setAction('delete')}>{labels.delete}</Button>
+      ))}
       <Modal title={action && labels[action]} open={action !== undefined} onCancel={close} onOk={submit}
         okText={action && labels[action]} cancelText="取消" confirmLoading={saving}
         closable={!saving} keyboard={!saving} maskClosable={false} cancelButtonProps={{ disabled: saving }}
