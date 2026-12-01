@@ -3,10 +3,18 @@ import type { Capacity, FilesystemResource } from '../src/services/tiering';
 
 async function select(page: Page, label: string, option: string) {
   const control = page.getByLabel(label, { exact: false }).and(page.getByRole('combobox'));
-  await control.press('ArrowDown');
-  const list = page.locator(`[id="${await control.getAttribute('aria-controls')}"]`);
+  await control.scrollIntoViewIfNeeded();
   const escaped = option.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  await list.getByRole('option', { name: new RegExp(`^${escaped}(?:$| (?:可用|容量))`) }).click();
+  const pattern = new RegExp(`^${escaped}(?:$| (?:可用|容量))`);
+  await expect(async () => {
+    if ((await control.getAttribute('aria-expanded')) !== 'true') {
+      await control.press('ArrowDown');
+    }
+    const list = page.locator(`[id="${await control.getAttribute('aria-controls')}"]`);
+    const item = list.getByRole('option', { name: pattern });
+    await expect(item).toBeVisible({ timeout: 2_000 });
+    await item.click({ timeout: 2_000 });
+  }).toPass({ timeout: 10_000 });
 }
 
 async function mockWizardResources(page: Page) {
