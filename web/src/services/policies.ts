@@ -46,11 +46,12 @@ export async function getPolicyDefinition(id: number | string, revision: number 
 
 export async function loadWizardResources(signal: AbortSignal) {
   const list = (path: string) => request<ResourceRevision[]>(`/api/${path}`, { ...readOptions, signal });
-  const [filesystems, profile, authorization, approval] = await Promise.all([
+  // 审批策略字段已从向导隐藏（载荷仍保留 governance.approvalPolicyRef），
+  // 因此不再拉取 /api/approval-policies：部署后端未开放该读取路由时会 405。
+  const [filesystems, profile, authorization] = await Promise.all([
     listFilesystems(signal), list('execution-profiles'), list('authorization-policies'),
-    list('approval-policies'),
   ]);
-  return { filesystems, profile, authorization, approval };
+  return { filesystems, profile, authorization };
 }
 
 export type WizardResources = Awaited<ReturnType<typeof loadWizardResources>>;

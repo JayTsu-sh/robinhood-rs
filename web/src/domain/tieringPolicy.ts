@@ -352,7 +352,6 @@ type ResourcesForValidation = {
   filesystems: { id: string; tieringAvailable: boolean; pools: { name: string; eligible: boolean }[] | null }[];
   profile: { name: string }[];
   authorization: { name: string }[];
-  approval: { name: string }[];
 };
 
 export interface FieldIssue { name: FieldPath; message: string }
@@ -499,7 +498,8 @@ export function validateStep(step: WizardStep, v: WizardValues, resources: Resou
           report(['pauseMinFailures'], '请输入支持范围内的正整数');
         }
       }
-      for (const key of ['profile', 'authorization', 'approval'] as const) {
+      // 审批策略字段已隐藏，仅保留载荷；不再要求它匹配当前资源列表。
+      for (const key of ['profile', 'authorization'] as const) {
         if (!resources[key].some(({ name }) => name === v[key])) report([key], '请选择当前可用的资源');
       }
       break;
