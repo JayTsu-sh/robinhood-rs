@@ -56,14 +56,20 @@ export function filesystemDisplayNames(
       label: entry.cluster ? `${entry.cluster} / ${entry.base}` : `${entry.base} (#${entry.id})`,
     };
   });
-  const labelCounts = new Map<string, number>();
-  for (const { label } of qualified) {
-    labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+  const labels = new Map<string, string>(qualified.map(({ id, label }) => [id, label]));
+  for (let pass = 0; pass < 3; pass += 1) {
+    const counts = new Map<string, number>();
+    for (const label of labels.values()) {
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    const duplicates = [...labels.entries()].filter(([, label]) => (counts.get(label) ?? 0) > 1);
+    if (!duplicates.length) break;
+    for (const [id, label] of duplicates) {
+      const suffix = ` (#${id})`;
+      labels.set(id, label.endsWith(suffix) ? `${label} [ID:${id}]` : `${label}${suffix}`);
+    }
   }
-  return Object.fromEntries(qualified.map(({ id, label }) => [
-    id,
-    (labelCounts.get(label) ?? 0) > 1 ? `${label} (#${id})` : label,
-  ]));
+  return Object.fromEntries(labels);
 }
 
 export function withLiveMountStatus(resource: FilesystemResource, registration?: ResourceRegistration): FilesystemResource {

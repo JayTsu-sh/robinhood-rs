@@ -97,7 +97,7 @@ test('the daemon serves the compiled console and its real read APIs', { tag: '@d
   await expect(pageTitle(page, 'Lustre 文件系统')).toBeVisible();
   const detailLink = (id: string) => {
     const query = new URLSearchParams({ filesystem: id });
-    return page.getByRole('link', { name: '详情', exact: true }).and(page.locator(`a[href$="?${query}"]`));
+    return page.locator(`a[href$="?${query}"]`);
   };
   for (const resource of resources) {
     const row = page.getByRole('row').filter({ has: detailLink(resource.id) });

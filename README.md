@@ -15,9 +15,10 @@ a Linux x86-64 Lustre client node.
 Install and load the host's Lustre and LNet kernel modules, configure LNet,
 verify that `/dev/lnet` exists, and check MGS connectivity from the host with
 `lctl ping <MGS-NID>`. The image supplies
-the Lustre client tools and shared libraries. When you add a cluster and leave
-the mount path blank, the daemon mounts it at `/mnt/<filesystem-id>` inside
-the container.
+the Lustre client tools and shared libraries. When you add a cluster, the daemon
+allocates a unique auto-incrementing filesystem ID and mounts it at
+`<RBH_LUSTRE_MANAGED_ROOT>/lustre-<uuid>` (default `/mnt/lustre-<uuid>` inside
+the container), returning the assigned `id` and `path` in the creation response.
 [Lustre client setup](https://wiki.lustre.org/Mounting_a_Lustre_File_System_on_Client_Nodes)
 
 1. Initialize a database as described in [Initialize MariaDB](#2-initialize-mariadb).

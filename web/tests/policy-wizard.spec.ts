@@ -555,7 +555,10 @@ test('editing an unrelated field preserves unchanged legacy time equality clause
         filesystem: 'lab-a',
         objectType: 'file',
         directoryScope: { root: '/', excludedSubtrees: [] },
-        where: { all: [{ field: 'object.last_access', op: 'eq', value: '1d' }] },
+        where: { any: [
+          { field: 'object.last_access', op: 'eq', value: '1d' },
+          { field: 'object.last_access', op: 'eq', value: '2d' },
+        ] },
       },
       trigger: { type: 'periodic', interval: '1h' },
       objective: { type: 'exhaust' },
@@ -586,14 +589,24 @@ test('editing an unrelated field preserves unchanged legacy time equality clause
 
   await page.goto('/console/#/policies/77/edit');
   await page.getByLabel('描述').fill('仅修改描述');
-  for (let i = 0; i < 5; i += 1) {
+  await page.getByRole('button', { name: '下一步' }).click();
+  // 把第一条历史条件从 1d 改为 2d：即使与第二条原 2d 相同，也应作为修改后的条件被拦截。
+  await page.getByLabel('数值').first().fill('2');
+  await page.getByRole('button', { name: '下一步' }).click();
+  await expect(page.getByText('时间条件不支持等于或不等于')).toBeVisible();
+  // 恢复原值 1d 后，无关字段（描述）的编辑可直接保存。
+  await page.getByLabel('数值').first().fill('1');
+  for (let i = 0; i < 4; i += 1) {
     await page.getByRole('button', { name: '下一步' }).click();
   }
   await page.getByRole('button', { name: '保存策略' }).click();
   await expect(page).toHaveURL(/#\/policies\/77$/);
   expect(savedDefinition).toMatchObject({
     metadata: { description: '仅修改描述' },
-    spec: { target: { where: { all: [{ field: 'object.last_access', op: 'eq', value: '1d' }] } } },
+    spec: { target: { where: { any: [
+      { field: 'object.last_access', op: 'eq', value: '1d' },
+      { field: 'object.last_access', op: 'eq', value: '2d' },
+    ] } } },
   });
 });
 

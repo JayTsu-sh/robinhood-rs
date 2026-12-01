@@ -404,7 +404,7 @@ printf 'COMMIT;\nQUIT\n' >&"${CONFIGURATION_LOCK[1]}"
 wait "$lock_holder" "$remover" "$saver"
 [[ $(< "$output/race-remove-status") == 204 ]] || fail 'Concurrent resource removal failed.'
 [[ $(< "$output/race-save-status") == 400 ]] &&
-    jq -e '.error | contains("filesystem qa-external is not configured")' "$output/race-save.json" >/dev/null \
+    jq -e --arg id "$race_id" '.error | contains("filesystem " + $id + " is not configured")' "$output/race-save.json" >/dev/null \
     || fail "A policy save raced resource removal, got HTTP $(< "$output/race-save-status")."
 printf 'The policy save queued behind removal rejected the removed registration.\n'
 printf 'All containerized Lustre console scenarios passed.\n'

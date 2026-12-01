@@ -394,7 +394,7 @@ export function validateStep(
     return [];
   };
   const checkGroup = (field: FieldPath, group: ConditionGroup) => {
-    const preserved = legacyClauses(field);
+    const remaining = [...legacyClauses(field)];
     group.clauses.forEach((clause, i) => {
       const path = [...field, 'clauses', i];
       if (isNamespaceField(clause.field)) {
@@ -410,9 +410,11 @@ export function validateStep(
       } else if (clause.field === 'object.size') {
         checkQuantity(path, clause, sizeFactors, maxI64, true);
       } else {
-        const unchangedLegacy = Object.hasOwn(readableAgeComparisons, clause.op)
-          && preserved.some((origin) => sameClause(origin, clause));
-        if (!Object.hasOwn(ageComparisons, clause.op) && !unchangedLegacy) {
+        const matchIndex = Object.hasOwn(readableAgeComparisons, clause.op)
+          ? remaining.findIndex((origin) => sameClause(origin, clause))
+          : -1;
+        if (matchIndex >= 0) remaining.splice(matchIndex, 1);
+        if (!Object.hasOwn(ageComparisons, clause.op) && matchIndex < 0) {
           report([...path, 'op'], '时间条件不支持等于或不等于');
         }
         checkQuantity(path, clause, durationFactors, BigInt(90_000_000) * durationFactors.d);

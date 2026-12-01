@@ -238,6 +238,7 @@ async fn cluster_membership_groups_distinct_sources_and_survives_restart() {
     server.add_header(AUTHORIZATION, "Bearer cluster-rest-test");
     let endpoint = "/api/filesystems/management";
     let mut cluster_ids = Vec::new();
+    let mut member_clusters = std::collections::HashMap::new();
     let mut member_ids = Vec::new();
     for (index, name) in ["  集群 A  ", "集群 A", "集群 B"].into_iter().enumerate() {
         let mut request = json!({
@@ -269,8 +270,10 @@ async fn cluster_membership_groups_distinct_sources_and_survives_restart() {
             .json(&json!({"action":"mount"}))
             .await
             .assert_status_bad_request();
+        let cluster_id = view["cluster"]["id"].as_str().unwrap().to_owned();
         member_ids.push(id.parse::<u64>().unwrap());
-        cluster_ids.push(view["cluster"]["id"].as_str().unwrap().to_owned());
+        member_clusters.insert(id, cluster_id.clone());
+        cluster_ids.push(cluster_id);
     }
     assert!(member_ids[0] < member_ids[1] && member_ids[1] < member_ids[2]);
     assert_eq!(cluster_ids[0], cluster_ids[1]);
@@ -286,12 +289,9 @@ async fn cluster_membership_groups_distinct_sources_and_survives_restart() {
     let view = server.get(endpoint).await.json::<Value>();
     let resources = view["resources"].as_array().unwrap();
     assert_eq!(resources.len(), 4);
-    for (resource, id) in resources
-        .iter()
-        .filter(|resource| resource["owner"] == "daemon")
-        .zip(&cluster_ids)
-    {
-        assert_eq!(resource["cluster"]["id"], id.as_str());
+    for resource in resources.iter().filter(|resource| resource["owner"] == "daemon") {
+        let id = resource["id"].as_str().unwrap();
+        assert_eq!(resource["cluster"]["id"], member_clusters[id].as_str());
         assert_eq!(resource["mounted"], false);
         assert_eq!(resource["lastMountError"], "挂载目录必须为空");
     }

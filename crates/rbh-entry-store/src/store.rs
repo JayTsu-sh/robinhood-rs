@@ -131,6 +131,25 @@ impl EntryStore {
         Self::write_filesystem(config, &mut **tx).await
     }
 
+    /// Atomically claim a fresh filesystem row without overwriting an existing registration.
+    #[tracing::instrument(name = "store.try_insert_filesystem_in_transaction", skip(config, tx), fields(filesystem = %config.id))]
+    pub async fn try_insert_filesystem_in_transaction(
+        config: &FileSystemConfig, tx: &mut sqlx::MySqlTransaction<'_>,
+    ) -> Result<bool> {
+        let capabilities = serde_json::to_string(&config.capabilities)?;
+        let result = sqlx::query(
+            r"INSERT IGNORE INTO filesystems (id, backend_kind, mount_path, capabilities)
+              VALUES (?, ?, ?, ?)",
+        )
+        .bind(config.id.as_str())
+        .bind(config.backend.as_str())
+        .bind(config.mount_path.as_os_str().as_bytes())
+        .bind(capabilities)
+        .execute(&mut **tx)
+        .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
     async fn write_filesystem<'e>(
         config: &FileSystemConfig, executor: impl sqlx::Executor<'e, Database = MySql>,
     ) -> Result<()> {

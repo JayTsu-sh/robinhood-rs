@@ -481,7 +481,9 @@ impl ResourceAdministration {
         }
     }
 
-    async fn next_filesystem_id(&self, tx: &mut sqlx::Transaction<'_, sqlx::MySql>) -> Result<FileSystemId, ApiError> {
+    async fn claim_filesystem_id(
+        &self, resource: &mut Registration, tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
+    ) -> Result<FileSystemConfig, ApiError> {
         loop {
             let seq = sqlx::query("INSERT INTO console_lustre_resource_ids () VALUES ()")
                 .execute(&mut **tx)
@@ -490,17 +492,25 @@ impl ResourceAdministration {
                 .last_insert_id();
             let candidate =
                 FileSystemId::new(seq.to_string()).map_err(|error| ApiError::Internal(error.to_string()))?;
-            let claimed: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM filesystems WHERE id = ?)
-                     OR EXISTS(SELECT 1 FROM console_lustre_resources WHERE filesystem_id = ?)",
-            )
-            .bind(candidate.as_str())
-            .bind(candidate.as_str())
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(database_error)?;
-            if !claimed && !self.observations.contains(&candidate) {
-                return Ok(candidate);
+            if self.observations.contains(&candidate) {
+                continue;
+            }
+            let registered: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM console_lustre_resources WHERE filesystem_id = ?)")
+                    .bind(candidate.as_str())
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(database_error)?;
+            if registered {
+                continue;
+            }
+            resource.id = candidate;
+            let config = resource.configuration();
+            let claimed = EntryStore::try_insert_filesystem_in_transaction(&config, tx)
+                .await
+                .map_err(|error| ApiError::Internal(error.to_string()))?;
+            if claimed {
+                return Ok(config);
             }
         }
     }
@@ -966,11 +976,17 @@ async fn register(
         .await
         .map_err(|error| ApiError::Internal(error.to_string()))?;
     let mounts = read_mounts()?;
+    let retired_external = |fs_id: &FileSystemId| {
+        resource.owner == Owner::External
+            && records
+                .iter()
+                .any(|r| r.removed && r.id == *fs_id && r.source == resource.source && r.path == resource.path)
+    };
     if records
         .iter()
         .any(|r| !r.removed && (r.path == resource.path || r.source == resource.source))
         || catalog.iter().any(|r| {
-            r.mount_path == resource.path
+            (r.mount_path == resource.path && !retired_external(&r.id))
                 || (admin.observations.contains(&r.id)
                     && mounts.get(&r.mount_path).and_then(Option::as_deref) == Some(resource.source.as_str()))
         })
@@ -981,16 +997,12 @@ async fn register(
     let view = tokio::spawn(async move {
         let _change = change_guard;
         let mut tx = admin.app.entry_store.pool().begin().await.map_err(database_error)?;
-        resource.id = admin.next_filesystem_id(&mut tx).await?;
+        let config = admin.claim_filesystem_id(&mut resource, &mut tx).await?;
         let cluster = admin
             .assign_cluster(&resource.id, cluster_name, false, &mut tx)
             .await
             .map_err(database_error)?;
         admin.write_registration(&resource, &mut *tx).await?;
-        let config = resource.configuration();
-        EntryStore::register_filesystem_in_transaction(&config, &mut tx)
-            .await
-            .map_err(|error| ApiError::Internal(error.to_string()))?;
         tx.commit().await.map_err(database_error)?;
         admin.enable_runtime(&resource, config);
         admin.observations.management_changed(Some(resource.id.clone()));
