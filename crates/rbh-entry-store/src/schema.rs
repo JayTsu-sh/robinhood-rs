@@ -67,6 +67,16 @@ pub(crate) async fn validate(pool: &Pool<MySql>) -> Result<()> {
         }
     }
 
+    let has_registration_origin: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+                       AND TABLE_NAME = 'filesystems' AND COLUMN_NAME = 'registration_origin')",
+    )
+    .fetch_one(pool)
+    .await?;
+    if !has_registration_origin {
+        return Err(StoreError::SchemaColumnMissing("filesystems.registration_origin"));
+    }
+
     let (configuration, worker): (bool, bool) = sqlx::query_as(
         "SELECT EXISTS(SELECT 1 FROM policy_configuration_lock WHERE id = 1),
                 EXISTS(SELECT 1 FROM policy_worker_lock WHERE id = 1)",

@@ -249,8 +249,16 @@ impl ResourceAdministration {
     pub async fn restore(&self) -> Result<(), ResourceAdministrationError> {
         let resources = self.records().await?;
         for mut registration in resources.into_iter().filter(|r| r.owner != Owner::Deployment) {
+            let config = self
+                .app
+                .entry_store
+                .get_console_filesystem(&registration.id)
+                .await
+                .map_err(|source| ResourceAdministrationError::RestoreRegistration {
+                    id: registration.id.clone(),
+                    source,
+                })?;
             if self.observations.contains(&registration.id) {
-                tracing::warn!(filesystem = %registration.id, "deployment registration takes precedence");
                 continue;
             }
             if registration.removed {
@@ -261,15 +269,6 @@ impl ResourceAdministration {
                 self.app.policy_store.set_filesystem_configured(&registration.id, false);
                 continue;
             }
-            let config = registration.configuration();
-            self.app
-                .entry_store
-                .register_filesystem(&config)
-                .await
-                .map_err(|source| ResourceAdministrationError::RestoreRegistration {
-                    id: registration.id.clone(),
-                    source,
-                })?;
             self.enable_runtime(&registration, config);
             if registration.remove_pending {
                 if let Err(error) = self.remove_registration(&mut registration).await {
@@ -299,8 +298,7 @@ impl ResourceAdministration {
         Ok(())
     }
 
-    /// Deployment membership is reconciled at startup. Keep console membership separate
-    /// so deployment precedence does not overwrite a shadowed console registration.
+    /// Reconcile this observer's deployment cluster memberships at startup.
     #[tracing::instrument(skip(self, names))]
     pub async fn configure_deployment_clusters(
         &self, names: &BTreeMap<FileSystemId, String>,
@@ -495,18 +493,9 @@ impl ResourceAdministration {
             if self.observations.contains(&candidate) {
                 continue;
             }
-            let registered: bool =
-                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM console_lustre_resources WHERE filesystem_id = ?)")
-                    .bind(candidate.as_str())
-                    .fetch_one(&mut **tx)
-                    .await
-                    .map_err(database_error)?;
-            if registered {
-                continue;
-            }
             resource.id = candidate;
             let config = resource.configuration();
-            let claimed = EntryStore::try_insert_filesystem_in_transaction(&config, tx)
+            let claimed = EntryStore::try_claim_console_filesystem(&config, tx)
                 .await
                 .map_err(|error| ApiError::Internal(error.to_string()))?;
             if claimed {

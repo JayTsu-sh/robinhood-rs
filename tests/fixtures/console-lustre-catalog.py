@@ -24,8 +24,8 @@ mount = Path(sys.argv[1])
 capabilities = sys.argv[2]
 filesystem = 'execution-fixture'
 print('START TRANSACTION;')
-print(f"INSERT INTO filesystems (id,backend_kind,mount_path,capabilities) VALUES"
-      f" ('{filesystem}','lustre','/mnt/qa-lustre',{sql_bytes(capabilities.encode())});")
+print(f"INSERT INTO filesystems (id,registration_origin,backend_kind,mount_path,capabilities) VALUES"
+      f" ('{filesystem}','deployment','lustre','/mnt/qa-lustre',{sql_bytes(capabilities.encode())});")
 parent_key = None
 parent_id = 'NULL'
 for line in sys.stdin:

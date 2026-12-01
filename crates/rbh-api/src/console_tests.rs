@@ -56,6 +56,114 @@ async fn expect_resource_event(stream: &mut BufReader<TcpStream>, kind: &str, fi
 
 #[tokio::test]
 #[ignore = "requires isolated MariaDB"]
+async fn concurrent_console_and_deployment_claims_keep_the_first_owner_at_read_committed() {
+    use sqlx::mysql::MySqlPoolOptions;
+
+    // PROCESSLIST exposes both sessions to their common database user. Release the first
+    // transaction only after MariaDB is executing the other session's conflicting insert.
+    async fn commit_after_contender_starts(mut winner: sqlx::MySqlTransaction<'_>, contender: u64) {
+        timeout(Duration::from_secs(10), async {
+            loop {
+                let inserting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM information_schema.PROCESSLIST
+                     WHERE ID = ? AND COMMAND IN ('Execute', 'Query') AND INFO LIKE 'INSERT%INTO filesystems%')",
+                )
+                .bind(contender)
+                .fetch_one(&mut *winner)
+                .await
+                .unwrap();
+                if inserting {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the competing insert must reach MariaDB while the first claim is uncommitted");
+        winner.commit().await.unwrap();
+    }
+
+    let pool = MySqlPoolOptions::new()
+        .max_connections(2)
+        .after_connect(|connection, _| {
+            Box::pin(async move {
+                sqlx::query("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                    .execute(connection)
+                    .await?;
+                Ok(())
+            })
+        })
+        .connect(&std::env::var("RBH_TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let store = EntryStore::with_pool(pool.clone());
+    for console_first in [true, false] {
+        let id = FileSystemId::new(uuid::Uuid::new_v4().as_u64_pair().0.to_string()).unwrap();
+        let console = FileSystemConfig {
+            id: id.clone(),
+            backend: BackendKind::Lustre,
+            mount_path: "/console-mount".into(),
+            capabilities: BackendCapabilities {
+                stripe: true,
+                ..Default::default()
+            },
+        };
+        let deployment = FileSystemConfig {
+            id: id.clone(),
+            backend: BackendKind::JuiceFs,
+            mount_path: "/deployment-mount".into(),
+            capabilities: BackendCapabilities::default(),
+        };
+        let mut winner = pool.begin().await.unwrap();
+        let mut contender = pool.begin().await.unwrap();
+        let session = sqlx::query_scalar("SELECT CAST(CONNECTION_ID() AS UNSIGNED)")
+            .fetch_one(&mut *contender)
+            .await
+            .unwrap();
+        let expected = if console_first {
+            assert!(
+                EntryStore::try_claim_console_filesystem(&console, &mut winner)
+                    .await
+                    .unwrap()
+            );
+            let (result, ()) = tokio::join!(
+                EntryStore::register_filesystem_in_transaction(&deployment, &mut contender),
+                commit_after_contender_starts(winner, session)
+            );
+            assert!(matches!(
+                result,
+                Err(rbh_entry_store::StoreError::RegistrationOriginConflict { filesystem, .. }) if filesystem == id
+            ));
+            contender.rollback().await.unwrap();
+            console
+        } else {
+            EntryStore::register_filesystem_in_transaction(&deployment, &mut winner)
+                .await
+                .unwrap();
+            let (result, ()) = tokio::join!(
+                EntryStore::try_claim_console_filesystem(&console, &mut contender),
+                commit_after_contender_starts(winner, session)
+            );
+            assert!(!result.unwrap());
+            let next = FileSystemConfig {
+                id: FileSystemId::new(uuid::Uuid::new_v4().as_u64_pair().0.to_string()).unwrap(),
+                ..console
+            };
+            assert!(
+                EntryStore::try_claim_console_filesystem(&next, &mut contender)
+                    .await
+                    .unwrap()
+            );
+            contender.commit().await.unwrap();
+            assert_eq!(store.get_console_filesystem(&next.id).await.unwrap(), next);
+            deployment
+        };
+        assert_eq!(store.get_filesystem(&id).await.unwrap(), Some(expected));
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires isolated MariaDB"]
 async fn console_registration_is_authorized_and_restored_without_mounting() {
     use axum::http::{StatusCode, header::AUTHORIZATION};
     use sha2::{Digest, Sha256};
@@ -219,7 +327,7 @@ async fn cluster_membership_groups_distinct_sources_and_survives_restart() {
     app.policy_store = rbh_policy::PolicyStore::new(entries.pool().clone()).with_configured_filesystems([]);
     let observer = uuid::Uuid::new_v4().simple().to_string();
     let deployment_id = FileSystemId::new(format!("deployment-{}", &observer[..12])).unwrap();
-    let deployment = FileSystemConfig {
+    let mut deployment = FileSystemConfig {
         id: deployment_id.clone(),
         mount_path: root.join("deployment"),
         backend: BackendKind::Lustre,
@@ -234,9 +342,14 @@ async fn cluster_membership_groups_distinct_sources_and_survives_restart() {
         &json!({"mount-operator": hex::encode(Sha256::digest("cluster-rest-test"))}).to_string(),
     )
     .unwrap();
-    let mut server = TestServer::new(admin(&observer, Vec::new()).routes(writer)).unwrap();
+    let mut server = TestServer::new(admin(&observer, vec![deployment.clone()]).routes(writer)).unwrap();
     server.add_header(AUTHORIZATION, "Bearer cluster-rest-test");
     let endpoint = "/api/filesystems/management";
+    server
+        .post(&format!("{endpoint}/{deployment_id}"))
+        .json(&json!({"action":"rename","name":"部署显示名称"}))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
     let mut cluster_ids = Vec::new();
     let mut member_clusters = std::collections::HashMap::new();
     let mut member_ids = Vec::new();
@@ -279,6 +392,13 @@ async fn cluster_membership_groups_distinct_sources_and_survives_restart() {
     assert_eq!(cluster_ids[0], cluster_ids[1]);
     assert_ne!(cluster_ids[0], cluster_ids[2]);
 
+    deployment.mount_path = root.join("new-deployment-path");
+    deployment.capabilities.hsm = true;
+    entries.register_filesystem(&deployment).await.unwrap();
+    assert_eq!(
+        entries.get_filesystem(&deployment_id).await.unwrap(),
+        Some(deployment.clone())
+    );
     let restarted = admin(&observer, vec![deployment]);
     restarted
         .configure_deployment_clusters(&[(deployment_id.clone(), "集群 A".to_owned())].into())
@@ -299,6 +419,9 @@ async fn cluster_membership_groups_distinct_sources_and_survives_restart() {
         .iter()
         .find(|resource| resource["id"] == deployment_id.as_str())
         .unwrap();
+    assert_eq!(deployment["owner"], "deployment");
+    assert_eq!(deployment["name"], "部署显示名称");
+    assert_eq!(deployment["path"], json!(root.join("new-deployment-path")));
     assert_eq!(deployment["cluster"]["id"], cluster_ids[0]);
 
     restarted
@@ -499,6 +622,8 @@ async fn managed_removal_requires_an_authorized_writer() {
 #[ignore = "requires isolated MariaDB"]
 async fn managed_removal_blocks_disabled_policy_and_recovers_last_member_on_restart() {
     use axum::{Extension, http::StatusCode};
+    use lustre_api::LuFid;
+    use rbh_entry_store::{ObjectId, StoreError, model::ScopedNamespaceEdge};
 
     let entries = EntryStore::connect(&std::env::var("RBH_TEST_DATABASE_URL").unwrap())
         .await
@@ -534,6 +659,15 @@ async fn managed_removal_blocks_disabled_policy_and_recovers_last_member_on_rest
     original.assert_status(StatusCode::CREATED);
     let original_view = original.json::<Value>();
     let id = original_view["id"].as_str().unwrap().to_owned();
+    let filesystem = FileSystemId::new(&id).unwrap();
+    let original_config = entries.get_filesystem(&filesystem).await.unwrap().unwrap();
+    let edge = ScopedNamespaceEdge {
+        filesystem: filesystem.clone(),
+        parent: ObjectId::Lustre(LuFid::new(0x200000401, 1, 0)),
+        name: bytes::Bytes::from_static(b"retained"),
+        object: ObjectId::Lustre(LuFid::new(0x200000401, 2, 0)),
+    };
+    entries.upsert_scoped_namespace_edge(&edge).await.unwrap();
     let cluster = original_view["cluster"]["id"].clone();
     let second = server.post(endpoint).json(&request("192.0.2.2@tcp")).await;
     second.assert_status(StatusCode::CREATED);
@@ -669,6 +803,33 @@ async fn managed_removal_blocks_disabled_policy_and_recovers_last_member_on_rest
     let view = server.get(endpoint).await.json::<Value>();
     assert_eq!(view["resources"].as_array().unwrap().len(), 1);
     assert_eq!(view["resources"][0]["cluster"]["id"], cluster);
+    let replacement = FileSystemConfig {
+        id: filesystem.clone(),
+        backend: BackendKind::JuiceFs,
+        mount_path: root.join("unrelated-deployment"),
+        capabilities: BackendCapabilities::default(),
+    };
+    assert!(matches!(
+        entries.register_filesystem(&replacement).await,
+        Err(StoreError::RegistrationOriginConflict { filesystem: id, .. }) if id == filesystem
+    ));
+    assert_eq!(
+        entries.get_filesystem(&filesystem).await.unwrap(),
+        Some(original_config)
+    );
+    assert_eq!(
+        entries.list_scoped_namespace_edges(&filesystem).await.unwrap(),
+        vec![edge]
+    );
+    assert_eq!(policy_server.get(&run_url).await.json::<Value>(), history);
+    let recorded_id: String =
+        sqlx::query_scalar("SELECT filesystem FROM policy_operations WHERE id = ? AND run_id = ?")
+            .bind(operation)
+            .bind(run)
+            .fetch_one(entries.pool())
+            .await
+            .unwrap();
+    assert_eq!(recorded_id, id);
     std::fs::create_dir(&other_path).unwrap();
 
     // Simulate losing the process after the durable intent and kernel unmount.

@@ -117,59 +117,85 @@ impl EntryStore {
 
     // ── Filesystem-scoped identity (expand phase) ──────────────────────
 
-    /// Register or update one filesystem and its advertised capabilities.
+    /// Claim or refresh a deployment filesystem. A console claim survives retirement.
     #[tracing::instrument(name = "store.register_filesystem", skip(self, config), fields(filesystem = %config.id, backend = ?config.backend))]
     pub async fn register_filesystem(&self, config: &FileSystemConfig) -> Result<()> {
-        Self::write_filesystem(config, &self.pool).await
+        let mut tx = self.pool.begin().await?;
+        Self::register_filesystem_in_transaction(config, &mut tx).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
-    /// Register a filesystem atomically with the caller's durable registration.
+    /// Serialize deployment registration against console claims on the catalog primary key.
     #[tracing::instrument(name = "store.register_filesystem_in_transaction", skip(config, tx), fields(filesystem = %config.id))]
     pub async fn register_filesystem_in_transaction(
         config: &FileSystemConfig, tx: &mut sqlx::MySqlTransaction<'_>,
     ) -> Result<()> {
-        Self::write_filesystem(config, &mut **tx).await
-    }
-
-    /// Atomically claim a fresh filesystem row without overwriting an existing registration.
-    #[tracing::instrument(name = "store.try_insert_filesystem_in_transaction", skip(config, tx), fields(filesystem = %config.id))]
-    pub async fn try_insert_filesystem_in_transaction(
-        config: &FileSystemConfig, tx: &mut sqlx::MySqlTransaction<'_>,
-    ) -> Result<bool> {
         let capabilities = serde_json::to_string(&config.capabilities)?;
-        let result = sqlx::query(
-            r"INSERT IGNORE INTO filesystems (id, backend_kind, mount_path, capabilities)
-              VALUES (?, ?, ?, ?)",
+        // The duplicate-key path takes the row's exclusive lock without changing its contents.
+        // Both claimants therefore contend on the same ID even under READ COMMITTED.
+        sqlx::query(
+            "INSERT INTO filesystems (id, registration_origin, backend_kind, mount_path, capabilities)
+             VALUES (?, 'deployment', ?, ?, ?) ON DUPLICATE KEY UPDATE id = id",
         )
         .bind(config.id.as_str())
         .bind(config.backend.as_str())
         .bind(config.mount_path.as_os_str().as_bytes())
-        .bind(capabilities)
+        .bind(&capabilities)
         .execute(&mut **tx)
         .await?;
-        Ok(result.rows_affected() == 1)
+        let origin =
+            sqlx::query_scalar("SELECT CAST(registration_origin AS CHAR) FROM filesystems WHERE id = ? FOR UPDATE")
+                .bind(config.id.as_str())
+                .fetch_one(&mut **tx)
+                .await?;
+        require_registration_origin(&config.id, origin, "deployment")?;
+
+        sqlx::query("UPDATE filesystems SET backend_kind = ?, mount_path = ?, capabilities = ? WHERE id = ?")
+            .bind(config.backend.as_str())
+            .bind(config.mount_path.as_os_str().as_bytes())
+            .bind(capabilities)
+            .bind(config.id.as_str())
+            .execute(&mut **tx)
+            .await?;
+        Ok(())
     }
 
-    async fn write_filesystem<'e>(
-        config: &FileSystemConfig, executor: impl sqlx::Executor<'e, Database = MySql>,
-    ) -> Result<()> {
-        let capabilities = serde_json::to_string(&config.capabilities)?;
-
-        sqlx::query(
-            r"INSERT INTO filesystems (id, backend_kind, mount_path, capabilities)
-              VALUES (?, ?, ?, ?)
-              ON DUPLICATE KEY UPDATE
-                backend_kind = VALUES(backend_kind),
-                mount_path = VALUES(mount_path),
-                capabilities = VALUES(capabilities)",
+    /// Claim a fresh console ID together with its registration metadata in the caller's transaction.
+    #[tracing::instrument(skip(config, tx), fields(filesystem = %config.id))]
+    pub async fn try_claim_console_filesystem(
+        config: &FileSystemConfig, tx: &mut sqlx::MySqlTransaction<'_>,
+    ) -> Result<bool> {
+        let result = sqlx::query(
+            "INSERT INTO filesystems (id, registration_origin, backend_kind, mount_path, capabilities)
+             VALUES (?, 'console', ?, ?, ?)",
         )
         .bind(config.id.as_str())
         .bind(config.backend.as_str())
         .bind(config.mount_path.as_os_str().as_bytes())
-        .bind(capabilities)
-        .execute(executor)
-        .await?;
-        Ok(())
+        .bind(serde_json::to_string(&config.capabilities)?)
+        .execute(&mut **tx)
+        .await;
+        match result {
+            Ok(_) => Ok(true),
+            Err(sqlx::Error::Database(error)) if error.is_unique_violation() => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Restore the catalog configuration committed with a console registration.
+    #[tracing::instrument(skip(self), fields(filesystem = %id))]
+    pub async fn get_console_filesystem(&self, id: &FileSystemId) -> Result<FileSystemConfig> {
+        let row = sqlx::query(
+            "SELECT id, backend_kind, mount_path, capabilities, CAST(registration_origin AS CHAR) AS origin
+             FROM filesystems WHERE id = ?",
+        )
+        .bind(id.as_str())
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or_else(|| StoreError::UnknownFilesystem(id.clone()))?;
+        require_registration_origin(id, row.try_get("origin")?, "console")?;
+        row_to_filesystem(&row)
     }
 
     /// Load a registered filesystem by stable identifier.
@@ -2348,6 +2374,17 @@ fn decode_object_id(kind: u8, bytes: &[u8]) -> Result<ObjectId> {
         ))),
         _ => Err(StoreError::InvalidObjectIdentity("invalid scoped object id")),
     }
+}
+
+fn require_registration_origin(id: &FileSystemId, actual: String, expected: &'static str) -> Result<()> {
+    if actual != expected {
+        return Err(StoreError::RegistrationOriginConflict {
+            filesystem: id.clone(),
+            actual,
+            expected,
+        });
+    }
+    Ok(())
 }
 
 fn row_to_filesystem(row: &sqlx::mysql::MySqlRow) -> Result<FileSystemConfig> {

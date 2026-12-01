@@ -74,6 +74,7 @@ CREATE TABLE `removed_entries` (
 
 CREATE TABLE `filesystems` (
   `id` varchar(64) NOT NULL,
+  `registration_origin` enum('deployment','console') NOT NULL COMMENT 'Set when the ID is first claimed; retained after retirement',
   `backend_kind` varchar(16) NOT NULL,
   `mount_path` varbinary(4096) NOT NULL,
   `capabilities` JSON NOT NULL,
