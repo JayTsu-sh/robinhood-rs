@@ -2,7 +2,6 @@ import { request } from '@umijs/max';
 import type { PolicyDefinition } from '@/domain/tieringPolicy';
 import type { LatestRun } from './executions';
 import type { PolicyPreview } from './policyPreview';
-import { listFilesystems } from './tiering';
 
 export interface PolicyRevision {
   id: number;
@@ -14,12 +13,6 @@ export interface PolicyRevision {
   modifiedBy: string | null;
   latestRun?: LatestRun;
   nextRun?: string | null;
-}
-
-export interface ResourceRevision {
-  name: string;
-  revision: number;
-  definition?: { spec: Record<string, unknown> };
 }
 
 const readOptions = { timeout: 15_000, skipErrorHandler: true };
@@ -43,17 +36,6 @@ export async function getPolicyDefinition(id: number | string, revision: number 
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.text();
 }
-
-export async function loadWizardResources(signal: AbortSignal) {
-  const list = (path: string) => request<ResourceRevision[]>(`/api/${path}`, { ...readOptions, signal });
-  const [filesystems, profile, authorization, approval] = await Promise.all([
-    listFilesystems(signal), list('execution-profiles'), list('authorization-policies'),
-    list('approval-policies'),
-  ]);
-  return { filesystems, profile, authorization, approval };
-}
-
-export type WizardResources = Awaited<ReturnType<typeof loadWizardResources>>;
 
 export interface SavedRevision { id: string | number; revision: string | number }
 
