@@ -131,7 +131,7 @@ async fn console_registration_is_authorized_and_restored_without_mounting() {
         .post(&resource)
         .json(&json!({"action":"set_tier","pool":"cold","tier":"cold"}))
         .await
-        .assert_status(StatusCode::NO_CONTENT);
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
     let mount_path = root.join(id.as_str());
     std::fs::create_dir(&mount_path).unwrap();
     std::fs::write(mount_path.join("occupied"), "mount fixture").unwrap();
@@ -148,7 +148,7 @@ async fn console_registration_is_authorized_and_restored_without_mounting() {
     server.add_header(AUTHORIZATION, "Bearer mount-rest-test");
     let view = server.get(endpoint).await.json::<Value>();
     assert_eq!(view["resources"][0]["name"], "已改名");
-    assert_eq!(view["resources"][0]["tiers"]["cold"], "cold");
+    assert!(view["resources"][0].get("tiers").is_none());
     assert_eq!(view["resources"][0]["mounted"], false);
     assert_eq!(view["resources"][0]["desiredMounted"], true);
     assert_eq!(view["resources"][0]["lastMountError"], "挂载目录必须为空");

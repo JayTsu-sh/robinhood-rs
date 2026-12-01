@@ -2,8 +2,6 @@ import { request } from '@umijs/max';
 import { policyWriteHeaders } from './policies';
 import type { FilesystemResource } from './tiering';
 
-export type PoolTier = 'hot' | 'warm' | 'cold';
-
 export interface LustreCluster {
   id: string;
   name: string;
@@ -22,7 +20,6 @@ export interface ResourceRegistration {
   mounted?: boolean;
   lastMountError?: string;
   removePending?: boolean;
-  tiers: Record<string, PoolTier>;
 }
 
 interface ResourceManagement {
@@ -31,7 +28,6 @@ interface ResourceManagement {
   availableMounts: { path: string; source: string }[];
 }
 
-export const poolTiers = { hot: '热层', warm: '温层', cold: '冷层' } as const;
 export const resourceOwnerLabels: Record<ResourceRegistration['owner'], string> = {
   deployment: '部署管理', external: '外部管理', daemon: '应用管理',
 };
