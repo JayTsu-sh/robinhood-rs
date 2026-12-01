@@ -21,8 +21,26 @@ async function mockWizardResources(page: Page) {
   }));
 }
 
+const runSummary = {
+  total: 0, queued: 0, running: 0, paused: 0, ended: 0,
+  exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
+};
+
+/**
+ * 列表页首屏接口桩：策略列表与全局统计。
+ * 无后端（CI 的静态服务）时缺任一个都会让列表 useInventory 落 error 态，
+ * InventoryPage 只在 ready 时渲染 children，工具栏里的「新建策略」按钮就不会出现。
+ */
+async function mockPolicyOverview(page: Page, policies: Record<string, unknown>[] = []) {
+  await page.route('**/api/policies?configuredOnly=*&includeLatestRun=true', (route) =>
+    route.fulfill({ json: policies }),
+  );
+  await page.route('**/api/runs/summary', (route) => route.fulfill({ json: runSummary }));
+}
+
 test('a tiering draft can be resumed and revalidated after changing the filesystem', async ({ page }) => {
   await mockWizardResources(page);
+  await mockPolicyOverview(page);
   await page.goto('/console/#/policies');
   await page.getByRole('link', { name: '新建策略' }).click();
   await expect(drawerTitle(page, '新建策略')).toBeVisible();
@@ -76,24 +94,18 @@ test('the policy form drawer keeps a sticky footer and preserves list filters wh
       pools: ['hot', 'cold'].map((name, index) => ({ name, eligible: true, ostIndices: [index], reason: null, capacity })),
     })),
   }));
-  await page.route('**/api/runs/summary', (route) => route.fulfill({ json: {
-    total: 0, queued: 0, running: 0, paused: 0, ended: 0,
-    exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
-  } }));
-  await page.route('**/api/policies?configuredOnly=*&includeLatestRun=true', (route) =>
-    route.fulfill({ json: Array.from({ length: 12 }, (_, index) => ({
-      id: 100 + index, revision: 1, idExact: String(100 + index), revisionExact: '1',
-      definition: {
-        metadata: { name: `策略 ${String(index + 1).padStart(2, '0')}` },
-        spec: {
-          target: { filesystem: 'lab-a' },
-          rules: { entries: [{ decision: 'execute', action: {
-            type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold' },
-          } }] },
-        },
+  await mockPolicyOverview(page, Array.from({ length: 12 }, (_, index) => ({
+    id: 100 + index, revision: 1, idExact: String(100 + index), revisionExact: '1',
+    definition: {
+      metadata: { name: `策略 ${String(index + 1).padStart(2, '0')}` },
+      spec: {
+        target: { filesystem: 'lab-a' },
+        rules: { entries: [{ decision: 'execute', action: {
+          type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold' },
+        } }] },
       },
-    })) }),
-  );
+    },
+  })));
 
   // 视口压矮，保证首屏表单就超过内容区高度，才能验证「内部滚动 + sticky footer」。
   await page.setViewportSize({ width: 1440, height: 420 });
