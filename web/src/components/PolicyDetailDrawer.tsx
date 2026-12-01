@@ -5,7 +5,6 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { executionTime, LatestRunLink, logicalBytes } from '@/components/ExecutionStatus';
 import InventoryStatistics from '@/components/InventoryStatistics';
 import { PolicyBindings, PolicyConfiguration } from '@/components/PolicyConfiguration';
-import PolicyExecutionActions from '@/components/PolicyExecutionActions';
 import PolicyJson from '@/components/PolicyJson';
 import RightDrawerDetail from '@/components/RightDrawerDetail';
 import RunHistoryTable from '@/components/RunHistoryTable';
@@ -145,7 +144,6 @@ export default function PolicyDetailDrawer({ id, revision, onClose }: Props) {
   }
 
   const decoded = row ? readEditablePolicy(row.definition) : null;
-  const pair = row ? policyPoolPair(row.definition) : undefined;
   const previous = row ? BigInt(row.revisionExact) - 1n : 0n;
   // 修订链接保留列表来源参数（如 ?filesystem=），只剔除抽屉自己的 tab。
   const listQuery = (() => {
@@ -168,11 +166,6 @@ export default function PolicyDetailDrawer({ id, revision, onClose }: Props) {
         {!historical && decoded && <Link to={`${policyEditPath(row.idExact)}${listQuery}`}>编辑策略</Link>}
         {previous > 0n && (
           <Link to={`${policyDetailsPath(row.idExact, previous.toString())}${listQuery}`}>查看上一修订</Link>
-        )}
-        {!historical && pair && (
-          <PolicyExecutionActions id={row.idExact} revision={row.revisionExact}
-            name={row.definition.metadata.name} enabled={row.definition.spec.enabled !== false}
-            showToggle latestRun={row.latestRun} onRefresh={refreshAll} />
         )}
         <Button loading={downloading} onClick={exportDefinition}>导出策略 JSON</Button>
       </Flex>

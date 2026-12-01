@@ -442,7 +442,96 @@ test('non-editable policy overview preserves directory scope and trigger fallbac
   await expect(page.getByText('2h', { exact: true })).toBeVisible();
 });
 
-test('the compiled wizard previews and saves a real disabled revision, with exact read-only export and edit conflicts', { tag: '@daemon' }, async ({ page, request, baseURL }) => {
+test('wizard uses filesystem names, hides pool timestamps, restricts time comparisons, shows dry-run label, and defaults to enabled', async ({ page }) => {
+  const sample = {
+    observedAt: 1_764_576_000,
+    totalBytes: 1024,
+    usedBytes: 768,
+    availableBytes: 256,
+    usedRatio: 0.75,
+  };
+  const capacity: Capacity = { status: 'collected', attemptedAt: sample.observedAt, sample, reason: null };
+  await page.route('**/api/filesystems', (route) => route.fulfill({
+    json: [{
+      id: 'lab-a', mountPath: '/mnt/lab-a', mountStatus: 'mounted', collectionStatus: 'collected',
+      observedAt: sample.observedAt, mount: { source: '10.0.0.1@tcp:/lustre', readOnly: false },
+      capacity, tieringAvailable: true, reason: null,
+      pools: ['hot', 'cold'].map((name, index) => ({ name, eligible: true, ostIndices: [index], reason: null, capacity })),
+    }],
+  }));
+  await page.route('**/api/filesystems/management', (route) => route.fulfill({
+    json: {
+      canCreateMount: false,
+      availableMounts: [],
+      resources: [{
+        id: 'lab-a', name: '生产集群 FS', owner: 'deployment', path: '/mnt/lab-a',
+        source: '10.0.0.1@tcp:/lustre', options: [], autoMount: false, desiredMounted: true, mounted: true,
+      }],
+    },
+  }));
+  await mockPolicyOverview(page);
+  let submitted: Record<string, unknown> | undefined;
+  await page.route('**/api/policies', async (route) => {
+    if (route.request().method() === 'POST') {
+      submitted = route.request().postDataJSON() as Record<string, unknown>;
+      await route.fulfill({
+        status: 201,
+        json: { id: 88, revision: 1, idExact: '88', revisionExact: '1', definition: submitted },
+      });
+      return;
+    }
+    await route.fulfill({ json: [] });
+  });
+  await page.route(/\/api\/policies\/88(?:\?|$)/, (route) => route.fulfill({
+    json: { id: 88, revision: 1, idExact: '88', revisionExact: '1', definition: submitted, resourceBindings: [] },
+  }));
+
+  await page.goto('/console/#/policies/new');
+  await page.getByLabel('策略名称').fill('fs-name-policy');
+  await select(page, 'Lustre 文件系统', '生产集群 FS');
+
+  // 源池下拉项仅展示可用容量，不展示观测/创建时间。
+  const sourceControl = page.getByLabel('源池').and(page.getByRole('combobox'));
+  await settle(sourceControl);
+  await sourceControl.press('ArrowDown');
+  const sourceList = page.locator(`[id="${await sourceControl.getAttribute('aria-controls')}"]`);
+  const hotOption = sourceList.getByRole('option', { name: /^hot/ });
+  await expect(hotOption).toContainText('可用 256 B');
+  await expect(hotOption).not.toContainText('·');
+  await hotOption.click();
+  await select(page, '目标池', 'cold');
+  await page.getByRole('button', { name: '下一步' }).click();
+
+  // 文件筛选策略选择时间条件时，不提供「=」「≠」。
+  await page.getByRole('button', { name: '添加条件' }).first().click();
+  await select(page, '文件属性', '最后修改时间');
+  const opControl = page.getByLabel('比较').and(page.getByRole('combobox'));
+  await settle(opControl);
+  await opControl.press('ArrowDown');
+  const opList = page.locator(`[id="${await opControl.getAttribute('aria-controls')}"]`);
+  await expect(opList.getByRole('option')).toHaveText(['超过', '<', '≤', '>', '≥']);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByRole('button', { name: '下一步' }).click();
+
+  // 确认与预览：执行模式显示「仅评估」（不出现「仅预览」），且提示新策略保存为启用状态。
+  await expect(page.getByText('仅评估', { exact: true })).toBeVisible();
+  await expect(page.getByText('仅预览')).toHaveCount(0);
+  await expect(page.getByText('新策略保存为启用状态')).toBeVisible();
+  await page.getByRole('button', { name: '保存策略' }).click();
+  await expect(page).toHaveURL(/#\/policies\/88$/);
+  expect(submitted).toMatchObject({
+    spec: { enabled: true, target: { filesystem: 'lab-a' } },
+  });
+  const detail = drawerTitle(page, 'fs-name-policy');
+  await expect(detail.getByRole('button', { name: '启用', exact: true })).toHaveCount(0);
+  await expect(detail.getByRole('button', { name: '停用', exact: true })).toHaveCount(0);
+  await expect(detail.getByRole('button', { name: '立即运行' })).toHaveCount(0);
+});
+
+test('the compiled wizard previews and saves a real enabled revision, with exact read-only export and edit conflicts', { tag: '@daemon' }, async ({ page, request, baseURL }) => {
   const token = process.env.RBH_CONSOLE_WIZARD_TEST_TOKEN;
   const filesystem = process.env.RBH_CONSOLE_WIZARD_TEST_FS;
   test.skip(!token || !filesystem, 'requires the isolated writer, indexed fixture, and pools described in tests/README.md');
@@ -518,15 +607,16 @@ test('the compiled wizard previews and saves a real disabled revision, with exac
   await saveWithWriter();
   const savedDrawer = drawerTitle(page, name);
   await expect(savedDrawer).toBeVisible();
-  await expect(savedDrawer.getByText('已停用', { exact: true })).toBeVisible();
-  await expect(savedDrawer.getByRole('button', { name: '启用', exact: true })).toBeVisible();
-  await expect(savedDrawer.getByRole('button', { name: '立即运行' })).toBeDisabled();
+  await expect(savedDrawer.getByText('已启用', { exact: true })).toBeVisible();
+  await expect(savedDrawer.getByRole('button', { name: '启用', exact: true })).toHaveCount(0);
+  await expect(savedDrawer.getByRole('button', { name: '停用', exact: true })).toHaveCount(0);
+  await expect(savedDrawer.getByRole('button', { name: '立即运行' })).toHaveCount(0);
   const pathMatch = /\/policies\/(\d+)$/.exec(page.url());
   expect(pathMatch).not.toBeNull();
   const id = pathMatch![1];
   const path = `/api/policies/${id}`;
   const current = await (await request.get(path)).json();
-  expect(current.definition.spec.enabled).toBe(false);
+  expect(current.definition.spec.enabled).toBe(true);
   expect(current.definition.spec.execution.budget.run.maxOperations).toBe(11);
   expect(current.definition.spec.rules.entries.map(({ name }: { name: string }) => name)).toEqual(['迁移候选', '保留优先']);
   expect(await (await request.get(`${path}/runs`)).json()).toEqual([]);

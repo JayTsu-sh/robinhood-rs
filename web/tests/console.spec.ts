@@ -694,21 +694,15 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   const row = page.getByRole('row').filter({ hasText: '测试集群' });
   const cells = row.getByRole('cell');
   await expect(cells.nth(0)).toHaveText('lab');
+  await expect(cells.nth(0).getByRole('link', { name: 'lab', exact: true })).toHaveAttribute('href', '#/resources/detail?filesystem=lab-a');
   await expect(cells.nth(2)).toHaveText('测试集群');
   await expect(cells.nth(3)).toHaveText('/mnt/lab');
   await expect(cells.nth(5).getByText('异常', { exact: true })).toBeVisible();
-  // 操作列：主操作「详情」+ 单个竖排三点；触发器无边框/背景，次级操作在菜单里。
+  // 详情入口收敛到文件系统名称列；操作列不再展示「详情」按钮，主操作为「编辑名称」。
   const actionsCell = cells.nth(1);
-  await expect(actionsCell.getByRole('link', { name: '详情' })).toHaveAttribute('href', '#/resources/detail?filesystem=lab-a');
-  const moreButton = actionsCell.getByRole('button', { name: '更多操作' });
-  await expect(moreButton).toHaveCount(1);
-  await expect(moreButton).toHaveCSS('border-top-width', '0px');
-  await expect(moreButton).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await moreButton.click();
-  const actionMenu = page.locator('.ant-dropdown:visible');
-  await expect(actionMenu.getByText('编辑名称', { exact: true })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(actionMenu).toBeHidden();
+  await expect(actionsCell.getByRole('link', { name: '详情' })).toHaveCount(0);
+  await expect(actionsCell.getByRole('button', { name: '编辑名称', exact: true })).toBeVisible();
+  await expect(actionsCell.getByRole('button', { name: '更多操作' })).toHaveCount(0);
   const pools = row.getByRole('button', { name: '查看 4 个存储池' });
   await pools.click();
   await expect(page.getByText('cold', { exact: true })).toBeVisible();

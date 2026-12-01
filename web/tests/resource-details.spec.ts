@@ -143,10 +143,11 @@ test('shows a restored mount and shares managed removal between the list and det
   const metrics = page.locator('.lustre-metric-value');
   await expect(metrics).toHaveText(['0']);
   const label = '卸载并移除';
-  // 操作列收拢为「详情 + ⋮」：次级操作从下拉菜单进入，危险项用危险色。
+  // 操作列去掉「详情」后：「编辑名称」内联，次级危险操作在「⋮」下拉菜单中。
+  await expect(row.getByRole('link', { name: '详情' })).toHaveCount(0);
+  await expect(row.getByRole('button', { name: '编辑名称', exact: true })).toBeVisible();
   await row.getByRole('button', { name: '更多操作', exact: true }).click();
   const actionMenu = page.locator('.ant-dropdown:visible');
-  await expect(actionMenu.getByText('编辑名称', { exact: true })).toBeVisible();
   const dangerItem = actionMenu.locator('.ant-dropdown-menu-item-danger').filter({ hasText: label });
   await expect(dangerItem).toHaveCount(1);
   await dangerItem.click();
@@ -673,7 +674,8 @@ test('updates the open resource on notification and follows an associated policy
   await expect(listCapacity).toContainText('总量 1 KiB');
   await expect(row('lab-b')).toContainText('异常');
   await expect(page.getByRole('combobox', { name: '分层可用性' })).toHaveCount(0);
-  await row('lab-b').getByRole('link', { name: '详情' }).click();
+  await expect(row('lab-b').getByRole('link', { name: '详情' })).toHaveCount(0);
+  await row('lab-b').getByRole('link', { name: 'lab-b', exact: true }).click();
   await expect(drawerTitle(page, 'lab-b')).toBeVisible();
   removed = true;
   await send('management', 'lab-b');

@@ -8,7 +8,7 @@ import {
 } from '@/domain/tieringPolicy';
 import type { FilesystemResource } from '@/services/tiering';
 import { Reason } from '@/services/resourceHealth';
-import { formatBytes, formatObservationTime } from './ResourceStatus';
+import { formatBytes } from './ResourceStatus';
 
 const options = (labels: Record<string, string>) =>
   Object.entries(labels).map(([value, label]) => ({ value, label }));
@@ -95,7 +95,9 @@ function ConditionFields({ path, title, empty, parent = [] }: {
   );
 }
 
-function BasicFields({ filesystems }: { filesystems: FilesystemResource[] }) {
+function BasicFields({ filesystems, filesystemNames }: {
+  filesystems: FilesystemResource[]; filesystemNames: Record<string, string>;
+}) {
   const form = Form.useFormInstance();
   const filesystemId = Form.useWatch('filesystem', { form, preserve: true });
   const source = Form.useWatch('sourcePool', { form, preserve: true });
@@ -107,7 +109,7 @@ function BasicFields({ filesystems }: { filesystems: FilesystemResource[] }) {
     return {
       value: name,
       label: name,
-      sample: sample ? `可用 ${formatBytes(sample.availableBytes)} · ${formatObservationTime(sample.observedAt)}` : '容量未取得',
+      sample: sample ? `可用 ${formatBytes(sample.availableBytes)}` : '容量未取得',
     };
   });
   const poolOption = ({ data }: { data: (typeof labels)[number] }) => (
@@ -141,13 +143,14 @@ function BasicFields({ filesystems }: { filesystems: FilesystemResource[] }) {
       {(!eligible.length || (filesystemId && !filesystem?.tieringAvailable)) && (
         <Alert type="warning" showIcon message={eligible.length ? '当前选择的文件系统不可用' : '暂无可用于分层的文件系统'}
           description={<>{filesystem ? <Reason reason={filesystem.reason} /> :
-            filesystems.map(({ id, reason }) => <div key={id}>{id}<Reason reason={reason} /></div>)}
+            filesystems.map(({ id, reason }) => <div key={id}>{filesystemNames[id] || id}<Reason reason={reason} /></div>)}
             <Link to="/resources">查看 Lustre 资源</Link></>} />
       )}
       <Row gutter={16} style={{ marginTop: 12 }}>
         <Col xs={24} lg={8}>
           <Form.Item name="filesystem" label="Lustre 文件系统" required getValueProps={selectValue}>
-            <Select allowClear placeholder="选择文件系统" options={eligible.map(({ id }) => ({ value: id, label: id }))} virtual={false} />
+            <Select allowClear placeholder="选择文件系统"
+              options={eligible.map(({ id }) => ({ value: id, label: filesystemNames[id] || id }))} virtual={false} />
           </Form.Item>
         </Col>
         <Col xs={24} sm={12} lg={8}>
@@ -332,11 +335,14 @@ function ExecutionFields({ settings, setMode }: {
 }
 
 export default function PolicyWizardFields({
-  step, filesystems, settings, allowScopeToggle, setMode,
-}: { step: WizardStep; filesystems: FilesystemResource[]; settings: PolicySettings; allowScopeToggle: boolean;
-  setMode: (mode: PolicySettings['mode']) => void }) {
+  step, filesystems, filesystemNames, settings, allowScopeToggle, setMode,
+}: {
+  step: WizardStep; filesystems: FilesystemResource[]; filesystemNames: Record<string, string>;
+  settings: PolicySettings; allowScopeToggle: boolean;
+  setMode: (mode: PolicySettings['mode']) => void;
+}) {
   switch (step) {
-    case 'basics': return <BasicFields filesystems={filesystems} />;
+    case 'basics': return <BasicFields filesystems={filesystems} filesystemNames={filesystemNames} />;
     case 'filter': return <ScopeFields allowToggle={allowScopeToggle} />;
     case 'rules': return <RuleFields />;
     case 'trigger': return <TriggerFields />;

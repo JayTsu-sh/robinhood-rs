@@ -139,13 +139,12 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   await expect(page).toHaveURL(/#\/policies\/\d+$/);
   const policy = page.url().split('/').at(-1)!;
   const saved = await (await request.get(`/api/policies/${policy}`)).json();
-  expect(saved.definition.spec).toMatchObject({ enabled: false, trigger: { type: 'periodic', interval: '1m' } });
+  expect(saved.definition.spec).toMatchObject({ enabled: true, trigger: { type: 'periodic', interval: '1m' } });
   const detail = page.getByRole('dialog', { name: label, exact: true });
-  await expect(detail.getByRole('button', { name: '立即运行' })).toBeDisabled();
-  await detail.getByRole('button', { name: '启用' }).click();
-  await confirm('启用');
-  // 详情开在右侧抽屉：修订号在副标题「策略 #id · 修订 N」，关闭走抽屉按钮。
-  await expect(page.locator('.rbh-drawer-detail-subtitle')).toHaveText(/· 修订 2$/);
+  await expect(detail.getByRole('button', { name: '启用', exact: true })).toHaveCount(0);
+  await expect(detail.getByRole('button', { name: '停用', exact: true })).toHaveCount(0);
+  await expect(detail.getByRole('button', { name: '立即运行' })).toHaveCount(0);
+  await expect(page.locator('.rbh-drawer-detail-subtitle')).toHaveText(/· 修订 1$/);
 
   await page.getByRole('button', { name: '关闭抽屉' }).click();
   await expect(page).toHaveURL(/#\/policies$/);
@@ -163,7 +162,7 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   await expect(page.getByRole('row').filter({ hasText: ids[1] })).toContainText('link_outside_scope');
 
   const run = await readRun(request, manualRun);
-  expect(run).toMatchObject({ revisionExact: '2', policyIdExact: policy, policyName: label, triggerSource: 'manual' });
+  expect(run).toMatchObject({ revisionExact: '1', policyIdExact: policy, policyName: label, triggerSource: 'manual' });
   expect(run).not.toHaveProperty('requestedBy');
   expect(run.directoryScope).toMatchObject({
     excludedByReason: { link_outside_scope: 1, link_in_excluded_subtree: 1 },
@@ -214,7 +213,7 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   };
   await expect.poll(periodicRun, { timeout: 75_000, intervals: [1_000] }).toBeTruthy();
   const periodic = await periodicRun();
-  expect(periodic).toMatchObject({ policyIdExact: policy, revisionExact: '2', triggerSource: 'scheduled' });
+  expect(periodic).toMatchObject({ policyIdExact: policy, revisionExact: '1', triggerSource: 'scheduled' });
   const periodicOperations = await request.get(`/api/runs/${periodic.idExact}/operations?fid=${encodeURIComponent(ids[4])}`);
   expect((await periodicOperations.json()).items).toMatchObject([{
     fid: ids[4], state: 'completed', completionEvidence: { pool: 'cold', ostIndices: [ost(files[4])] },
@@ -226,12 +225,14 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   expect(statSync(periodicAlias, { bigint: true }).nlink).toBe(2n);
   expect(readFileSync(periodicAlias)).toEqual(Buffer.alloc(125, 5));
 
-  await page.goto(`/console/#/policies/${policy}`);
-  await detail.getByRole('button', { name: '停用' }).click();
+  await page.goto('/console/#/policies');
+  const stopRow = page.getByRole('row').filter({ hasText: label });
+  await stopRow.getByRole('button', { name: '停用', exact: true }).click();
   await confirm('停用');
-  await expect(page.locator('.rbh-drawer-detail-subtitle')).toHaveText(/· 修订 3$/);
-  await expect(detail.getByRole('button', { name: '立即运行' })).toBeDisabled();
-  expect((await readRun(request, manualRun)).revisionExact).toBe('2');
+  await expect(stopRow.getByRole('button', { name: '启用', exact: true })).toBeVisible();
+  await expect(stopRow.getByRole('button', { name: '立即运行' })).toBeDisabled();
+  expect((await (await request.get(`/api/policies/${policy}`)).json()).revisionExact).toBe('2');
+  expect((await readRun(request, manualRun)).revisionExact).toBe('1');
 
   const unscoped = structuredClone(document);
   unscoped.metadata.name += '-unscoped';

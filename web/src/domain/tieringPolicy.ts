@@ -27,7 +27,7 @@ export const conditionFields = {
 };
 export const comparisons = { eq: '=', ne: '≠', lt: '<', lte: '≤', gt: '>', gte: '≥' };
 export const namespaceComparisons = { eq: '=', ne: '≠', glob: '通配匹配' };
-export const ageComparisons = { older_than: '超过', ...comparisons };
+export const ageComparisons = { older_than: '超过', lt: '<', lte: '≤', gt: '>', gte: '≥' };
 export const candidateOrders = {
   fid: '按 FID', oldest_access: '最久未访问优先', newest_access: '最近访问优先',
   oldest_modification: '最久未修改优先', largest_first: '大文件优先',

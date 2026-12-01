@@ -68,12 +68,8 @@ function resourceColumns(
       fixed: 'left',
       render: (_, { resource, registration, mountStatus }) => {
         if (!resource) return null;
-        // LISA 形态：只内联主操作「详情」，编辑名称 / 卸载并移除 / 重试挂载进「⋮」下拉。
-        const actions: ActionColumnItem[] = [{
-          key: 'detail',
-          title: '详情',
-          node: <Link to={filesystemDetailsPath(resource.id, filter)} className="lustre-table-link">详情</Link>,
-        }];
+        // 详情入口收敛到文件系统名称列；操作列保留编辑名称与次级操作。
+        const actions: ActionColumnItem[] = [];
         if (registration && !registration.removePending) {
           actions.push({
             key: 'rename',
@@ -98,6 +94,7 @@ function resourceColumns(
             });
           }
         }
+        if (!actions.length) return null;
         return <ActionColumn actions={actions} showNum={1} spaceSize={8} />;
       },
     },
