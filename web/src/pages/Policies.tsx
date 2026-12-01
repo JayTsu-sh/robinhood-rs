@@ -1,4 +1,4 @@
-import { SearchOutlined } from '@ant-design/icons';
+import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useSearchParams } from '@umijs/max';
 import { Button, Empty, Flex, Input, Select, Tag } from 'antd';
@@ -105,7 +105,7 @@ export default function Policies() {
       error={state.status === 'error' ? state.message : undefined}
       refreshError={state.status === 'ready' ? state.refreshError : undefined}
       retry={refreshAll}
-      action={<Link to="/policies/new" className="ant-btn ant-btn-primary">新建策略</Link>}
+      primaryAction={<Button type="primary" icon={<PlusOutlined />} href="#/policies/new">新建策略</Button>}
     >
       <InventoryStatistics items={[
         ['已保存策略', scopedRows.length],
