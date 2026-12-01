@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import { drawerTitle, pageTitle } from './page-title';
+import { drawerTitle } from './page-title';
 import { installMockEventSource } from './resource-events';
 
 // 列表页与详情抽屉订阅 /api/policies/events：静态服务没有该端点，统一用可控桩替代。
@@ -463,16 +463,20 @@ test('the built console reads a recorded run and file evidence from the daemon',
   expect(report.operationResults).toMatchObject({ matchedCount: 103, pendingCount: 0, completedLogicalBytes: '918734323983581286' });
   expect(report.policyRevision.definition.metadata.name).toBe(record.policyName);
   expect(report.operations).toHaveLength(103);
+  expect(new Set(report.operations.map((operation: { filesystem: string }) => operation.filesystem)))
+    .toEqual(new Set([report.policyRevision.definition.spec.target.filesystem]));
   expect(report.operations.at(-1).completionEvidence).toEqual(evidence);
   await revisionLink.click();
-  await expect(pageTitle(page, record.policyName)).toBeVisible();
-  await page.getByRole('link', { name: '查看当前修订' }).click();
-  await expect(pageTitle(page, `${record.policyName}-current`)).toBeVisible();
-  await expect(page.getByRole('link', { name: `#${record.idExact}`, exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '查看执行历史' }).click();
-  await expect(page.getByRole('link', { name: '在执行记录中查看' }))
+  const revision = drawerTitle(page, record.policyName);
+  await expect(revision).toBeVisible();
+  await revision.getByRole('link', { name: '查看当前修订' }).click();
+  const current = drawerTitle(page, `${record.policyName}-current`);
+  await expect(current).toBeVisible();
+  await expect(current.getByRole('link', { name: `#${record.idExact}`, exact: true })).toBeVisible();
+  await current.getByRole('button', { name: '查看执行历史' }).click();
+  await expect(current.getByRole('link', { name: '在执行记录中查看' }))
     .toHaveAttribute('href', `#/runs?policyId=${record.policyIdExact}`);
-  await expect(page.getByRole('link', { name: `#${record.idExact}`, exact: true })).toBeVisible();
+  await expect(current.getByRole('link', { name: `#${record.idExact}`, exact: true })).toBeVisible();
 });
 
 test('closing a run opened from the second page keeps the cursor stack', async ({ page }) => {

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import type { FileOperation } from '../src/services/executions';
+import { selectFilesystem } from './select-filesystem';
 
 const action = 'lustre.pool_migrate';
 
@@ -100,7 +101,7 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   };
   const next = () => page.getByRole('button', { name: '下一步' }).click();
   await page.getByLabel('策略名称').fill(label);
-  await select('Lustre 文件系统', filesystem!);
+  await selectFilesystem(page, filesystem!);
   await select('源池', /^hot (?:可用|容量)/);
   await select('目标池', /^cold (?:可用|容量)/);
   await next();

@@ -1,6 +1,6 @@
 SET @def = '{
   "apiVersion":"hsm.storage.io/v1alpha3","kind":"Policy","metadata":{"name":""},
-  "spec":{"target":{"filesystem":"execution-fixture","objectType":"file"},
+  "spec":{"target":{"filesystem":"1","objectType":"file"},
     "trigger":{"type":"periodic","interval":"1h"},"objective":{"type":"exhaust"},
     "rules":{"entries":[{"match":{"field":"object.size","op":"gte","value":64},"decision":"execute","action":{"type":"lustre.hsm.archive","params":{"archiveId":1}}}]},
     "execution":{"budget":{"run":{"maxOperations":10,"maxSubmitAttempts":10,"maxObjectLogicalBytes":"1GiB"}}},

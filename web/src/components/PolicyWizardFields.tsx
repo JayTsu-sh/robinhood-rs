@@ -150,7 +150,9 @@ function BasicFields({ filesystems, filesystemNames }: {
         <Col xs={24} lg={8}>
           <Form.Item name="filesystem" label="Lustre 文件系统" required getValueProps={selectValue}>
             <Select allowClear placeholder="选择文件系统"
-              options={eligible.map(({ id }) => ({ value: id, label: filesystemNames[id] || id }))} virtual={false} />
+              options={eligible.map(({ id }) => ({
+                value: id, label: filesystemNames[id] || id, 'data-testid': `filesystem-option-${id}`,
+              }))} virtual={false} />
           </Form.Item>
         </Col>
         <Col xs={24} sm={12} lg={8}>

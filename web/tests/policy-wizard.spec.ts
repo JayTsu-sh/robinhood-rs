@@ -1,8 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { filesystemDisplayNames, type ResourceRegistration } from '../src/services/resourceManagement';
 import type { Capacity, FilesystemResource } from '../src/services/tiering';
 import { drawerTitle, pageTitle } from './page-title';
 import { installMockEventSource } from './resource-events';
+import { selectFilesystem } from './select-filesystem';
 
 // 列表页与详情抽屉订阅 /api/policies/events：静态服务没有该端点，统一用可控桩替代。
 test.beforeEach(async ({ page }) => { await installMockEventSource(page); });
@@ -497,7 +497,8 @@ test('wizard uses filesystem names, hides pool timestamps, restricts time compar
 
   await page.goto('/console/#/policies/new');
   await page.getByLabel('策略名称').fill('fs-name-policy');
-  await select(page, 'Lustre 文件系统', '生产集群 / lustre');
+  await selectFilesystem(page, 'lab-a');
+  await expect(page.locator('.ant-select-selection-item').filter({ hasText: '生产集群 / lustre' })).toBeVisible();
 
   // 源池下拉项仅展示可用容量，不展示观测/创建时间。
   const sourceControl = page.getByLabel('源池').and(page.getByRole('combobox'));
@@ -658,15 +659,9 @@ test('the compiled wizard previews and saves a real enabled revision, with exact
     await expect(result.locator('.ant-statistic-content').first()).toHaveText(String(expected));
   }
 
-  const [filesystems, management] = await Promise.all([
-    request.get('/api/filesystems').then((res) => res.json() as Promise<FilesystemResource[]>),
-    request.get('/api/filesystems/management').then((res) => res.ok() ? res.json() as Promise<{ resources: ResourceRegistration[] }> : undefined),
-  ]);
-  const filesystemLabel = filesystemDisplayNames(filesystems, management?.resources)[filesystem!] || filesystem!;
-
   await page.goto('/console/#/policies/new');
   await page.getByLabel('策略名称').fill(name);
-  await select(page, 'Lustre 文件系统', filesystemLabel);
+  await selectFilesystem(page, filesystem!);
   await select(page, '源池', 'hot');
   await select(page, '目标池', 'cold');
   await next();

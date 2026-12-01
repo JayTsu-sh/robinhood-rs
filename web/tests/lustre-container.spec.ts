@@ -58,7 +58,7 @@ test('creates and manages a real Lustre mount through the GUI', { tag: '@daemon'
   const poolTable = page.getByRole('region', { name: '存储池容量' });
   await expect(poolTable.getByRole('cell', { name: 'cold', exact: true })).toBeVisible();
   await page.getByRole('tab', { name: '挂载信息' }).click();
-  await expect(page.getByText(mountSource!, { exact: true })).toBeVisible();
+  await expect(detail.getByRole('tabpanel', { name: '挂载信息' }).getByText(mountSource!, { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('managed-mount.png'), fullPage: true });
 });
 
