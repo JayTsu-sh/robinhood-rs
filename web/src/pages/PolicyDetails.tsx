@@ -35,7 +35,7 @@ function Details({ row, historical, refresh }: { row: PolicyRevision; historical
   const pair = policyPoolPair(definition);
   const [params, setParams] = useSearchParams();
   const selectedTab = params.get('tab');
-  const tab = selectedTab === 'configuration' || selectedTab === 'history' ? selectedTab : 'overview';
+  const tab = selectedTab === 'history' ? 'history' : 'overview';
   const [downloading, setDownloading] = useState(false);
   const [exportError, setExportError] = useState<string>();
   const exportRequest = useRef<AbortController | null>(null);
@@ -86,31 +86,30 @@ function Details({ row, historical, refresh }: { row: PolicyRevision; historical
         {
           key: 'overview', label: '策略概览',
           children: (
-            <Flex vertical>
-            {!historical && <PolicyRunStatistics id={id} />}
-            <Card>
-              <Descriptions column={{ xs: 1, md: 2 }} items={[
-                { key: 'name', label: '策略名称', children: metadata.name },
-                { key: 'id', label: '策略 ID', children: id },
-                { key: 'description', label: '描述', children: metadata.description || '—' },
-                { key: 'filesystem', label: '文件系统', children: <Link to={filesystemDetailsPath(spec.target.filesystem)}>{spec.target.filesystem}</Link> },
-                { key: 'pools', label: '源池 → 目标池', children: pair && `${pair.sourcePool} → ${pair.targetPool}` },
-                { key: 'root', label: '起始目录', children: spec.target.directoryScope?.root ?? '未限定目录' },
-                { key: 'excluded', label: '排除子目录', children: spec.target.directoryScope?.excludedSubtrees?.join('、') || '无' },
-                { key: 'interval', label: '启动方式', children: spec.trigger.type === 'manual'
-                  ? '仅手动触发' : spec.trigger.interval ?? '—' },
-                ...(!historical ? [{
-                  key: 'next', label: '下次调度', children: executionTime(row.nextRun),
-                }] : []),
-                ...(!historical ? [{
-                  key: 'run', label: '当前或最近运行',
-                  children: <Flex vertical gap={8} align="start">
-                    <LatestRunLink run={row.latestRun} />
-                    <Button type="link" style={{ padding: 0 }} onClick={() => openTab('history')}>查看执行历史</Button>
-                  </Flex>,
-                }] : []),
-              ]} />
-            </Card>
+            <Flex vertical gap={12}>
+              {!historical && <PolicyRunStatistics id={id} />}
+              <Card>
+                <Descriptions column={{ xs: 1, md: 2 }} items={[
+                  { key: 'name', label: '策略名称', children: metadata.name },
+                  { key: 'id', label: '策略 ID', children: id },
+                  { key: 'description', label: '描述', children: metadata.description || '—' },
+                  { key: 'filesystem', label: '文件系统', children: <Link to={filesystemDetailsPath(spec.target.filesystem)}>{spec.target.filesystem}</Link> },
+                  { key: 'pools', label: '源池 → 目标池', children: pair && `${pair.sourcePool} → ${pair.targetPool}` },
+                  ...(!historical ? [{
+                    key: 'next', label: '下次调度', children: executionTime(row.nextRun),
+                  }] : []),
+                  ...(!historical ? [{
+                    key: 'run', label: '当前或最近运行',
+                    children: <Flex vertical gap={8} align="start">
+                      <LatestRunLink run={row.latestRun} />
+                      <Button type="link" style={{ padding: 0 }} onClick={() => openTab('history')}>查看执行历史</Button>
+                    </Flex>,
+                  }] : []),
+                ]} />
+              </Card>
+              {decoded && <PolicyConfiguration values={decoded.values} settings={decoded.settings} omitBasics />}
+              <PolicyBindings bindings={row.resourceBindings} />
+              <PolicyJson id={id} revision={revision} />
             </Flex>
           ),
         },
@@ -120,16 +119,6 @@ function Details({ row, historical, refresh }: { row: PolicyRevision; historical
             <Link to={runHistoryPath(id)}>在执行记录中查看</Link>
             <RunHistoryTable policyId={id} />
           </Flex>,
-        },
-        {
-          key: 'configuration', label: '策略配置',
-          children: (
-            <Flex vertical gap={12}>
-              {decoded && <PolicyConfiguration values={decoded.values} settings={decoded.settings} />}
-              <PolicyBindings bindings={row.resourceBindings} />
-              <PolicyJson id={id} revision={revision} />
-            </Flex>
-          ),
         },
       ]} />
     </Flex>

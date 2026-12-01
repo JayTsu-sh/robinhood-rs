@@ -218,7 +218,11 @@ test('step 5, preview, and policy details omit governance bindings while keeping
   expect(savedSpec).not.toHaveProperty('governance');
   expect(savedSpec?.execution).not.toHaveProperty('profileRef');
 
-  await page.getByRole('tab', { name: '策略配置' }).click();
+  await expect(page.getByRole('tab', { name: '策略配置' })).toHaveCount(0);
+  await expect(page.getByText('基本与目标')).toHaveCount(0);
+  for (const label of ['起始目录', '排除子目录', '启动方式']) {
+    await expect(page.getByText(label, { exact: true })).toHaveCount(1);
+  }
   for (const removed of ['执行配置', '授权策略', '审批策略', '逐次运行审批']) {
     await expect(page.getByText(removed)).toHaveCount(0);
   }
@@ -324,7 +328,6 @@ test('the compiled wizard previews and saves a real disabled revision, with exac
   const savedPreview = await (await request.post(`${path}/preview`)).json();
   expect(savedPreview).toMatchObject({ revision: 1, candidateCount: 1, estimatedBytes: 100 });
   await page.reload();
-  await page.getByRole('tab', { name: '策略配置' }).click();
   await expect(page.locator('pre')).toContainText('迁移候选');
   await page.getByRole('link', { name: '编辑策略' }).click();
   await page.getByLabel('描述').fill('浏览器尚未保存的修改');
@@ -361,7 +364,6 @@ test('the compiled wizard previews and saves a real disabled revision, with exac
   // This navigation deliberately leaves the reloaded, unmodified editor.
   await page.goto(`/console/#/policies/${readOnly.id}/revisions/1`);
   await expect(page.getByText(/此策略超出向导的可编辑范围/)).toBeVisible();
-  await page.getByRole('tab', { name: '策略配置' }).click();
   await expect(page.locator('pre')).toContainText('9007199254740993');
   const downloadEvent = page.waitForEvent('download');
   await page.getByRole('button', { name: '导出策略 JSON' }).click();

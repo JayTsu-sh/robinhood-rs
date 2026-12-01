@@ -13,11 +13,11 @@ function conditions(group: ConditionGroup, empty: string) {
   }).join(group.join === 'all' ? ' AND ' : ' OR ');
 }
 
-export function PolicyConfiguration({ values, settings, confirmed = 5 }: {
-  values: WizardValues; settings: PolicySettings; confirmed?: number;
+export function PolicyConfiguration({ values, settings, confirmed = 5, omitBasics = false }: {
+  values: WizardValues; settings: PolicySettings; confirmed?: number; omitBasics?: boolean;
 }) {
   const { name, description, filesystem, sourcePool, targetPool } = values;
-  const open = [
+  const sections = [
     [
       ['策略名称', name], ['描述', description || '—'], ['文件系统', filesystem],
       ['源池 → 目标池', `${sourcePool} → ${targetPool}`],
@@ -53,14 +53,14 @@ export function PolicyConfiguration({ values, settings, confirmed = 5 }: {
       ...(values.pauseErrorRate ? [['错误率暂停', `${values.pauseErrorRate}% 且失败至少 ${values.pauseMinFailures} 次`]] : []),
       ['执行模式', settings.mode === 'enforced' ? '实际执行' : '仅预览'],
     ],
-  ].slice(0, confirmed);
+  ].map((items, index) => ({ step: steps[index], items })).slice(0, confirmed).slice(omitBasics ? 1 : 0);
 
-  if (!open.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚无已确认配置" />;
+  if (!sections.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚无已确认配置" />;
   return (
     <Flex vertical gap={12}>
-      {open.map((section, index) => (
-        <Card key={steps[index].id} size="small" title={steps[index].title}>
-          <Descriptions size="small" column={1} items={section.map(([label, value]) => ({
+      {sections.map(({ step, items }) => (
+        <Card key={step.id} size="small" title={step.title}>
+          <Descriptions size="small" column={1} items={items.map(([label, value]) => ({
             key: label, label, children: <span className="console-mono">{value}</span>,
           }))} />
         </Card>
