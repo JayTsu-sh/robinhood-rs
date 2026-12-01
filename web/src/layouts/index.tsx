@@ -1,72 +1,108 @@
 import { Link, Outlet, useLocation } from '@umijs/max';
-import { ConfigProvider, Layout, Menu } from 'antd';
+import type { ProLayoutProps } from '@ant-design/pro-components';
+import { ProLayout } from '@ant-design/pro-components';
+import type { ThemeConfig } from 'antd';
+import { ConfigProvider, Grid } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import { useEffect } from 'react';
+import { NAV_SECTIONS } from '../navigation';
+import '../styles/tokens.css';
+import '../styles/page.css';
 import './layout.css';
 
-const navigation = [
-  {
-    key: 'storage', title: '存储资源',
-    items: [{ key: '/resources', title: 'Lustre 集群' }],
-  },
-  {
-    key: 'tiering', title: '数据分层',
-    items: [{ key: '/policies', title: '分层策略' }, { key: '/runs', title: '执行记录' }],
-  },
-];
+const FONT_FAMILY =
+  "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji'";
 
-const pages = navigation.flatMap(({ title: section, items }) => items.map((item) => ({ ...item, section })));
+/** 侧栏菜单只表达导航分组，真实页面路由仍由 config.ts 的 ROUTES 承担。 */
+const menuRoute: ProLayoutProps['route'] = {
+  path: '/',
+  children: NAV_SECTIONS.map((section) => ({
+    path: `/${section.key}`,
+    name: section.title,
+    children: section.items.map((item) => ({ path: item.key, name: item.title })),
+  })),
+};
+
+const theme: ThemeConfig = {
+  token: {
+    colorPrimary: '#2A68BF',
+    colorLink: '#2A68BF',
+    colorInfo: '#2A68BF',
+    colorWarning: '#F2AF00',
+    colorError: '#CE1126',
+    colorSuccess: '#869C4D',
+    borderRadius: 6,
+    colorText: 'rgba(0, 0, 0, 0.85)',
+    colorTextHeading: 'rgba(0, 0, 0, 0.85)',
+    fontSize: 14,
+    fontFamily: FONT_FAMILY,
+  },
+  components: {
+    Menu: {
+      itemSelectedColor: '#2A68BF',
+    },
+  },
+};
 
 export default function ConsoleLayout() {
   const { pathname } = useLocation();
-  const page = pages.find(({ key }) => pathname === key || pathname.startsWith(`${key}/`));
-  useEffect(() => { document.documentElement.lang = 'zh-CN'; }, []);
+  const screens = Grid.useBreakpoint();
+  // ProLayout 在移动端只认 menuHeaderRender 作为顶栏品牌，桌面端仍由 headerTitleRender 输出。
+  const isMobile = !screens.md;
+  const brand = (
+    <Link to="/policies" className="console-brand" aria-label="Robinhood">
+      <span aria-hidden="true">Robinhood</span>
+    </Link>
+  );
+
+  useEffect(() => {
+    document.documentElement.lang = 'zh-CN';
+  }, []);
+
   return (
-    <ConfigProvider
-      locale={zhCN}
-      button={{ autoInsertSpace: false }}
-      theme={{ token: { colorPrimary: '#2563eb', borderRadius: 8 } }}
-    >
-      <Layout className="console">
-        <Layout.Sider
-          className="console-sidebar"
-          width={224}
-          theme="dark"
-        >
-          <Link to="/policies" className="console-brand" aria-label="Robinhood">
-            <span className="console-brand-name" aria-hidden="true">Robinhood</span>
+    <ConfigProvider locale={zhCN} button={{ autoInsertSpace: false }} theme={theme}>
+      <ProLayout
+        className="console-shell"
+        layout="mix"
+        navTheme="light"
+        splitMenus={false}
+        fixedHeader={false}
+        fixSiderbar
+        contentWidth="Fluid"
+        siderWidth={215}
+        breadcrumbRender={false}
+        footerRender={false}
+        colorPrimary="#2A68BF"
+        token={{
+          header: {
+            colorBgHeader: '#001529',
+            colorHeaderTitle: '#ffffff',
+            colorTextRightActionsItem: '#ffffff',
+            heightLayoutHeader: 64,
+          },
+        }}
+        route={menuRoute}
+        location={{ pathname }}
+        actionsRender={() => []}
+        headerTitleRender={() => brand}
+        menuHeaderRender={isMobile ? () => brand : undefined}
+        menuRender={(_props, dom) => <nav aria-label="控制台导航">{dom}</nav>}
+        menuItemRender={(item, dom) => (
+          <Link
+            to={item.path ?? '/'}
+            onClick={() => {
+              // 移动端侧栏由 ProLayout 渲染成 Drawer，自定义 Link 需转调 item.onClick
+              //（内部 onCollapse(true)）才会随导航收起；桌面端不转调，侧栏展开/收起行为不变。
+              if (isMobile) item.onClick();
+            }}
+            aria-current={pathname === item.path ? 'page' : undefined}
+          >
+            {dom}
           </Link>
-          <nav aria-label="控制台导航">
-            <Menu
-              theme="dark"
-              mode="inline"
-              selectedKeys={page ? [page.key] : []}
-              items={navigation.map(({ key, title, items }) => ({
-                key,
-                type: 'group' as const,
-                label: title,
-                children: items.map(({ key: path, title: label }) => ({
-                  key: path,
-                  label: <Link to={path} aria-current={pathname === path ? 'page' : undefined}>{label}</Link>,
-                })),
-              }))}
-            />
-          </nav>
-        </Layout.Sider>
-        <Layout className="console-workspace">
-          <Layout.Header className="console-header">
-            {page && <><span>{page.section}</span><span aria-hidden="true">/</span><strong>{page.title}</strong></>}
-          </Layout.Header>
-          <Layout.Content className="console-content">
-            <nav className="console-mobile-nav" aria-label="控制台导航">
-              {pages.map(({ key, title }) => (
-                <Link key={key} to={key} aria-current={page?.key === key ? 'page' : undefined}>{title}</Link>
-              ))}
-            </nav>
-            <Outlet />
-          </Layout.Content>
-        </Layout>
-      </Layout>
+        )}
+      >
+        <Outlet />
+      </ProLayout>
     </ConfigProvider>
   );
 }

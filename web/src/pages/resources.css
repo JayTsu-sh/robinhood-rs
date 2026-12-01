@@ -1,102 +1,128 @@
+/*
+ * Lustre 文件系统页样式。
+ *
+ * 白卡、表卡与筛选卡契约在 styles/page.css（随外壳加载），
+ * 这里只保留本页独有的指标卡、表格内元素与标签规则。
+ */
 .lustre-resources {
   --lustre-muted: #64758b;
-  --lustre-line: #e0e7ef;
+  --lustre-line: #f0f0f0;
+
+  /* 包裹层要接住内容区高度再传给 .rbh-page：否则 min-height:100% 失去参照，
+     白底只铺到内容高度，下方露出外壳的灰色底。 */
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 100%;
 }
 
-.lustre-resources .console-title h1 {
-  margin-bottom: 5px;
-  font-size: 26px;
+.lustre-resources > .rbh-page {
+  flex: 1 1 auto;
 }
 
-.lustre-resources .console-title .ant-btn {
-  height: 38px;
-  padding-inline: 14px;
-  border-radius: 6px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
+/* ---------------- 3 个指标项：LISA 内联统计条（按钮语义，颜色走设计令牌） ---------------- */
+/*
+ * 视觉对齐 LISA 任务列表页头统计：无卡片/边框/圆角，数字 20px 在上、
+ * 标签 14px 在下，每项左侧 1px 竖线，整块底部一条分隔线。
+ * 布局与 .rbh-stat-inline 一致：一行 8 个等分槽位，1200 以下 4 列、768 以下 2 列。
+ * 这仍是可点击的筛选按钮，故保留 hover/active/focus-visible 反馈与各自的语义色。
+ */
 .lustre-metrics {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  margin: 22px 0;
-  line-height: 1.6;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  align-items: flex-start;
+  /* 与 .rbh-page-content 的 gap 叠加后保留 16px 段后间距（LISA 列表口径）。 */
+  margin: 0 0 16px;
+  padding: 0 0 24px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+}
+
+@media (max-width: 1199.98px) {
+  .lustre-metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767.98px) {
+  .lustre-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .lustre-metric {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
-  padding: 17px 19px;
-  border: 1px solid var(--lustre-line);
-  border-top: 3px solid var(--lustre-metric-accent);
-  border-radius: 10px;
-  background: #fff;
+  padding: 0 0 0 10px;
+  border: 0;
+  border-left: 1px solid var(--lustre-line);
+  border-radius: 0;
+  background: transparent;
   text-align: start;
   font: inherit;
   cursor: pointer;
+  /* 数字统一主色；语义色只用于图标与左竖线强调，避免三套数字色。 */
+  --lustre-metric-text: var(--rbh-color-primary);
 }
 
-.lustre-metric-blue { --lustre-metric-accent: #215db8; }
-.lustre-metric-green { --lustre-metric-accent: #16764f; }
-.lustre-metric-amber { --lustre-metric-accent: #87580b; }
+/* 变体色只负责 accent：左竖线 / 悬停强调；数字色统一走 --lustre-metric-text。 */
+.lustre-metric-blue {
+  --lustre-metric-accent: var(--rbh-color-primary);
+}
 
-.lustre-metric-label {
-  display: block;
-  color: var(--lustre-muted);
-  font-weight: 600;
+.lustre-metric-green {
+  --lustre-metric-accent: var(--rbh-color-success);
+}
+
+.lustre-metric-amber {
+  --lustre-metric-accent: var(--rbh-color-warning);
 }
 
 .lustre-metric-value {
   display: block;
-  margin-top: 5px;
-  color: var(--lustre-metric-accent);
-  font-size: 13px;
+  padding-bottom: 8px;
+  color: var(--rbh-color-primary);
+  font-size: 14px;
+  line-height: 18px;
 }
 
 .lustre-metric-value strong {
-  font-size: 28px;
-  line-height: 1.35;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 18px;
 }
 
-.lustre-metric:hover {
-  border-color: var(--lustre-metric-accent);
+.lustre-metric-label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: rgba(0, 0, 0, 0.65);
+  font-size: 14px;
+  line-height: 22px;
 }
 
-.lustre-metric:focus-visible {
-  outline: 2px solid #215db8;
-  outline-offset: 3px;
+.lustre-metric:hover,
+.lustre-metric-active {
+  border-left-color: var(--lustre-metric-accent);
 }
 
 .lustre-metric-active {
-  border-color: var(--lustre-metric-accent);
-  box-shadow: 0 0 0 1px var(--lustre-metric-accent);
+  box-shadow: inset 1px 0 0 var(--lustre-metric-accent);
 }
 
-.lustre-resources .console-table {
-  border-radius: 10px;
-  box-shadow: 0 2px 5px #22354f06;
+.lustre-metric:focus-visible {
+  outline: 2px solid var(--rbh-color-primary);
+  outline-offset: 2px;
 }
 
-.lustre-resources .ant-table-thead > tr > th,
-.lustre-resources .ant-table-tbody > tr > td {
-  padding: 14px 15px;
-  border-bottom-color: var(--lustre-line);
+/* 表头里的「清除筛选」：无按钮内边距 */
+.lustre-filter-clear.ant-btn {
+  height: 22px;
+  padding: 0;
 }
 
-.lustre-resources .ant-table-thead > tr > th {
-  color: #5d6d82;
-  background: #f5f7fa;
-  font-size: 12px;
-}
-
-.lustre-resources .ant-table-thead > tr > th::before {
-  display: none;
-}
-
-.lustre-resources .ant-table-tbody > tr > td.ant-table-cell-row-hover {
-  background: #f8fbff;
-}
-
+/* ---------------- 表格内元素 ---------------- */
 .lustre-resources .ant-table-cell .ant-tag {
   display: inline-flex;
   align-items: center;
@@ -137,7 +163,7 @@
 
 .lustre-cell-note,
 .lustre-resources .console-status-reason .ant-typography {
-  color: #64758b;
+  color: var(--lustre-muted);
   font-size: 11px;
 }
 
@@ -151,7 +177,7 @@ div.lustre-cell-note {
 
 .lustre-resources .lustre-table-link,
 .lustre-resources .lustre-table-button:not(.lustre-removal-button) {
-  color: #215db8;
+  color: var(--rbh-color-primary);
   font-weight: 600;
 }
 
@@ -185,50 +211,8 @@ div.lustre-cell-note {
   padding-left: 18px;
 }
 
-.lustre-row-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-}
-
-.lustre-empty {
-  padding: 28px 12px;
-  color: var(--lustre-muted);
-}
-
-.lustre-table-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.lustre-table-title {
-  margin: 0;
-  color: #263a52;
-  font-size: 16px;
-  font-weight: 600;
-}
-
-@media (max-width: 1100px) {
-  .lustre-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 767px) {
-  .lustre-metrics {
-    gap: 9px;
-    margin: 16px 0;
-  }
-
-  .lustre-metric {
-    padding: 12px;
-  }
-
-  .lustre-metric-value strong {
-    font-size: 24px;
-  }
-}
+/* ---------------- 窄屏 ---------------- */
+/*
+ * 指标条保持单行三等分（LISA 同样不换行），数字已是 20px、标签允许折行，
+ * 因此不需要断点规则；表格横向滚动由 antd 在容器内承担。
+ */

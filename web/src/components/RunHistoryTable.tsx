@@ -1,26 +1,50 @@
+import { RedoOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
-import { Link, useSearchParams } from '@umijs/max';
-import { Button, Empty, Flex, Input, Select, Typography } from 'antd';
+import { Link, useNavigate, useSearchParams } from '@umijs/max';
+import { Button, Card, Flex, Input, Typography } from 'antd';
 import { useCallback, useMemo, useState } from 'react';
 import CursorResults from '@/components/CursorResults';
+import NoData from '@/components/Display/NoData';
 import { ExecutionStatus, executionElapsed, executionMode, executionTime, executionTrigger, logicalBytes, runStateOptions } from '@/components/ExecutionStatus';
 import { executionFilters, listRuns, runDetailsPath, type RunFilters, type RunHistory } from '@/services/executions';
 import { policyDetailsPath } from '@/services/policies';
 
-const columns: ProColumns<RunHistory>[] = [
-  { title: '运行 ID', width: 100, render: (_, row) => <Link to={runDetailsPath(row.idExact)}>#{row.idExact}</Link> },
+/** 列筛选由服务端执行：把选中的状态/模式写回 URL，游标分页随之回到第 1 页。 */
+type ColumnFilters = {
+  state?: string;
+  activationMode?: string;
+  onFilter: (key: 'state' | 'activationMode', value?: string) => void;
+};
+
+const columns = (detailQuery: string, active: ColumnFilters): ProColumns<RunHistory>[] => [
+  { title: '运行 ID', width: 100, render: (_, row) => (
+    <Link to={`${runDetailsPath(row.idExact)}${detailQuery ? `?${detailQuery}` : ''}`}>#{row.idExact}</Link>
+  ) },
   { title: '执行时的策略', width: 260, render: (_, row) => (
     <Link to={policyDetailsPath(row.policyIdExact, row.revisionExact)}>
       {row.policyName ?? `策略 #${row.policyIdExact}`} · 修订 {row.revisionExact}
     </Link>
   ) },
-  { title: '触发 / 模式', width: 140, render: (_, row) => (
-    <Flex vertical gap={4}>
-      <span>{executionTrigger(row)}</span>
-      <Typography.Text type="secondary">{executionMode(row.activationMode)}</Typography.Text>
-    </Flex>
-  ) },
-  { title: '调度状态', width: 150, render: (_, row) => <ExecutionStatus state={row.state} /> },
+  {
+    title: '触发 / 模式', key: 'activationMode', width: 140,
+    filters: [{ text: '仅评估', value: 'preview' }, { text: '正式执行', value: 'enforced' }],
+    filteredValue: active.activationMode ? [active.activationMode] : null,
+    // 本地不再删行：过滤条件交给后端，避免与游标分页的数据集不一致。
+    onFilter: () => true,
+    render: (_, row) => (
+      <Flex vertical gap={4}>
+        <span>{executionTrigger(row)}</span>
+        <Typography.Text type="secondary">{executionMode(row.activationMode)}</Typography.Text>
+      </Flex>
+    ),
+  },
+  {
+    title: '调度状态', key: 'state', width: 150,
+    filters: runStateOptions.map(({ value, label }) => ({ text: label, value })),
+    filteredValue: active.state ? [active.state] : null,
+    onFilter: () => true,
+    render: (_, row) => <ExecutionStatus state={row.state} />,
+  },
   { title: '开始 / 派发结束', width: 200, render: (_, row) => (
     <Flex vertical gap={4}>
       <span>{executionTime(row.startedAt)}</span>
@@ -44,56 +68,64 @@ const columns: ProColumns<RunHistory>[] = [
 ];
 
 function RunFilterForm({
-  filter, policyId, apply,
+  filter, policyId, apply, inline = false, refresh,
 }: {
   filter: RunFilters;
   policyId?: string;
   apply: (filter: RunFilters) => void;
+  /** 列表页：字段与查询/重置同排，去掉卡片内的纵向堆叠 */
+  inline?: boolean;
+  /** 列表页刷新入口：放在「查询」右侧，统计与列表一起刷新并回第 1 页。 */
+  refresh?: () => void;
 }) {
   const [values, setValues] = useState(filter);
   const hasFilter = (input: RunFilters) => Boolean(input.runId || input.state || input.activationMode || input.policyName ||
     (policyId === undefined && input.policyId));
   return (
-    <form className="console-controls" onSubmit={(event) => {
+    <form className={inline ? 'rbh-filter-form rbh-filter-inline' : 'rbh-filter-form'} onSubmit={(event) => {
       event.preventDefault();
       apply(values);
     }}>
-      {!policyId && <>
-        <label>
-          <Flex vertical gap={4}>策略 ID<Input value={values.policyId ?? ''} inputMode="numeric"
-            pattern="[1-9][0-9]*" maxLength={20} onChange={(event) => setValues({ ...values, policyId: event.target.value })} /></Flex>
-        </label>
-        <label>
-          <Flex vertical gap={4}>执行时的策略名称<Input value={values.policyName ?? ''} maxLength={255}
-            onChange={(event) => setValues({ ...values, policyName: event.target.value })} /></Flex>
-        </label>
-      </>}
-      <label>
-        <Flex vertical gap={4}>运行 ID<Input value={values.runId ?? ''} inputMode="numeric"
-          pattern="[1-9][0-9]*" maxLength={20} onChange={(event) => setValues({ ...values, runId: event.target.value })} /></Flex>
-      </label>
-      <Flex vertical gap={4} className="console-execution-filter">
-        <span>调度状态</span>
-        <Select aria-label="调度状态" placeholder="全部调度状态" allowClear virtual={false}
-          options={runStateOptions} value={values.state} onChange={(state) => setValues({ ...values, state })} />
-      </Flex>
-      <Flex vertical gap={4} className="console-execution-filter">
-        <span>执行模式</span>
-        <Select aria-label="执行模式" placeholder="全部执行模式" allowClear virtual={false}
-          options={[{ value: 'preview', label: '仅评估' }, { value: 'enforced', label: '正式执行' }]}
-          value={values.activationMode} onChange={(activationMode) => setValues({ ...values, activationMode })} />
-      </Flex>
-      <Flex gap={8} align="center" style={{ alignSelf: 'end' }}>
+      <div className="rbh-filter-grid">
+        {!policyId && <>
+          <label className="rbh-filter-item">策略 ID<Input value={values.policyId ?? ''} inputMode="numeric"
+            pattern="[1-9][0-9]*" maxLength={20} onChange={(event) => setValues({ ...values, policyId: event.target.value })} /></label>
+          <label className="rbh-filter-item">执行时的策略名称<Input value={values.policyName ?? ''} maxLength={255}
+            onChange={(event) => setValues({ ...values, policyName: event.target.value })} /></label>
+        </>}
+        <label className="rbh-filter-item">运行 ID<Input value={values.runId ?? ''} inputMode="numeric"
+          pattern="[1-9][0-9]*" maxLength={20} onChange={(event) => setValues({ ...values, runId: event.target.value })} /></label>
+      </div>
+      <div className="rbh-filter-actions">
         <Button type="primary" htmlType="submit">查询</Button>
+        {refresh && (
+          <Button
+            className="rbh-table-refresh"
+            aria-label="刷新"
+            icon={<RedoOutlined aria-hidden />}
+            onClick={refresh}
+          />
+        )}
         <Button disabled={!hasFilter(filter) && !hasFilter(values)}
           onClick={() => { setValues({}); apply({}); }}>重置筛选</Button>
-      </Flex>
+      </div>
     </form>
   );
 }
 
-export default function RunHistoryTable({ policyId, refreshKey }: { policyId?: string; refreshKey?: number }) {
+export default function RunHistoryTable({ policyId, variant = 'card', refreshKey, resetKey, refresh }: {
+  policyId?: string;
+  /** card：详情页沿用卡片外壳；plain：列表页去卡片，筛选条与刷新同排 */
+  variant?: 'card' | 'plain';
+  /** 当前页补偿刷新信号：重读当前游标页，保留游标栈与页码（详情变更、关闭抽屉）。 */
+  refreshKey?: number;
+  /** 显式查询/工具栏刷新信号：清空游标栈回到第 1 页；card 变体不接受该信号。 */
+  resetKey?: number;
+  /** 列表页刷新入口：由 /runs 注入，渲染在「查询」右侧。 */
+  refresh?: () => void;
+}) {
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const [sequence, setSequence] = useState(0);
   const policy = policyId ?? params.get('policyId');
   const policyName = policyId === undefined ? params.get('policyName') : null;
@@ -106,6 +138,21 @@ export default function RunHistoryTable({ policyId, refreshKey }: { policyId?: s
   }), [policy, policyName, runId, state, activationMode]);
   const load = useCallback((cursor: string | undefined, signal: AbortSignal) => listRuns(filter, cursor, signal), [filter]);
   const filterKey = JSON.stringify(filter);
+  // 运行详情的链接带上当前列表筛选，关闭抽屉回到 /runs 后列表保持同一筛选（如 policyId）。
+  const detailQuery = useMemo(() => {
+    const next = new URLSearchParams();
+    if (policy) next.set('policyId', policy);
+    if (policyName) next.set('policyName', policyName);
+    if (runId) next.set('runId', runId);
+    if (state) next.set('runState', state);
+    if (activationMode) next.set('activationMode', activationMode);
+    return next.toString();
+  }, [policy, policyName, runId, state, activationMode]);
+  const tableColumns = columns(detailQuery, {
+    state: filter.state,
+    activationMode: filter.activationMode,
+    onFilter: (key, value) => apply({ ...filter, [key]: value }),
+  });
 
   function apply(values: RunFilters) {
     setParams(executionFilters(params, {
@@ -116,15 +163,51 @@ export default function RunHistoryTable({ policyId, refreshKey }: { policyId?: s
   }
 
   const activeFilter = filter.policyName || filter.runId || filter.state || filter.activationMode || (filter.policyId && !policyId);
+  const results = (
+    <CursorResults key={`${filterKey}/${sequence}`} load={load}
+      refreshKey={refreshKey} resetKey={variant === 'plain' ? resetKey : undefined}
+      refreshable={variant === 'card'}>
+      {(rows) => <ProTable columns={tableColumns} rowKey="idExact" dataSource={rows} search={false}
+        options={false} toolBarRender={false} pagination={false} scroll={{ x: 1490 }}
+        onChange={(_, tableFilters) => {
+          const nextState = tableFilters.state?.[0] == null ? undefined : String(tableFilters.state[0]);
+          const nextMode = tableFilters.activationMode?.[0] == null ? undefined : String(tableFilters.activationMode[0]);
+          if (nextState !== filter.state) apply({ ...filter, state: nextState });
+          else if (nextMode !== filter.activationMode) apply({ ...filter, activationMode: nextMode });
+        }}
+        onRow={variant === 'plain' ? (row) => ({
+          onClick: (event) => {
+            // 行内链接、按钮、下拉与分页保持各自语义，不触发整行导航。
+            const target = event.target as HTMLElement;
+            if (target.closest('a, button, input, select, textarea, [role="button"], .ant-dropdown-trigger, .ant-select, .ant-pagination')) return;
+            navigate(`${runDetailsPath(row.idExact)}${detailQuery ? `?${detailQuery}` : ''}`);
+          },
+        }) : undefined}
+        locale={{
+          emptyText: <NoData description={activeFilter ? '没有符合筛选条件的运行' : '暂无执行记录'} />,
+        }} />}
+    </CursorResults>
+  );
+
+  if (variant === 'plain') {
+    return (
+      <div className={`rbh-table-panel rbh-runs-table${variant === 'plain' ? ' rbh-runs-table-plain' : ''}`}>
+        <div className="rbh-runs-toolbar">
+          <RunFilterForm key={filterKey} filter={filter} policyId={policyId} apply={apply} inline refresh={refresh} />
+        </div>
+        {results}
+      </div>
+    );
+  }
+
   return (
-    <div className="console-table">
-      <RunFilterForm key={filterKey} filter={filter} policyId={policyId} apply={apply} />
-      <CursorResults key={`${filterKey}/${sequence}`} load={load} refreshable refreshKey={refreshKey}>
-        {(rows) => <ProTable columns={columns} rowKey="idExact" dataSource={rows} search={false}
-          toolBarRender={false} pagination={false} scroll={{ x: 1490 }}
-          locale={{ emptyText: <Empty className="console-empty" image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={activeFilter ? '没有符合筛选条件的运行' : '暂无执行记录'} /> }} />}
-      </CursorResults>
-    </div>
+    <>
+      <Card className="rbh-card" title="筛选条件">
+        <RunFilterForm key={filterKey} filter={filter} policyId={policyId} apply={apply} />
+      </Card>
+      <Card className="rbh-card rbh-table-card rbh-runs-table" title="运行列表">
+        {results}
+      </Card>
+    </>
   );
 }

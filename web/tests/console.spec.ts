@@ -1,34 +1,45 @@
 import { expect, test } from '@playwright/test';
 import type { FilesystemResource } from '../src/services/tiering';
-import { controlPolicyEvents, controlResourceEvents } from './resource-events';
+import { drawerTitle, pageTitle } from './page-title';
+import { controlPolicyEvents, controlResourceEvents, installMockEventSource } from './resource-events';
+
+// 静态服务没有 SSE 端点：统一装桩，避免用例连真实 /api/policies/events（404 + 5s 重连）。
+test.beforeEach(async ({ page }) => { await installMockEventSource(page); });
 
 test('sidebar groups Lustre resources above data tiering without collapsing', async ({ page }) => {
   await page.goto('/console/');
   await expect(page.getByRole('link', { name: 'Robinhood', exact: true })).toBeVisible();
 
   const nav = page.getByRole('navigation', { name: '控制台导航' });
-  const groups = nav.locator('.ant-menu-item-group-title');
-  await expect(groups).toHaveText(['存储资源', '数据分层']);
-  await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeVisible();
+  // 新外壳把两个分组渲染成 SubMenu 标题，旧的分组标题节点不再存在。
+  await expect(nav.locator('.ant-menu-submenu-title')).toHaveText(['存储资源', '数据分层']);
+  await expect(nav.locator('.ant-menu-item-group-title')).toHaveCount(0);
+  // 未展开的 SubMenu 不显示子项，展开后才出现「Lustre 文件系统」。
+  await expect(nav.getByRole('link', { name: 'Lustre 文件系统' })).toBeHidden();
   await expect(nav.getByRole('link', { name: '分层策略' })).toBeVisible();
   await expect(nav.getByRole('link', { name: '执行记录' })).toBeVisible();
-  await groups.first().click();
-  await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeVisible();
-  await nav.getByRole('link', { name: 'Lustre 集群' }).click();
-  await expect(page.getByRole('heading', { name: 'Lustre 集群' })).toBeVisible();
+  const submenu = (name: string) => nav.locator('.ant-menu-submenu-title').filter({ hasText: name });
+  await submenu('存储资源').click();
+  await expect(nav.getByRole('link', { name: 'Lustre 文件系统' })).toBeVisible();
+  await nav.getByRole('link', { name: 'Lustre 文件系统' }).click();
+  await expect(pageTitle(page, 'Lustre 文件系统')).toBeVisible();
 
+  // 移动端：侧栏收进抽屉，先打开抽屉菜单再导航。
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(nav.getByRole('link')).toHaveText(['Lustre 集群', '分层策略', '执行记录']);
-  await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toHaveAttribute('aria-current', 'page');
+  await expect(nav.getByRole('link', { name: 'Lustre 文件系统' })).toBeHidden();
+  await page.locator('.ant-pro-global-header-collapsed-button').click();
+  await expect(nav.getByRole('link', { name: 'Lustre 文件系统' })).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Lustre 文件系统' })).toHaveAttribute('aria-current', 'page');
+  await submenu('数据分层').click();
   await nav.getByRole('link', { name: '分层策略' }).click();
-  await expect(page.getByRole('heading', { name: '分层策略' })).toBeVisible();
+  await expect(pageTitle(page, '分层策略')).toBeVisible();
   await expect(page.getByRole('link', { name: '预览迁移' })).toHaveCount(0);
 });
 
 test('retired migration preview bookmarks return to the policies list', async ({ page }) => {
   await page.goto('/console/#/policies/preview');
   await expect(page).toHaveURL(/#\/policies$/);
-  await expect(page.getByRole('heading', { name: '分层策略', exact: true })).toBeVisible();
+  await expect(pageTitle(page, '分层策略')).toBeVisible();
 });
 
 test('the daemon serves the compiled console and its real read APIs', { tag: '@daemon' }, async ({ page, request }) => {
@@ -57,7 +68,7 @@ test('the daemon serves the compiled console and its real read APIs', { tag: '@d
     };
   }[] = await policyResponse.json();
   await page.goto('/console/');
-  await expect(page.getByRole('heading', { name: '分层策略' })).toBeVisible();
+  await expect(pageTitle(page, '分层策略')).toBeVisible();
   const sample = policies.find(({ definition }) => definition.spec.rules.entries.some(
     (rule) => rule.decision !== 'skip' && rule.action?.type === 'lustre.pool_migrate' &&
       rule.action.params?.sourcePool && rule.action.params?.targetPool,
@@ -68,19 +79,22 @@ test('the daemon serves the compiled console and its real read APIs', { tag: '@d
       'the daemon must report two eligible pools on a Lustre filesystem').toBe(true);
   }
   if (sample) {
-    const { id, revision, definition: { metadata, spec } } = sample;
+    const { id, definition: { metadata, spec } } = sample;
     await page.getByRole('searchbox', { name: '搜索策略' }).fill(metadata.name);
+    await page.getByRole('searchbox', { name: '搜索策略' }).press('Enter');
     const row = page.getByRole('row').filter({ has: page.getByRole('cell', { name: metadata.name, exact: true }) });
     const pair = spec.rules.entries.find((rule) => rule.action?.type === 'lustre.pool_migrate' &&
       rule.action.params?.sourcePool && rule.action.params?.targetPool)?.action?.params;
     await expect(row).toContainText(`${pair?.sourcePool} → ${pair?.targetPool}`);
     await expect(row).toContainText(spec.enabled === false ? '已停用' : '已启用');
     await expect(row.getByRole('cell').nth(1)).toHaveText(String(id));
-    await expect(row.getByRole('cell').nth(2)).toHaveText(String(revision));
+    await expect(row.getByRole('cell').nth(2)).toHaveText(spec.target.filesystem);
   }
-  await page.getByRole('link', { name: 'Lustre 集群' }).click();
+  const nav = page.getByRole('navigation', { name: '控制台导航' });
+  await nav.locator('.ant-menu-submenu-title').filter({ hasText: '存储资源' }).click();
+  await nav.getByRole('link', { name: 'Lustre 文件系统' }).click();
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Lustre 集群' })).toBeVisible();
+  await expect(pageTitle(page, 'Lustre 文件系统')).toBeVisible();
   const detailLink = (id: string) => {
     const query = new URLSearchParams({ filesystem: id });
     return page.getByRole('link', { name: '详情', exact: true }).and(page.locator(`a[href$="?${query}"]`));
@@ -113,8 +127,10 @@ test('the daemon serves the compiled console and its real read APIs', { tag: '@d
     }
     await page.getByRole('tab', { name: '挂载信息' }).click();
     await page.reload();
-    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
-    await expect(page.getByText(mounted.mount?.source ?? '未取得', { exact: true })).toBeVisible();
+    const drawer = drawerTitle(page, name);
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByRole('tab', { name: '挂载信息' })).toHaveAttribute('aria-selected', 'true');
+    await expect(drawer.getByText(mounted.mount?.source ?? '未取得', { exact: true })).toBeVisible();
   }
 });
 
@@ -125,9 +141,14 @@ test('policies show saved values and distinguish empty, filtered, and failed req
     canCreateMount: false, resources: [], availableMounts: [],
   } }));
   let status = 200;
+  let runId = 501;
   let revision = 7;
   let retired = false;
   let active = true;
+  await page.route('**/api/runs/summary', (route) => route.fulfill({ json: {
+    total: 0, queued: 0, running: 0, paused: 0, ended: 0,
+    exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
+  } }));
   await page.route('**/api/policies?configuredOnly=true&includeLatestRun=true', (route) =>
     route.fulfill({
       status,
@@ -137,7 +158,7 @@ test('policies show saved values and distinguish empty, filtered, and failed req
           revision,
           idExact: '42',
           revisionExact: String(revision),
-          latestRun: { id: '501', revision: '6', state: active ? 'running' : 'finished', startedAt: '2026-11-28T06:15:00Z' },
+          latestRun: { id: String(runId), revision: '6', state: active ? 'running' : 'finished', startedAt: '2026-11-28T06:15:00Z' },
           definition: {
             metadata: { name: '按访问时间降温' },
             spec: {
@@ -170,9 +191,35 @@ test('policies show saved values and distinguish empty, filtered, and failed req
     }),
   );
   await page.goto('/console/#/policies');
+  // 任务 38：操作列前移到名称列右侧第二列，与名称列一起 fixed left 冻结。
+  await expect(page.getByRole('columnheader')).toHaveText([
+    '策略名称', '操作', '策略 ID', '文件系统', '源池 → 目标池', '启用状态', '当前或最近运行',
+  ]);
+  const policyFixedHeaders = page.locator('.ant-table-thead .ant-table-cell-fix-left');
+  await expect(policyFixedHeaders).toHaveCount(2);
+  await expect(policyFixedHeaders.nth(0)).toHaveText('策略名称');
+  await expect(policyFixedHeaders.nth(1)).toHaveText('操作');
+  // 任务 37：页标题 / 统计 / toolbar / 表格左边缘落在同一条 16px 基线。
+  const [titleBox, statBox, toolbarBox, tableBox] = await Promise.all([
+    page.locator('.ant-page-header-heading-title').boundingBox(),
+    page.locator('.rbh-stat-inline').boundingBox(),
+    page.locator('.rbh-policies-panel .ant-pro-table-list-toolbar-container').boundingBox(),
+    page.locator('.rbh-policies-panel .ant-table').first().boundingBox(),
+  ]);
+  for (const box of [titleBox, statBox, toolbarBox, tableBox]) expect(box).not.toBeNull();
+  expect(statBox!.x).toBe(titleBox!.x);
+  expect(toolbarBox!.x).toBe(titleBox!.x);
+  expect(tableBox!.x).toBe(titleBox!.x);
+  await expect(page.getByRole('combobox', { name: '全部状态' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '重置筛选' })).toHaveCount(0);
+  const header = page.locator('.ant-page-header');
+  await expect(header.getByRole('link', { name: '预览迁移' })).toHaveCount(0);
+  await expect(header.getByRole('link', { name: '新建策略' })).toHaveCount(0);
+  await expect(header.getByRole('button', { name: '刷新' })).toHaveCount(0);
+  const create = page.getByRole('link', { name: '新建策略' });
+  await expect(create).toHaveAttribute('href', '#/policies/new');
   const row = page.getByRole('row').filter({ hasText: '按访问时间降温' });
   await expect(row).toContainText('42');
-  await expect(row).toContainText('7');
   await expect(row).toContainText('lab-a');
   await expect(row).toContainText('hot → cold');
   await expect(row).toContainText('已停用');
@@ -180,25 +227,122 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await expect(row.getByRole('link', { name: '#501' })).toHaveAttribute('href', '#/runs/501');
   const deleteButton = row.getByRole('button', { name: '删除策略' });
   await expect(deleteButton).toBeDisabled();
+  // Minor 11：禁用态删除按钮用 Tooltip 说明原因，避免只有 disabled 没有解释。
+  await page.locator('.rbh-disabled-action').hover();
+  await expect(page.locator('.ant-tooltip:visible'))
+    .toContainText('策略存在派发中/待核对运行，结束后可删除');
+  await page.mouse.move(0, 0);
+  await expect(page.locator('.ant-tooltip:visible')).toHaveCount(0);
   await expect(page.getByText('原生归档')).toHaveCount(0);
+
+  // 查询两态：输入先留在草稿，回车或「查询」才生效。
+  const search = page.getByRole('searchbox', { name: '搜索策略' });
+  await search.fill('无匹配');
+  await expect(row).toBeVisible();
+  await search.press('Enter');
+  await expect(page.getByText('没有符合筛选条件的策略')).toBeVisible();
+  await search.fill('');
+  await page.getByRole('button', { name: '查询' }).click();
+  await expect(row).toBeVisible();
+
   const runState = page.getByRole('combobox', { name: '当前或最近运行状态' });
   await runState.press('ArrowDown');
   const options = page.locator(`[id="${await runState.getAttribute('aria-controls')}"]`);
   await options.getByRole('option', { name: '未执行' }).click();
+  await expect(row).toBeVisible();
+  await page.getByRole('button', { name: '查询' }).click();
   await expect(page.getByText('没有符合筛选条件的策略')).toBeVisible();
-  await page.getByRole('button', { name: '重置筛选' }).click();
-  await page.getByRole('searchbox', { name: '搜索策略' }).fill('无匹配');
-  await expect(page.getByText('没有符合筛选条件的策略')).toBeVisible();
-  await page.getByRole('button', { name: '重置筛选' }).click();
+  await runState.press('ArrowDown');
+  await page.locator(`[id="${await runState.getAttribute('aria-controls')}"]`)
+    .getByRole('option', { name: '全部运行状态' }).click();
+  await page.getByRole('button', { name: '查询' }).click();
+  await expect(row).toBeVisible();
+
+  // 工具栏顺序：运行状态 → 搜索 → 查询；刷新按钮已随上游删除，刷新改由 SSE 驱动。
+  const [stateBox, searchBox, queryBox] = await Promise.all([
+    runState.boundingBox(), search.boundingBox(),
+    page.getByRole('button', { name: '查询', exact: true }).boundingBox(),
+  ]);
+  for (const box of [stateBox, searchBox, queryBox]) expect(box).not.toBeNull();
+  expect(stateBox!.x).toBeLessThan(searchBox!.x);
+  expect(searchBox!.x).toBeLessThan(queryBox!.x);
   await expect(page.getByRole('button', { name: '刷新', exact: true })).toHaveCount(0);
-  // A transition committed between the initial REST snapshot and the initial SSE open
-  // must be picked up when the EventSource opens.
+
+  // 刷新改由 SSE 驱动：运行通知到达后列表静默更新，且不回第 1 页。
+  runId = 502;
+  await sendPolicyEvent('run', '42');
+  await expect(row.getByRole('link', { name: '#502' })).toBeVisible();
+
+  // 策略详情：状态标签上移标题行，操作行上方不再重复「修订 7 / 已停用」两枚 chip。
+  await page.route((url) => url.pathname === '/api/policies/42', (route) => route.fulfill({ json: {
+    id: 42, revision: 7, idExact: '42', revisionExact: '7',
+    definition: {
+      metadata: { name: '按访问时间降温' },
+      spec: {
+        enabled: false,
+        target: { filesystem: 'lab-a' },
+        trigger: { type: 'manual' },
+        rules: { entries: [] },
+      },
+    },
+  } }));
+  await row.getByRole('link', { name: '按访问时间降温' }).click();
+  const policyDetail = drawerTitle(page, '按访问时间降温');
+  await expect(policyDetail).toBeVisible();
+  const policyHeader = policyDetail.locator('.rbh-drawer-detail-header');
+  const policyTitleLine = policyHeader.locator('.rbh-drawer-detail-title-line');
+  await expect(policyTitleLine.locator('.rbh-drawer-detail-title')).toHaveText('按访问时间降温');
+  await expect(policyTitleLine.locator('.rbh-drawer-detail-status')).toContainText('已停用');
+  await expect(policyHeader.locator('.rbh-drawer-detail-subtitle')).toHaveText('策略 #42 · 修订 7');
+  // 任务 38：详情头部只有关闭按钮，没有任何操作按钮或链接；顶部 banner 区块已删除。
+  await expect(policyHeader.getByRole('button')).toHaveCount(1);
+  await expect(policyHeader.getByRole('button', { name: '关闭抽屉' })).toBeVisible();
+  await expect(policyHeader.getByRole('link')).toHaveCount(0);
+  await expect(policyDetail.locator('.rbh-policy-detail-banner')).toHaveCount(0);
+  await expect(policyDetail.locator('.rbh-drawer-detail-actions').getByRole('button')).toHaveCount(1);
+  // 编辑/修订/运行/导出都在「策略概览」内容顶部：几何上位于页签栏之下。
+  const policyActions = policyDetail.locator('.rbh-policy-detail-actions');
+  await expect(policyActions.getByRole('button', { name: '导出策略 JSON' })).toBeVisible();
+  const [actionsBox, tabsBox] = await Promise.all([
+    policyActions.boundingBox(),
+    policyDetail.getByRole('tablist').boundingBox(),
+  ]);
+  expect(actionsBox).not.toBeNull();
+  expect(tabsBox).not.toBeNull();
+  expect(actionsBox!.y).toBeGreaterThan(tabsBox!.y);
+  // 任务 37：详情内容浅灰底 + 整块单白卡；最外内容距抽屉边界约 32px。
+  const policyContent = policyDetail.locator('.rbh-drawer-detail-content');
+  await expect(policyDetail.locator('.rbh-drawer-detail-body'))
+    .toHaveCSS('background-color', 'rgb(247, 247, 247)');
+  await expect(policyContent).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(policyContent).toHaveCSS('margin-left', '16px');
+  await expect(policyContent).toHaveCSS('padding-left', '16px');
+  // 分区不再各自成卡：卡片透明无边框，只保留标题下的 1px 分隔线。
+  const policySection = policyContent.locator('.ant-card.rbh-card').first();
+  await expect(policySection).toHaveCSS('border-top-width', '0px');
+  await expect(policySection.locator('.ant-card-head')).toHaveCSS('border-bottom-width', '1px');
+  const [policyDrawerBox, policySectionTitleBox] = await Promise.all([
+    policyDetail.boundingBox(),
+    policySection.locator('.ant-card-head-title').first().boundingBox(),
+  ]);
+  expect(policyDrawerBox).not.toBeNull();
+  expect(policySectionTitleBox).not.toBeNull();
+  expect(Math.abs(policySectionTitleBox!.x - policyDrawerBox!.x - 32)).toBeLessThanOrEqual(2);
+  await policyDetail.getByRole('button', { name: '关闭抽屉' }).click();
+  await expect(policyDetail).toHaveCount(0);
+  await expect(row).toBeVisible();
+
+  // 策略在别处被改写：修订号前进到 9（删除必须带最新的 If-Match）。
+  // 列表没有「当前修订」列，改用最新运行 ID 观察每次 SSE 刷新确实落地。
   revision = 8;
+  runId = 503;
+  // REST 快照与 SSE 建连之间的提交不能丢：首帧 open 也要触发一次合并刷新。
   await sendPolicyEvent('open');
-  await expect(row).toContainText('8');
+  await expect(row.getByRole('link', { name: '#503' })).toBeVisible();
   revision = 9;
+  runId = 504;
   await sendPolicyEvent('policy', '42');
-  await expect(row).toContainText('9');
+  await expect(row.getByRole('link', { name: '#504' })).toBeVisible();
   status = 503;
   await sendPolicyEvent('policy', '42');
   await expect(page.getByRole('alert')).toContainText('数据库不可用');
@@ -233,6 +377,147 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   pendingOperation = false;
   await submitWithToken();
   await expect(page.getByText('暂无分层策略')).toBeVisible();
+});
+
+test('policy queries return to the first page and the toolbar wraps without overflow at 390px', async ({ page }) => {
+  await page.route('**/api/filesystems', (route) => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems/management', (route) => route.fulfill({ json: {
+    canCreateMount: false, resources: [], availableMounts: [],
+  } }));
+  await page.route('**/api/runs/summary', (route) => route.fulfill({ json: {
+    total: 0, queued: 0, running: 0, paused: 0, ended: 0,
+    exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
+  } }));
+  await page.route('**/api/policies?configuredOnly=true&includeLatestRun=true', (route) =>
+    route.fulfill({ json: Array.from({ length: 12 }, (_, index) => ({
+      id: 100 + index,
+      revision: 1,
+      idExact: String(100 + index),
+      revisionExact: '1',
+      ...(index % 2 === 0 ? {} : { latestRun: {
+        id: String(900 + index), revision: '1', state: 'finished', startedAt: '2026-11-28T06:15:00Z',
+      } }),
+      definition: {
+        metadata: { name: `策略 ${String(index + 1).padStart(2, '0')}` },
+        spec: {
+          target: { filesystem: 'lab-a' },
+          rules: { entries: [{ decision: 'execute', action: {
+            type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold' },
+          } }] },
+        },
+      },
+    })) }),
+  );
+  await page.goto('/console/#/policies');
+  await expect(page.getByRole('row').filter({ hasText: '策略 01' })).toBeVisible();
+  await page.locator('.ant-pagination-item-2').click();
+  await expect(page.locator('.ant-pagination-item-active')).toHaveText('2');
+  await expect(page.getByRole('row').filter({ hasText: '策略 12' })).toBeVisible();
+  await page.getByRole('searchbox', { name: '搜索策略' }).fill('策略');
+  await page.getByRole('button', { name: '查询' }).click();
+  await expect(page.locator('.ant-pagination-item-active')).toHaveText('1');
+  await expect(page.getByRole('row').filter({ hasText: '策略 01' })).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: '策略 12' })).toHaveCount(0);
+
+  await page.setViewportSize({ width: 390, height: 850 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  const tools = page.locator('.rbh-policies-tools');
+  expect(await tools.evaluate((el) => getComputedStyle(el).flexWrap)).toBe('wrap');
+  expect(await tools.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+});
+
+test('the enabled status column filters policies and switches to the draft table', async ({ page }) => {
+  await page.route('**/api/filesystems', (route) => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems/management', (route) => route.fulfill({ json: {
+    canCreateMount: false, resources: [], availableMounts: [],
+  } }));
+  await page.route('**/api/runs/summary', (route) => route.fulfill({ json: {
+    total: 0, queued: 0, running: 0, paused: 0, ended: 0,
+    exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
+  } }));
+  await page.route('**/api/policies?configuredOnly=true&includeLatestRun=true', (route) =>
+    route.fulfill({ json: [
+      {
+        id: 11, revision: 1, idExact: '11', revisionExact: '1',
+        definition: {
+          metadata: { name: '夜间降温' },
+          spec: {
+            enabled: true,
+            target: { filesystem: 'lab-a' },
+            rules: { entries: [{ decision: 'execute', action: {
+              type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold' },
+            } }] },
+          },
+        },
+      },
+      {
+        id: 12, revision: 1, idExact: '12', revisionExact: '1',
+        definition: {
+          metadata: { name: '归档旧数据' },
+          spec: {
+            enabled: false,
+            target: { filesystem: 'lab-b' },
+            rules: { entries: [{ decision: 'execute', action: {
+              type: 'lustre.pool_migrate', params: { sourcePool: 'warm', targetPool: 'cold' },
+            } }] },
+          },
+        },
+      },
+    ] }),
+  );
+  // 本地草稿来自 localStorage；选「草稿」时草稿表要展示它。
+  await page.addInitScript(() => {
+    localStorage.setItem('rbh.console.policy-draft.v1.new', JSON.stringify({
+      version: 1,
+      values: {
+        name: '本地草稿策略', filesystem: 'lab-a', sourcePool: 'hot', targetPool: 'cold',
+        rules: [], include: { clauses: [] }, exclude: { clauses: [] }, excludedSubtrees: [],
+      },
+      settings: {}, savedAt: 1,
+    }));
+  });
+  await page.goto('/console/#/policies');
+  const enabledRow = page.getByRole('row').filter({ hasText: '夜间降温' });
+  const disabledRow = page.getByRole('row').filter({ hasText: '归档旧数据' });
+  const draftRow = page.getByRole('row').filter({ hasText: '本地草稿策略' });
+  await expect(enabledRow).toBeVisible();
+  await expect(disabledRow).toBeVisible();
+  await expect(draftRow).toBeVisible();
+
+  const statusHeader = page.getByRole('columnheader', { name: '启用状态' });
+  const openFilter = async () => {
+    await statusHeader.locator('.ant-table-filter-trigger').click();
+    return page.locator('.ant-table-filter-dropdown:visible');
+  };
+
+  // 选「已停用」：只剩停用策略、草稿表隐藏；URL 与工具栏标签回显筛选来源。
+  let dropdown = await openFilter();
+  await dropdown.getByText('已停用', { exact: true }).click();
+  await dropdown.getByRole('button', { name: /确\s*定/ }).click();
+  await expect(page).toHaveURL(/enabled=disabled/);
+  await expect(disabledRow).toBeVisible();
+  await expect(enabledRow).toHaveCount(0);
+  await expect(draftRow).toHaveCount(0);
+  await expect(statusHeader.locator('.ant-table-filter-trigger.active')).toHaveCount(1);
+  await expect(page.locator('.rbh-policies-leading').getByText('已停用', { exact: true })).toBeVisible();
+
+  // 选「草稿」：策略表给空态提示，草稿表照常展示本地草稿。
+  dropdown = await openFilter();
+  await dropdown.getByText('草稿', { exact: true }).click();
+  await dropdown.getByRole('button', { name: /确\s*定/ }).click();
+  await expect(page).toHaveURL(/enabled=draft/);
+  await expect(page.getByText('没有符合筛选条件的策略')).toBeVisible();
+  await expect(draftRow).toBeVisible();
+
+  // 重置列筛选：清空 URL 参数并恢复全量。
+  dropdown = await openFilter();
+  await dropdown.getByRole('button', { name: /重\s*置/ }).click();
+  await dropdown.getByRole('button', { name: /确\s*定/ }).click();
+  await expect(page).not.toHaveURL(/enabled=/);
+  await expect(enabledRow).toBeVisible();
+  await expect(disabledRow).toBeVisible();
+  await expect(draftRow).toBeVisible();
+  await expect(statusHeader.locator('.ant-table-filter-trigger.active')).toHaveCount(0);
 });
 
 test('Lustre resource list shows separate cluster and filesystem columns, pool counts and pool failures', async ({ page }) => {
@@ -278,26 +563,74 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
     }],
   }));
   await page.goto('/console/#/resources');
-  await expect(page.getByText('管理已接入的 Lustre 集群、文件系统和存储池。')).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Lustre 文件系统' })).toBeVisible();
+  await expect(page.getByText('管理已接入的 Lustre 文件系统、文件系统和存储池。')).toHaveCount(0);
+  await expect(pageTitle(page, 'Lustre 文件系统')).toBeVisible();
+  // LISA 列表：表格上方不再放小节标题，toolbar 只保留创建与刷新。
+  await expect(page.getByRole('heading', { name: '文件系统列表' })).toHaveCount(0);
+  await expect(page.locator('.rbh-table-panel .ant-pro-table-list-toolbar').getByRole('heading')).toHaveCount(0);
   await expect(page.getByRole('columnheader')).toHaveText([
-    '文件系统', '集群名称', '挂载路径', '挂载状态', '健康状态',
-    '总容量 / 使用率', '存储池数', '操作',
+    '文件系统', '操作', '集群名称', '挂载路径', '挂载状态', '健康状态',
+    '容量使用', '存储池数',
   ]);
+  // 任务 38：名称（文件系统）与操作两列一起冻结在左侧。
+  const resourceFixedHeaders = page.locator('.ant-table-thead .ant-table-cell-fix-left');
+  await expect(resourceFixedHeaders).toHaveCount(2);
+  await expect(resourceFixedHeaders.nth(0)).toHaveText('文件系统');
+  await expect(resourceFixedHeaders.nth(1)).toHaveText('操作');
   const metrics = page.locator('.lustre-metrics');
-  await expect(metrics.locator('.lustre-metric-label')).toHaveText(['正常集群', '异常集群', '未归属文件系统']);
-  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0 个集群', '1 个集群', '0 个文件系统']);
-  await page.getByRole('button', { name: '筛选正常集群' }).click();
-  await expect(page.getByText('没有符合筛选条件的文件系统')).toBeVisible();
-  await page.getByRole('button', { name: '筛选正常集群' }).click();
+  // 集群统计暂隐藏（showClusterStats=false）：只渲染文件系统归属一项。
+  await expect(metrics.locator('.lustre-metric-label')).toHaveText(['未归属文件系统']);
+  await expect(metrics.locator('.lustre-metric')).toHaveCount(1);
+  await expect(metrics.getByText('正常集群')).toHaveCount(0);
+  await expect(metrics.getByText('异常集群')).toHaveCount(0);
+  // 8 槽位栅格：每项占 1/8、左对齐，项内保留竖线；数字统一主色，语义色只用于图标。
+  await expect(metrics).toHaveCSS('display', 'grid');
+  await expect(metrics).toHaveCSS('margin-bottom', '16px');
+  await expect(metrics).toHaveCSS('padding-bottom', '24px');
+  const columns = await metrics.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' '));
+  expect(columns).toHaveLength(8);
+  const metric = metrics.locator('.lustre-metric').first();
+  await expect(metric).toHaveCSS('padding-left', '10px');
+  await expect(metric).toHaveCSS('border-left-width', '1px');
+  const slotWidth = await metric.evaluate((el) => el.getBoundingClientRect().width);
+  expect(Math.abs(slotWidth - parseFloat(columns[0]))).toBeLessThan(1);
+  const metricNumber = metrics.locator('.lustre-metric-value strong').first();
+  await expect(metricNumber).toHaveCSS('color', 'rgb(42, 104, 191)');
+  await expect(metricNumber).toHaveCSS('font-size', '20px');
+  await expect(metricNumber).toHaveCSS('font-weight', '700');
+  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0']);
   await expect(page.getByText('本机 Lustre Client · 当前节点', { exact: true })).toHaveCount(0);
+  // 任务 37：统计条 / toolbar / 表格左边缘与页标题同一条 16px 基线。
+  const [resourceTitleBox, resourceStatsBox, resourceToolbarBox, resourceTableBox] = await Promise.all([
+    page.locator('.ant-page-header-heading-title').boundingBox(),
+    metrics.boundingBox(),
+    page.locator('.rbh-table-panel .ant-pro-table-list-toolbar-container').boundingBox(),
+    page.locator('.rbh-table-panel .ant-table').first().boundingBox(),
+  ]);
+  for (const box of [resourceTitleBox, resourceStatsBox, resourceToolbarBox, resourceTableBox]) {
+    expect(box).not.toBeNull();
+  }
+  expect(resourceStatsBox!.x).toBe(resourceTitleBox!.x);
+  expect(resourceToolbarBox!.x).toBe(resourceTitleBox!.x);
+  expect(resourceTableBox!.x).toBe(resourceTitleBox!.x);
   const row = page.getByRole('row').filter({ hasText: '测试集群' });
   const cells = row.getByRole('cell');
   await expect(cells.nth(0)).toHaveText('lab');
-  await expect(cells.nth(1)).toHaveText('测试集群');
-  await expect(cells.nth(2)).toHaveText('/mnt/lab');
-  await expect(cells.nth(4).getByText('异常', { exact: true })).toBeVisible();
-  await expect(row.getByRole('link', { name: '详情' })).toHaveAttribute('href', '#/resources/detail?filesystem=lab-a');
+  await expect(cells.nth(2)).toHaveText('测试集群');
+  await expect(cells.nth(3)).toHaveText('/mnt/lab');
+  await expect(cells.nth(5).getByText('异常', { exact: true })).toBeVisible();
+  // 操作列：主操作「详情」+ 单个竖排三点；触发器无边框/背景，次级操作在菜单里。
+  const actionsCell = cells.nth(1);
+  await expect(actionsCell.getByRole('link', { name: '详情' })).toHaveAttribute('href', '#/resources/detail?filesystem=lab-a');
+  const moreButton = actionsCell.getByRole('button', { name: '更多操作' });
+  await expect(moreButton).toHaveCount(1);
+  await expect(moreButton).toHaveCSS('border-top-width', '0px');
+  await expect(moreButton).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await moreButton.click();
+  const actionMenu = page.locator('.ant-dropdown:visible');
+  await expect(actionMenu.getByText('编辑名称', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(actionMenu).toBeHidden();
   const pools = row.getByRole('button', { name: '查看 4 个存储池' });
   await pools.click();
   await expect(page.getByText('cold', { exact: true })).toBeVisible();
@@ -311,19 +644,19 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   readOnly = true;
   observedAt -= 301;
   await send('snapshot', 'lab-a');
-  await expect(cells.nth(3)).toHaveText('已挂载');
-  await expect(cells.nth(4).getByText('异常', { exact: true })).toBeVisible();
-  await expect(cells.nth(4)).toContainText('挂载为只读');
-  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0 个集群', '1 个集群', '0 个文件系统']);
+  await expect(cells.nth(4)).toHaveText('已挂载');
+  await expect(cells.nth(5).getByText('异常', { exact: true })).toBeVisible();
+  await expect(cells.nth(5)).toContainText('挂载为只读');
+  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0']);
 
   mountMissing = true;
   await send('snapshot', 'lab-a');
   await expect(row).toContainText('未挂载');
-  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0 个集群', '1 个集群', '0 个文件系统']);
+  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0']);
   await expect(cells.nth(0)).toHaveText('lab');
-  await expect(cells.nth(1)).toHaveText('测试集群');
-  await expect(cells.nth(5)).toContainText('—');
-  await expect(cells.nth(6)).toHaveText('—');
+  await expect(cells.nth(2)).toHaveText('测试集群');
+  await expect(cells.nth(6)).toContainText('--');
+  await expect(cells.nth(7)).toHaveText('—');
   await expect(row.getByRole('button', { name: '存储池异常' })).toHaveCount(0);
   await expect(row).toContainText('配置路径未挂载 Lustre');
   await row.getByRole('button', { name: '挂载异常' }).press('Enter');
@@ -332,23 +665,18 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   managementFails = true;
   await send('management', '*');
   await expect(page.getByRole('alert')).toContainText('无法读取注册信息');
-  await expect(cells.nth(1)).toContainText('测试集群');
+  await expect(cells.nth(2)).toContainText('测试集群');
   await expect(page.getByRole('button', { name: '添加文件系统' })).toHaveCount(0);
   managementFails = false;
   externalMount = true;
   mountMissing = false;
   await send('disconnect');
   await expect(page.getByText('/mnt/external', { exact: true })).toBeVisible({ timeout: 8_000 });
-  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0 个集群', '1 个集群', '1 个文件系统']);
+  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['1']);
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(collections).toEqual([]);
 
-  await page.getByRole('button', { name: '筛选异常集群' }).click();
-  await expect(page.getByRole('button', { name: '筛选异常集群' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('.lustre-metric-active')).toContainText('异常集群');
-  await expect(page.getByRole('button', { name: '筛选正常集群' })).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.getByRole('row').filter({ hasText: '测试集群' })).toBeVisible();
-  await expect(page.getByText('/mnt/external', { exact: true })).toHaveCount(0);
+  // 集群统计已隐藏：直接从「全部」验证文件系统归属筛选。
   await page.getByRole('button', { name: '筛选未归属文件系统' }).click();
   await expect(page.getByText('/mnt/external', { exact: true })).toBeVisible();
   await expect(page.getByRole('row').filter({ hasText: '测试集群' })).toHaveCount(0);
@@ -364,7 +692,44 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   await expect(row.getByRole('button', { name: '文件系统异常' })).toBeVisible();
   await row.getByRole('button', { name: '文件系统异常' }).click();
   await expect(page.getByRole('tooltip').getByText('采集任务失败', { exact: true })).toBeVisible();
-  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0 个集群', '1 个集群', '1 个文件系统']);
+  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['1']);
+});
+
+test('hosts the add action in the table toolbar and keeps statistics compact at 390px', async ({ page }) => {
+  await controlResourceEvents(page);
+  await page.route('**/api/filesystems/management', (route) => route.fulfill({ json: {
+    canCreateMount: true, availableMounts: [], resources: [],
+  } }));
+  await page.route('**/api/filesystems', (route) => route.fulfill({ json: [] }));
+  await page.setViewportSize({ width: 390, height: 850 });
+  await page.goto('/console/#/resources');
+  await expect(pageTitle(page, 'Lustre 文件系统')).toBeVisible();
+
+  const metrics = page.locator('.lustre-metrics');
+  await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0']);
+  await expect(metrics).toHaveCSS('display', 'grid');
+  expect(await metrics.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  const panel = page.locator('.rbh-table-panel');
+  const toolbar = panel.locator('.ant-pro-table-list-toolbar');
+  const add = toolbar.getByRole('button', { name: '添加文件系统' });
+  const refresh = toolbar.getByRole('button', { name: '刷新' });
+  await expect(add).toBeVisible();
+  await expect(refresh).toBeVisible();
+  // 表格上方没有标题：toolbar 左组只有创建入口，右组是刷新。
+  await expect(toolbar.getByRole('heading')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '文件系统列表' })).toHaveCount(0);
+  // 页头不再保留同名按钮：整页只有一个入口。
+  await expect(page.getByRole('button', { name: '添加文件系统' })).toHaveCount(1);
+  expect(await add.evaluate((el) => Boolean(el.closest('.ant-pro-table-list-toolbar-title')))).toBe(true);
+  const [addBox, refreshBox] = await Promise.all([add.boundingBox(), refresh.boundingBox()]);
+  expect(addBox).not.toBeNull();
+  expect(refreshBox).not.toBeNull();
+  expect(addBox!.x).toBeLessThan(refreshBox!.x);
+  expect(await refresh.evaluate((el) => Boolean(el.closest('.ant-pro-table-list-toolbar-right')))).toBe(true);
+  // 任务 34/布局基线：toolbar 与表格间距统一 16px。
+  await expect(panel.locator('.ant-pro-table-list-toolbar-container')).toHaveCSS('padding-bottom', '16px');
 });
 
 test('policy overview statistics and run history coalesce repeated SSE notifications without starving delayed requests', async ({ page }) => {
@@ -408,7 +773,8 @@ test('policy overview statistics and run history coalesce repeated SSE notificat
     body: JSON.stringify(definition),
   }));
   await page.route(/\/api\/runs\/summary(?:\?|$)/, async (route) => {
-    summaryRequests += 1;
+    // 列表页也会请求未带 policyId 的全局统计；这里只统计抽屉自己的运行统计。
+    if (new URL(route.request().url()).searchParams.get('policyId') === '42') summaryRequests += 1;
     await delay(250);
     return route.fulfill({
       json: {
@@ -444,7 +810,9 @@ test('policy overview statistics and run history coalesce repeated SSE notificat
     await sendPolicyEvent('run', '42');
     await delay(80);
   }
-  await expect(page.locator('.ant-statistic-content-value').first()).toHaveText('5', { timeout: 5_000 });
+  // 列表页在抽屉之下同样渲染统计条，断言必须限定到抽屉内，避免命中列表的数值。
+  await expect(drawerTitle(page, 'sse-coalesce').locator('.ant-statistic-content-value').first())
+    .toHaveText('5', { timeout: 5_000 });
   expect(summaryRequests).toBeLessThanOrEqual(4);
 
   await page.getByRole('tab', { name: '执行历史' }).click();

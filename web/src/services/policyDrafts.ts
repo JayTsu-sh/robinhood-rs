@@ -13,6 +13,16 @@ export interface PolicyDraft {
 
 const prefix = 'rbh.console.policy-draft.v1.';
 
+/**
+ * 草稿落盘变化的同页通知：常驻的列表页据此重读 localStorage。
+ * `storage` 事件只在其他标签页触发，同一页面内收不到，不能用于同页同步。
+ */
+export const policyDraftsChangedEvent = 'rbh:policy-drafts-changed';
+
+function notifyPolicyDraftsChanged() {
+  window.dispatchEvent(new CustomEvent(policyDraftsChangedEvent));
+}
+
 function draftKey(id?: SavedRevision['id'], slot?: string) {
   const base = String(id ?? 'new');
   return `${prefix}${base}${slot ? `.${slot}` : ''}`;
@@ -49,12 +59,15 @@ export function readPolicyDraft(id?: SavedRevision['id'], slot?: string): Policy
 
 export function savePolicyDraft(draft: PolicyDraft) {
   localStorage.setItem(draftKey(draft.base?.id, draft.slot), JSON.stringify(draft));
+  notifyPolicyDraftsChanged();
 }
 
 export function removePolicyDraft(draft: PolicyDraft) {
   const key = draftKey(draft.base?.id, draft.slot);
   // Preserve a draft saved by another tab since this form was opened.
-  if (localStorage.getItem(key) === JSON.stringify(draft)) localStorage.removeItem(key);
+  if (localStorage.getItem(key) !== JSON.stringify(draft)) return;
+  localStorage.removeItem(key);
+  notifyPolicyDraftsChanged();
 }
 
 export function draftPath(draft: PolicyDraft) {

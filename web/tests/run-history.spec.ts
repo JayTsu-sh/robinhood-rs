@@ -1,5 +1,20 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
+import { drawerTitle, pageTitle } from './page-title';
+import { installMockEventSource } from './resource-events';
+
+// 列表页与详情抽屉订阅 /api/policies/events：静态服务没有该端点，统一用可控桩替代。
+test.beforeEach(async ({ page }) => { await installMockEventSource(page); });
+
+/** 500ms 稳定窗口：确认没有迟到的重复请求。 */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 500));
+
+/** 两段式计数：先等到达期望值，再用稳定窗口确认没有被后续请求改写。 */
+async function expectSettledCount(read: () => number, expected: number) {
+  await expect.poll(read).toBe(expected);
+  await settle();
+  expect(read()).toBe(expected);
+}
 
 const run = {
   idExact: '9007199254740993', policyIdExact: '42', revisionExact: '3', policyName: '执行时的策略',
@@ -20,14 +35,27 @@ test('execution history opens a pinned run and refreshes operations after dispat
   let reconciled = false;
   let failMetadata = false;
   let runQueries = 0;
+  let summaryQueries = 0;
+  let listQueries = 0;
+  const listRequests: URLSearchParams[] = [];
   const results = () => ({
     matchedCount: 2,
     pendingCount: reconciled ? 0 : 1,
     completedLogicalBytes: reconciled ? file.sizeExact : '0',
     byState: { failed: 1, [reconciled ? 'completed' : 'unknown']: 1 },
   });
+  await page.route('**/api/runs/summary', (route) => {
+    summaryQueries += 1;
+    return route.fulfill({ json: {
+      total: 0, queued: 0, running: 0, paused: 0, ended: 0,
+      exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0,
+      completedLogicalBytes: '0',
+    } });
+  });
   await page.route(/\/api\/runs(?:\?|$)/, (route) => {
+    listQueries += 1;
     const filters = new URL(route.request().url()).searchParams;
+    listRequests.push(filters);
     if (filters.has('beforeId')) {
       expect(filters.get('beforeId')).toBe(run.idExact);
       expect(filters.get('policyName')).toBe('执行时');
@@ -65,46 +93,248 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await page.goto('/console/#/policies');
   await page.getByRole('link', { name: '执行记录', exact: true }).click();
   await page.getByLabel('执行时的策略名称').fill('执行时');
+  const firstPageResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/runs' && url.searchParams.get('policyName') === '执行时';
+  });
   await page.getByRole('button', { name: '查询', exact: true }).click();
+  await firstPageResponse;
+
+  // 下一页 → 上一页：页码与行内容回到第 1 页，每一步只发一次列表请求。
+  const firstPageReads = listQueries;
+  await page.getByRole('button', { name: '下一页' }).click();
+  await expect(page.getByText('第 2 页')).toBeVisible();
+  await expect(page.getByRole('link', { name: '#401', exact: true })).toBeVisible();
+  await expectSettledCount(() => listQueries, firstPageReads + 1);
+
+  const secondPageReads = listQueries;
+  await page.getByRole('button', { name: '上一页' }).click();
+  await expect(page.getByText('第 1 页')).toBeVisible();
+  await expect(page.getByRole('link', { name: `#${run.idExact}`, exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: '#401', exact: true })).toHaveCount(0);
+  // 回退只补一次首页请求（不是重复请求首页）+ 不带 beforeId。
+  await expectSettledCount(() => listQueries, secondPageReads + 1);
+  expect(listRequests.at(-1)?.has('beforeId')).toBe(false);
+
+  // 回到第 2 页，供「页头刷新回第 1 页」的断言使用。
   await page.getByRole('button', { name: '下一页' }).click();
   await expect(page.getByRole('link', { name: '#401', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '上一页' }).click();
+
+  // 页头「刷新」是唯一刷新入口：一次同时取统计与列表，列表回到第 1 页。
+  await expect(page.getByRole('button', { name: '刷新', exact: true })).toHaveCount(1);
+  // 刷新已合并到页头单入口，列表底部不再有第二个「刷新列表」。
+  await expect(page.getByRole('button', { name: '刷新列表' })).toHaveCount(0);
+  const summaryReads = summaryQueries;
+  const listReads = listQueries;
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(page.getByRole('link', { name: `#${run.idExact}`, exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: '#401', exact: true })).toHaveCount(0);
+  await expect(page.getByText('第 1 页')).toBeVisible();
+  await expectSettledCount(() => summaryQueries, summaryReads + 1);
+  await expectSettledCount(() => listQueries, listReads + 1);
+  // 任务 37：页标题 / 统计条 / toolbar / 表格左边缘同一条 16px 基线。
+  const [runsTitleBox, runsStatsBox, runsToolbarBox, runsTableBox] = await Promise.all([
+    page.locator('.ant-page-header-heading-title').boundingBox(),
+    page.locator('.rbh-stat-inline').boundingBox(),
+    page.locator('.rbh-runs-toolbar').boundingBox(),
+    page.locator('.rbh-runs-table .ant-table').first().boundingBox(),
+  ]);
+  for (const box of [runsTitleBox, runsStatsBox, runsToolbarBox, runsTableBox]) expect(box).not.toBeNull();
+  expect(runsStatsBox!.x).toBe(runsTitleBox!.x);
+  expect(runsToolbarBox!.x).toBe(runsTitleBox!.x);
+  expect(runsTableBox!.x).toBe(runsTitleBox!.x);
+
+  const listReadsBeforeOpen = listQueries;
   await page.getByRole('link', { name: `#${run.idExact}`, exact: true }).click();
-  await expect(page.getByRole('heading', { name: `运行 #${run.idExact}` })).toBeVisible();
-  await expect(page.getByText('派发已结束', { exact: true })).toBeVisible();
-  await expect(page.getByText('仍有文件操作待核对')).toBeVisible();
-  await expect(page.getByRole('link', { name: '执行时的策略 · 修订 3' }))
+  // 运行详情不再是整页：列表之上打开 1000 抽屉，URL 落到 /runs/<id> 并保留列表筛选（policyName）。
+  const detail = drawerTitle(page, `运行 #${run.idExact}`);
+  await expect(detail).toBeVisible();
+  // LISA 头部：运行图标 + 唯一标题 + 策略名副标题（fixture 无 startedAt，不拼假时间）。
+  const detailHeader = detail.locator('.rbh-drawer-detail-header');
+  await expect(detailHeader.locator('.rbh-drawer-detail-icon')).toHaveCount(1);
+  await expect(detailHeader.getByRole('heading', { name: `运行 #${run.idExact}`, exact: true })).toHaveCount(1);
+  await expect(detailHeader.locator('.rbh-drawer-detail-title')).toHaveText(`运行 #${run.idExact}`);
+  await expect(detailHeader.locator('.rbh-drawer-detail-subtitle')).toHaveText('执行时的策略');
+  // 任务 38：详情头部只有关闭按钮，没有任何操作按钮或链接；运行控制在「执行总览」内容里。
+  await expect(detailHeader.getByRole('button')).toHaveCount(1);
+  await expect(detailHeader.getByRole('button', { name: '关闭抽屉' })).toBeVisible();
+  await expect(detailHeader.getByRole('link')).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`#/runs/${run.idExact}\\?policyName=`));
+  // 任务 37：运行详情内容浅灰底 + 单白卡；分区标题距抽屉边界约 32px，卡片只留 1px 分隔线。
+  const runContent = detail.locator('.rbh-drawer-detail-content');
+  await expect(detail.locator('.rbh-drawer-detail-body'))
+    .toHaveCSS('background-color', 'rgb(247, 247, 247)');
+  await expect(runContent).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  const runInfoCard = runContent.locator('.ant-card.rbh-card').first();
+  await expect(runInfoCard).toHaveCSS('border-top-width', '0px');
+  await expect(runInfoCard.locator('.ant-card-head')).toHaveCSS('border-bottom-width', '1px');
+  const [runDrawerBox, runSectionTitleBox] = await Promise.all([
+    detail.boundingBox(),
+    runInfoCard.locator('.ant-card-head-title').first().boundingBox(),
+  ]);
+  expect(runDrawerBox).not.toBeNull();
+  expect(runSectionTitleBox).not.toBeNull();
+  expect(Math.abs(runSectionTitleBox!.x - runDrawerBox!.x - 32)).toBeLessThanOrEqual(2);
+  // 列表与详情路由复用同一实例：打开详情不重取列表。
+  await expectSettledCount(() => listQueries, listReadsBeforeOpen);
+  await expect(detail.getByText('派发已结束', { exact: true })).toBeVisible();
+  await expect(detail.getByText('仍有文件操作待核对')).toBeVisible();
+  await expect(detail.getByRole('link', { name: '执行时的策略 · 修订 3' }))
     .toHaveAttribute('href', '#/policies/42/revisions/3');
-  await expect(page.getByText('9,007,199,254,740,993 B')).toBeVisible();
-  await page.getByRole('tab', { name: '逐文件明细' }).click();
-  await page.getByLabel('文件 FID').fill(file.fid);
-  await page.getByRole('button', { name: '查询', exact: true }).click();
-  await expect(page.getByRole('row').filter({ hasText: file.fid })).toContainText('结果未知');
-  await expect(page.getByText('migration_reconcile_pending', { exact: true })).toBeVisible();
+  await expect(detail.getByText('9,007,199,254,740,993 B')).toBeVisible();
+  await detail.getByRole('tab', { name: '逐文件明细' }).click();
+  await expect(page).toHaveURL(new RegExp(`#/runs/${run.idExact}\\?policyName=.*tab=operations`));
+  // 任务 38：逐文件明细表操作列前移到第二列，与 FID 列一起冻结。
+  const operationTable = detail.locator('.console-table .ant-table');
+  await expect(operationTable.getByRole('columnheader')).toHaveText([
+    'FID / 文件系统', '操作', '动作', '操作状态', '派发时路径', '原因', '文件逻辑大小',
+  ]);
+  const operationFixedHeaders = operationTable.locator('.ant-table-thead .ant-table-cell-fix-left');
+  await expect(operationFixedHeaders).toHaveCount(2);
+  await expect(operationFixedHeaders.nth(0)).toContainText('FID / 文件系统');
+  await expect(operationFixedHeaders.nth(1)).toHaveText('操作');
+  await detail.getByLabel('文件 FID').fill(file.fid);
+  await detail.getByRole('button', { name: '查询', exact: true }).click();
+  await expect(detail.getByRole('row').filter({ hasText: file.fid })).toContainText('结果未知');
+  await expect(detail.getByText('migration_reconcile_pending', { exact: true })).toBeVisible();
 
   await page.reload();
-  await expect(page.getByLabel('文件 FID')).toHaveValue(file.fid);
-  await page.getByRole('button', { name: '重置筛选' }).click();
-  await page.getByRole('button', { name: '下一页' }).click();
-  await expect(page.getByRole('row').filter({ hasText: file.fid })).toContainText('结果未知');
+  await expect(detail).toBeVisible();
+  await expect(detail.getByRole('tab', { name: '逐文件明细' })).toHaveAttribute('aria-selected', 'true');
+  await expect(detail.getByLabel('文件 FID')).toHaveValue(file.fid);
+  await detail.getByRole('button', { name: '重置筛选' }).click();
+  await detail.getByRole('button', { name: '下一页' }).click();
+  await expect(detail.getByRole('row').filter({ hasText: file.fid })).toContainText('结果未知');
   const initialReads = runQueries;
   reconciled = true;
   failMetadata = true;
-  await page.getByRole('button', { name: '刷新', exact: true }).click();
-  await expect(page.getByText('刷新运行状态失败')).toBeVisible();
-  await expect(page.getByRole('row').filter({ hasText: file.fid })).toContainText('已完成');
-  await expect(page.getByText('第 2 页')).toBeVisible();
+  // 页头「刷新」是列表页唯一的刷新入口（点在抽屉外会关抽屉）；
+  // 运行自身的刷新由抽屉标题行的「刷新运行」承担，且保持在当前分页。
+  await detail.getByRole('button', { name: '刷新运行' }).click();
+  await expect(detail.getByText('刷新运行状态失败')).toBeVisible();
+  await expect(detail.getByRole('row').filter({ hasText: file.fid })).toContainText('已完成');
+  await expect(detail.getByText('第 2 页')).toBeVisible();
   failMetadata = false;
-  await page.getByRole('button', { name: '刷新', exact: true }).click();
-  await expect(page.getByRole('row').filter({ hasText: file.fid })).toContainText('已完成');
-  await expect(page.getByText('第 2 页')).toBeVisible();
+  await detail.getByRole('button', { name: '刷新运行' }).click();
+  await expect(detail.getByRole('row').filter({ hasText: file.fid })).toContainText('已完成');
+  await expect(detail.getByText('第 2 页')).toBeVisible();
   expect(runQueries).toBeGreaterThan(initialReads);
-  await expect(page.getByText('仍有文件操作待核对')).toHaveCount(0);
-  await page.getByRole('button', { name: '查看证据' }).click();
+  await expect(detail.getByText('仍有文件操作待核对')).toHaveCount(0);
+  await detail.getByRole('button', { name: '查看证据' }).click();
   const details = page.getByRole('dialog', { name: '逐文件证据' });
   await expect(details).toContainText('计划目标池');
   await expect(details).toContainText('实际目标池');
   await expect(details).toContainText('8、9');
+  await details.press('Escape');
+
+  const listReadsBeforeClose = listQueries;
+  await detail.getByRole('button', { name: '关闭抽屉' }).click();
+  await expect(detail).toHaveCount(0);
+  // 关闭只剔除抽屉自己的 query，列表筛选（policyName=执行时）完整保留。
+  await expect(page).toHaveURL(/#\/runs\?policyName=[^&]+$/);
+  // 关闭详情统一补偿一次列表刷新（页头刷新之外不重复），稳定窗口内不得再有迟到请求。
+  await expectSettledCount(() => listQueries, listReadsBeforeClose + 1);
+});
+
+test('clicking a run row opens the detail drawer once and keeps inline links intact', async ({ page }) => {
+  const second = { ...run, idExact: '401', policyIdExact: '43', revisionExact: '1', policyName: '第二条策略' };
+  let detailReads = 0;
+  await page.route('**/api/runs/summary', (route) => route.fulfill({ json: {
+    total: 0, queued: 0, running: 0, paused: 0, ended: 0,
+    exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
+  } }));
+  const listRequests: URLSearchParams[] = [];
+  await page.route(/\/api\/runs(?:\?|$)/, (route) => {
+    listRequests.push(new URL(route.request().url()).searchParams);
+    return route.fulfill({ json: { items: [run, second], nextCursor: null } });
+  });
+  await page.route(`**/api/runs/${run.idExact}`, (route) => {
+    detailReads += 1;
+    return route.fulfill({ json: { ...run, hasPendingOperations: false, operationResults: {
+      matchedCount: 0, pendingCount: 0, completedLogicalBytes: '0', byState: {},
+    } } });
+  });
+  await page.route(`**/api/runs/${run.idExact}/operations/summary`, (route) => route.fulfill({ json: {
+    matchedCount: 0, pendingCount: 0, completedLogicalBytes: '0', byState: {}, byReason: [],
+  } }));
+  await page.route(`**/api/runs/${run.idExact}/operations`, (route) => route.fulfill({ json: { items: [], nextCursor: null } }));
+  // 行内策略链接会离开执行记录页；这里只 mock 404，避免打到真实后端。
+  await page.route('**/api/policies/43/revisions/1', (route) => route.fulfill({ status: 404, json: { error: '未模拟' } }));
+  await page.route('**/api/policies/43', (route) => route.fulfill({ status: 404, json: { error: '未模拟' } }));
+
+  await page.goto('/console/#/runs?policyName=执行时');
+  const panel = page.locator('.rbh-runs-table-plain');
+  const row = (id: string) => panel.getByRole('row').filter({ hasText: `#${id}` });
+  const first = row(run.idExact);
+  await expect(first).toHaveCSS('cursor', 'pointer');
+  await first.hover();
+  await expect(first.getByRole('cell').first()).toHaveCSS('background-color', 'rgb(250, 250, 250)');
+
+  // 统计条：8 槽位栅格（每项占 1/8），语义色只用于图标，数字统一主色。
+  const stats = page.locator('.rbh-stat-inline');
+  await expect(stats).toHaveCSS('display', 'grid');
+  const statColumns = await stats.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' '));
+  expect(statColumns).toHaveLength(8);
+  const statSlot = await stats.locator('.ant-statistic').first().evaluate((el) => el.getBoundingClientRect().width);
+  expect(Math.abs(statSlot - parseFloat(statColumns[0]))).toBeLessThan(1);
+  await expect(stats.locator('.ant-statistic-content').first()).toHaveCSS('color', 'rgb(42, 104, 191)');
+  await expect(stats.locator('.rbh-stat-icon-warning')).toHaveCSS('color', 'rgb(242, 175, 0)');
+  await expect(stats.locator('.rbh-stat-icon-success')).toHaveCSS('color', 'rgb(134, 156, 77)');
+  await expect(stats.locator('.rbh-stat-icon-error')).toHaveCSS('color', 'rgb(206, 17, 38)');
+
+  // 筛选两态改列头：原来的「调度状态 / 执行模式」两个下拉不再渲染；
+  // 刷新入口在「查询」右侧，全页唯一。
+  await expect(page.getByRole('combobox', { name: '调度状态' })).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: '执行模式' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '刷新', exact: true })).toHaveCount(1);
+  const [queryBox, refreshBox] = await Promise.all([
+    page.getByRole('button', { name: '查询', exact: true }).boundingBox(),
+    page.getByRole('button', { name: '刷新', exact: true }).boundingBox(),
+  ]);
+  expect(queryBox).not.toBeNull();
+  expect(refreshBox).not.toBeNull();
+  expect(queryBox!.x).toBeLessThan(refreshBox!.x);
+
+  // 列头「调度状态」筛选写回 URL 并交给服务端过滤（本地 onFilter 不删行）。
+  const filterByHeader = async (column: string, option: string) => {
+    await page.getByRole('columnheader', { name: column }).locator('.ant-table-filter-trigger').click();
+    const dropdown = page.locator('.ant-table-filter-dropdown:visible');
+    await dropdown.getByText(option, { exact: true }).click();
+    await dropdown.getByRole('button', { name: '确定' }).click();
+  };
+  await filterByHeader('调度状态', '派发已结束');
+  await expect(page).toHaveURL(/runState=finished/);
+  await expect.poll(() => listRequests.at(-1)?.get('state')).toBe('finished');
+  // 列头「触发 / 模式」同理：activationMode 写回 URL，与已有 state 并存。
+  await filterByHeader('触发 / 模式', '正式执行');
+  await expect(page).toHaveURL(/activationMode=enforced/);
+  await expect(page).toHaveURL(/runState=finished/);
+  await expect.poll(() => listRequests.at(-1)?.get('activationMode')).toBe('enforced');
+  await expect.poll(() => listRequests.at(-1)?.get('state')).toBe('finished');
+
+  // 点非链接单元格（调度状态列）→ 整行打开 850 抽屉，URL 带 id 并保留列表筛选。
+  await first.getByRole('cell').nth(3).click();
+  const detail = drawerTitle(page, `运行 #${run.idExact}`);
+  await expect(detail).toBeVisible();
+  // LISA 头部：运行图标 + 唯一标题 + 策略名副标题（fixture 无 startedAt，不拼假时间）。
+  const detailHeader = detail.locator('.rbh-drawer-detail-header');
+  await expect(detailHeader.locator('.rbh-drawer-detail-icon')).toHaveCount(1);
+  await expect(detailHeader.getByRole('heading', { name: `运行 #${run.idExact}`, exact: true })).toHaveCount(1);
+  await expect(detailHeader.locator('.rbh-drawer-detail-title')).toHaveText(`运行 #${run.idExact}`);
+  await expect(detailHeader.locator('.rbh-drawer-detail-subtitle')).toHaveText('执行时的策略');
+  await expect.poll(() => detailReads).toBe(1);
+  const target = await page.evaluate(() => window.location.hash);
+  expect(target.startsWith(`#/runs/${run.idExact}?`)).toBe(true);
+  expect(new URLSearchParams(target.split('?')[1]).get('policyName')).toBe('执行时');
+  await expect.poll(() => detailReads).toBe(1);
+
+  await detail.getByRole('button', { name: '关闭抽屉' }).click();
+  await expect(detail).toHaveCount(0);
+
+  // 点行内策略链接：由链接自己的导航生效，整行 handler 不得再补一次运行详情导航。
+  await row('401').getByRole('link', { name: /第二条策略/ }).click();
+  await expect(page).toHaveURL(/#\/policies\/43\/revisions\/1/);
+  expect(detailReads).toBe(1);
 });
 
 test('runs page and active run controls omit operator approval UI while keeping pause, resume, and cancel', async ({ page }) => {
@@ -137,15 +367,18 @@ test('runs page and active run controls omit operator approval UI while keeping 
 
   await page.goto('/console/#/runs');
   await expect(page.getByText('待审批')).toHaveCount(0);
-  await page.getByRole('combobox', { name: '调度状态' }).click();
-  await expect(page.getByRole('option', { name: '待人工审批' })).toHaveCount(0);
+  // LISA 版式把调度状态收进列头筛选：下拉里不得再出现「待人工审批」。
+  await page.getByRole('columnheader', { name: '调度状态' }).locator('.ant-table-filter-trigger').click();
+  await expect(page.locator('.ant-table-filter-dropdown:visible').getByText('待人工审批')).toHaveCount(0);
   await page.keyboard.press('Escape');
 
   await page.getByRole('link', { name: '#501', exact: true }).click();
-  await expect(page.getByText('请求人')).toHaveCount(0);
-  await expect(page.getByText('触发来源')).toBeVisible();
-  await expect(page.getByText('手动提交')).toBeVisible();
-  await expect(page.getByText('本次批准人')).toHaveCount(0);
+  // 列表行和运行详情抽屉同屏都会渲染触发来源，断言限定在抽屉里，避免与列表重名命中。
+  const runDrawer = drawerTitle(page, '运行 #501');
+  await expect(runDrawer.getByText('请求人')).toHaveCount(0);
+  await expect(runDrawer.getByText('触发来源')).toBeVisible();
+  await expect(runDrawer.getByText('手动提交')).toBeVisible();
+  await expect(runDrawer.getByText('本次批准人')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '批准本次运行' })).toHaveCount(0);
   await page.getByRole('button', { name: '暂停', exact: true }).click();
   await page.getByRole('dialog', { name: '暂停' }).getByRole('button', { name: '暂停', exact: true }).click();
@@ -172,20 +405,24 @@ test('the built console reads a recorded run and file evidence from the daemon',
 
   await page.goto(`/console/#/runs?policyId=${record.policyIdExact}`);
   await page.getByRole('link', { name: `#${record.idExact}`, exact: true }).click();
-  const revisionLink = page.getByRole('link', { name: `${record.policyName} · 修订 ${record.revisionExact}` });
+  const detail = drawerTitle(page, `运行 #${record.idExact}`);
+  await expect(detail).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`#/runs/${record.idExact}\\?policyId=${record.policyIdExact}`));
+  const revisionLink = detail.getByRole('link', { name: `${record.policyName} · 修订 ${record.revisionExact}` });
   await expect(revisionLink).toBeVisible();
-  await page.getByRole('tab', { name: '逐文件明细' }).click();
-  await page.getByRole('button', { name: '下一页' }).click();
-  await expect(page.getByText('第 2 页')).toBeVisible();
-  await page.getByLabel('文件 FID').fill('0x200000401:0x66:0x0');
-  await page.getByLabel('原因包含').fill('layout_swap');
-  await page.getByRole('button', { name: '查询', exact: true }).click();
-  await expect(page.getByRole('row').filter({ hasText: '[0x200000401:0x66:0x0]' })).toContainText('失败');
-  await expect(page.getByText('第 1 页')).toBeVisible();
+  await detail.getByRole('tab', { name: '逐文件明细' }).click();
+  await detail.getByRole('button', { name: '下一页' }).click();
+  await expect(detail.getByText('第 2 页')).toBeVisible();
+  await detail.getByLabel('文件 FID').fill('0x200000401:0x66:0x0');
+  await detail.getByLabel('原因包含').fill('layout_swap');
+  await detail.getByRole('button', { name: '查询', exact: true }).click();
+  await expect(detail.getByRole('row').filter({ hasText: '[0x200000401:0x66:0x0]' })).toContainText('失败');
+  await expect(detail.getByText('第 1 页')).toBeVisible();
   await page.reload();
-  await expect(page.getByLabel('原因包含')).toHaveValue('layout_swap');
-  await page.getByRole('button', { name: '重置筛选' }).click();
-  await page.getByRole('row').filter({ hasText: '[0x200000401:0x1:0x0]' })
+  await expect(detail).toBeVisible();
+  await expect(detail.getByLabel('原因包含')).toHaveValue('layout_swap');
+  await detail.getByRole('button', { name: '重置筛选' }).click();
+  await detail.getByRole('row').filter({ hasText: '[0x200000401:0x1:0x0]' })
     .getByRole('button', { name: '查看证据' }).click();
   const drawer = page.getByRole('dialog', { name: '逐文件证据' });
   await expect(drawer).toContainText('计划源池');
@@ -193,33 +430,33 @@ test('the built console reads a recorded run and file evidence from the daemon',
   await expect(drawer).toContainText('8、9');
   await drawer.press('Escape');
 
-  await page.getByRole('tab', { name: '异常明细' }).click();
-  await expect(page.getByRole('row').filter({ hasText: '[0x200000401:0x66:0x0]' })).toContainText('失败');
-  await expect(page.getByRole('row').filter({ hasText: '[0x200000401:0x1:0x0]' })).toHaveCount(0);
-  const reason = page.getByRole('row').filter({ hasText: 'layout_swap_failed' }).filter({ hasNotText: 'lustre.pool_migrate' });
+  await detail.getByRole('tab', { name: '异常明细' }).click();
+  await expect(detail.getByRole('row').filter({ hasText: '[0x200000401:0x66:0x0]' })).toContainText('失败');
+  await expect(detail.getByRole('row').filter({ hasText: '[0x200000401:0x1:0x0]' })).toHaveCount(0);
+  const reason = detail.getByRole('row').filter({ hasText: 'layout_swap_failed' }).filter({ hasNotText: 'lustre.pool_migrate' });
   await expect(reason).toContainText('1');
-  await page.getByLabel('原因包含').fill('layout_swap');
-  await page.getByRole('button', { name: '查询', exact: true }).click();
+  await detail.getByLabel('原因包含').fill('layout_swap');
+  await detail.getByRole('button', { name: '查询', exact: true }).click();
   const anomalyDownload = page.waitForEvent('download');
-  await page.getByRole('link', { name: '导出异常报告' }).click();
+  await detail.getByRole('link', { name: '导出异常报告' }).click();
   const anomalies = await anomalyDownload;
   expect(anomalies.suggestedFilename()).toBe(`run-${record.idExact}-exceptions.json`);
   const anomalyReport = JSON.parse(await readFile(await anomalies.path(), 'utf8'));
   expect(anomalyReport.scope.filters).toMatchObject({ exceptionsOnly: true, reasonContains: 'layout_swap' });
   expect(anomalyReport.operations).toHaveLength(1);
   expect(anomalyReport.operations[0]).toMatchObject({ fid: '[0x200000401:0x66:0x0]', state: 'failed', finishedAt: null });
-  await page.getByRole('tab', { name: '报告', exact: true }).click();
-  await expect(page.getByText('原因包含「layout_swap」')).toHaveCount(2);
-  await expect(page.getByRole('link', { name: '导出运行报告' }))
+  await detail.getByRole('tab', { name: '报告', exact: true }).click();
+  await expect(detail.getByText('原因包含「layout_swap」')).toHaveCount(2);
+  await expect(detail.getByRole('link', { name: '导出运行报告' }))
     .toHaveAttribute('href', `/api/runs/${record.idExact}/reports/run?reason=layout_swap`);
-  await expect(page.getByRole('cell', { name: '操作记录数 : 1', exact: true })).toHaveCount(2);
-  await page.getByRole('tab', { name: '异常明细' }).click();
-  await page.getByRole('button', { name: '重置筛选' }).click();
+  await expect(detail.getByRole('cell', { name: '操作记录数 : 1', exact: true })).toHaveCount(2);
+  await detail.getByRole('tab', { name: '异常明细' }).click();
+  await detail.getByRole('button', { name: '重置筛选' }).click();
 
-  await page.getByRole('tab', { name: '报告', exact: true }).click();
-  await expect(page.getByText('918,734,323,983,581,286 B')).toBeVisible();
+  await detail.getByRole('tab', { name: '报告', exact: true }).click();
+  await expect(detail.getByText('918,734,323,983,581,286 B')).toBeVisible();
   const fullDownload = page.waitForEvent('download');
-  await page.getByRole('link', { name: '导出运行报告' }).click();
+  await detail.getByRole('link', { name: '导出运行报告' }).click();
   const full = await fullDownload;
   expect(full.suggestedFilename()).toBe(`run-${record.idExact}.json`);
   const report = JSON.parse(await readFile(await full.path(), 'utf8'));
@@ -228,12 +465,102 @@ test('the built console reads a recorded run and file evidence from the daemon',
   expect(report.operations).toHaveLength(103);
   expect(report.operations.at(-1).completionEvidence).toEqual(evidence);
   await revisionLink.click();
-  await expect(page.getByRole('heading', { name: record.policyName, exact: true })).toBeVisible();
+  await expect(pageTitle(page, record.policyName)).toBeVisible();
   await page.getByRole('link', { name: '查看当前修订' }).click();
-  await expect(page.getByRole('heading', { name: `${record.policyName}-current`, exact: true })).toBeVisible();
+  await expect(pageTitle(page, `${record.policyName}-current`)).toBeVisible();
   await expect(page.getByRole('link', { name: `#${record.idExact}`, exact: true })).toBeVisible();
   await page.getByRole('button', { name: '查看执行历史' }).click();
   await expect(page.getByRole('link', { name: '在执行记录中查看' }))
     .toHaveAttribute('href', `#/runs?policyId=${record.policyIdExact}`);
   await expect(page.getByRole('link', { name: `#${record.idExact}`, exact: true })).toBeVisible();
+});
+
+test('closing a run opened from the second page keeps the cursor stack', async ({ page }) => {
+  const second = { ...run, idExact: '701', policyName: '第二页策略' };
+  const listRequests: URLSearchParams[] = [];
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, (route) => route.fulfill({ json: {
+    total: 2, queued: 0, running: 0, paused: 0, ended: 2, exceptionRuns: 0,
+    completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
+  } }));
+  await page.route(/\/api\/runs(?:\?|$)/, (route) => {
+    const filters = new URL(route.request().url()).searchParams;
+    listRequests.push(filters);
+    return route.fulfill({ json: filters.has('beforeId')
+      ? { items: [second], nextCursor: null }
+      : { items: [run], nextCursor: run.idExact } });
+  });
+  await page.route(`**/api/runs/${second.idExact}`, (route) => route.fulfill({
+    json: { ...second, hasPendingOperations: false, operationResults: {
+      matchedCount: 0, pendingCount: 0, completedLogicalBytes: '0', byState: {},
+    } },
+  }));
+  await page.route(`**/api/runs/${second.idExact}/telemetry`, (route) => route.fulfill({
+    json: { controls: [], completions: [] },
+  }));
+
+  await page.goto('/console/#/runs');
+  await expect(page.getByText('第 1 页')).toBeVisible();
+  await page.getByRole('button', { name: '下一页' }).click();
+  await expect(page.getByText('第 2 页')).toBeVisible();
+  await expect(page.getByRole('link', { name: '#701', exact: true })).toBeVisible();
+  const readsBeforeOpen = listRequests.length;
+
+  await page.getByRole('link', { name: '#701', exact: true }).click();
+  const detail = drawerTitle(page, '运行 #701');
+  await expect(detail).toBeVisible();
+  // 打开详情不重取列表。
+  await expect.poll(() => listRequests.length).toBe(readsBeforeOpen);
+
+  await detail.getByRole('button', { name: '关闭抽屉' }).click();
+  await expect(detail).toHaveCount(0);
+  // 关闭只补偿当前页：仍在第 2 页，且这次列表请求带的是第 2 页游标而不是回首页。
+  await expect(page.getByText('第 2 页')).toBeVisible();
+  await expect(page.getByRole('link', { name: '#701', exact: true })).toBeVisible();
+  await expect.poll(() => listRequests.length).toBe(readsBeforeOpen + 1);
+  expect(listRequests.at(-1)?.get('beforeId')).toBe(run.idExact);
+});
+
+test('closing a paused run refreshes statistics and the list row together', async ({ page }) => {
+  let state = 'running';
+  const summary = () => ({
+    total: 1, queued: 0, running: state === 'running' ? 1 : 0, paused: state === 'paused' ? 1 : 0,
+    ended: 0, exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0,
+    completedLogicalBytes: '0',
+  });
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, (route) => route.fulfill({ json: summary() }));
+  await page.route(/\/api\/runs(?:\?|$)/, (route) => route.fulfill({
+    json: { items: [{ ...run, idExact: '501', state }], nextCursor: null },
+  }));
+  await page.route('**/api/runs/501', (route) => route.fulfill({
+    json: { ...run, idExact: '501', state, hasPendingOperations: false },
+  }));
+  await page.route('**/api/runs/501/telemetry', (route) => route.fulfill({
+    json: { controls: [], completions: [] },
+  }));
+  await page.route('**/api/runs/501/control', (route) => {
+    const { action } = route.request().postDataJSON() as { action: string };
+    state = action === 'pause' ? 'paused' : action === 'resume' ? 'running' : 'cancelled';
+    return route.fulfill({ status: 204 });
+  });
+
+  await page.goto('/console/#/runs');
+  const stats = page.locator('.rbh-stat-inline');
+  const stat = (label: string) => stats.locator('.ant-statistic')
+    .filter({ hasText: label }).locator('.ant-statistic-content-value');
+  await expect(stat('派发中')).toHaveText('1');
+  await expect(stat('已暂停')).toHaveText('0');
+
+  await page.getByRole('link', { name: '#501', exact: true }).click();
+  const detail = drawerTitle(page, '运行 #501');
+  await expect(detail).toBeVisible();
+  await page.getByRole('button', { name: '暂停', exact: true }).click();
+  await page.getByRole('dialog', { name: '暂停' }).getByRole('button', { name: '暂停', exact: true }).click();
+  await expect(detail.getByRole('button', { name: '恢复', exact: true })).toBeVisible();
+
+  await detail.getByRole('button', { name: '关闭抽屉' }).click();
+  await expect(detail).toHaveCount(0);
+  // 关闭后统计条与列表行同时对齐，而不是只有表格行变成「已暂停」。
+  await expect(stat('派发中')).toHaveText('0');
+  await expect(stat('已暂停')).toHaveText('1');
+  await expect(page.getByRole('row').filter({ hasText: '#501' })).toContainText('已暂停');
 });

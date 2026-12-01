@@ -1,187 +1,118 @@
-html, body, #root {
-  min-height: 100%;
+/*
+ * 控制台外壳样式：基础高度、顶栏、侧栏菜单与内容区。
+ * 页面级 .console-* 契约样式见 styles/page.css，设计令牌见 styles/tokens.css。
+ */
+
+html,
+body,
+#root {
+  height: 100%;
   margin: 0;
+  padding: 0;
 }
 
-.console {
+body {
+  font-family: var(--rbh-font-family);
+  font-size: var(--rbh-font-size);
+  letter-spacing: var(--rbh-letter-spacing);
+  color: var(--rbh-text-color);
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.console-shell.ant-pro-layout {
   min-height: 100vh;
-  color: #16263a;
-  background: #f3f6fa;
+  background: var(--rbh-layout-bg);
 }
 
-.console .console-sidebar,
-.console-sidebar .ant-menu-dark {
-  background: #14263d;
+/* 顶栏：深蓝底、64px、左右 20px、白色文本。 */
+.console-shell .ant-pro-global-header {
+  height: var(--rbh-header-height);
+  padding: 0 20px;
+  background: var(--rbh-header-bg);
+  color: var(--rbh-header-text);
+  line-height: var(--rbh-header-height);
 }
 
+/* 品牌位：顶栏内唯一链接，白字斜体 wordmark。 */
 .console-brand {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  min-height: 42px;
-  margin: 20px 19px 24px;
-  white-space: nowrap;
-  color: #eaf7ed;
-  font-family: Georgia, 'Palatino Linotype', serif;
-  font-size: 34px;
+  height: 100%;
+  color: var(--rbh-header-text);
+  font-family: Georgia, 'Times New Roman', 'Songti SC', serif;
+  font-size: 20px;
   font-style: italic;
   font-weight: 700;
-  letter-spacing: -0.05em;
+  letter-spacing: 0;
   line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
 }
 
-.console-brand:hover {
-  color: #fff;
+.console-brand:hover,
+.console-brand:focus {
+  color: var(--rbh-header-text);
 }
 
-.console-sidebar .ant-menu-item {
-  margin: 5px 9px;
-  width: calc(100% - 18px);
+/* 侧栏：白底固定，菜单区域浅灰底。 */
+.console-shell .ant-pro-sider,
+.console-shell .ant-pro-sider.ant-layout-sider.ant-pro-sider-fixed {
+  background: var(--rbh-sider-bg);
 }
 
-.console-sidebar .ant-menu-item-group-title {
-  padding: 10px 18px 4px;
-  color: #93a5bd;
-  font-size: 12px;
-}
-
-.console-sidebar .ant-menu-item-selected {
-  background: #28496f;
-}
-
-.console .console-workspace {
-  min-width: 0;
-  background: #f3f6fa;
-}
-
-.console .console-header {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 30px;
-  border-bottom: 1px solid #e0e7ef;
-  background: #fff;
-  color: #64758b;
-  font-size: 13px;
-}
-
-.console-header strong {
-  color: #263a52;
-  font-weight: 600;
-}
-
-.console-content {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 1500px;
-  margin: 0 auto;
-  padding: 28px 30px 56px;
-}
-
-.console-mobile-nav {
+/* 品牌只保留在顶栏：ProLayout 会为 SiderMenu 复用 menuHeaderRender，这里隐藏侧栏副本。 */
+.console-shell .ant-pro-sider .ant-pro-sider-logo {
   display: none;
 }
 
-.console-title,
-.console-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+/* ProLayout 会给菜单根节点写入内联 backgroundColor: transparent，需用 !important 覆盖。 */
+.console-shell .ant-pro-sider .ant-menu {
+  background: var(--rbh-menu-bg) !important;
 }
 
-.console-pagination {
-  justify-content: flex-end;
-  padding: 12px 16px;
-  border-top: 1px solid #eaf0f6;
+.console-shell .ant-pro-sider .ant-menu .ant-menu-title-content {
+  color: inherit;
+  letter-spacing: inherit;
 }
 
-.console-execution-filter {
-  min-width: 155px;
+/* 菜单：悬停与选中 #f0f9ff，选中项右侧 3px 主色。 */
+.console-shell .ant-pro-sider .ant-menu .ant-menu-item:hover {
+  background: var(--rbh-menu-hover-bg);
 }
 
-.console-execution-reason {
-  white-space: pre-wrap;
+.console-shell .ant-pro-sider .ant-menu .ant-menu-item-selected {
+  color: var(--rbh-menu-selected-text);
+  background: var(--rbh-menu-selected-bg);
 }
 
-.console-title {
-  margin-bottom: 20px;
+.console-shell .ant-pro-sider .ant-menu .ant-menu-item-selected::after {
+  border-right: 3px solid var(--rbh-menu-selected-border);
 }
 
-.console-title h1.ant-typography {
-  margin: 0;
-  color: #16263a;
-  font-size: 28px;
-  line-height: 1.3;
+/* 一级（分组）字重 700，二级 400，图标 18px。 */
+.console-shell .ant-pro-sider .ant-menu-root > .ant-menu-submenu > .ant-menu-submenu-title,
+.console-shell .ant-pro-sider .ant-menu-root > .ant-menu-item {
+  font-weight: 700;
 }
 
-.console-table {
-  border: 1px solid #e0e7ef;
-  border-radius: 12px;
-  background: #fff;
-  overflow: hidden;
+.console-shell .ant-pro-sider .ant-menu-sub .ant-menu-item {
+  font-weight: 400;
 }
 
-.console-controls {
-  justify-content: flex-start;
-  padding: 16px;
-  border-bottom: 1px solid #eaf0f6;
+.console-shell .ant-pro-sider .ant-menu .anticon {
+  font-size: 18px;
 }
 
-.console-search {
-  flex: 0 1 320px;
+/* 折叠态弹层菜单沿用同一套菜单色。 */
+.ant-menu-submenu-popup .ant-menu-item-selected {
+  color: var(--rbh-menu-selected-text);
+  background: var(--rbh-menu-selected-bg);
 }
 
-.console-empty,
-.console-loading {
-  margin: 0;
-  padding: 48px 12px;
-  text-align: center;
-}
-
-.console-mono {
-  font-family: ui-monospace, Consolas, monospace;
-  overflow-wrap: anywhere;
-}
-
-.console-status-reason {
-  max-width: 280px;
-  margin-top: 4px;
-  overflow-wrap: anywhere;
-}
-
-@media (max-width: 780px) {
-  .console .console-sidebar {
-    display: none;
-  }
-
-  .console .console-header {
-    padding: 0 16px;
-  }
-
-  .console-content {
-    padding: 18px 12px 36px;
-  }
-
-  .console-mobile-nav {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-bottom: 16px;
-  }
-
-  .console-mobile-nav a {
-    padding: 6px 10px;
-    border: 1px solid #cdd8e5;
-    border-radius: 6px;
-    background: #fff;
-    color: #34455b;
-  }
-
-  .console-mobile-nav a[aria-current='page'] {
-    border-color: #a4c6ff;
-    background: #eef5ff;
-    color: #1d4ed8;
-    font-weight: 600;
-  }
+/* 内容区：浅灰底、16px 内边距、流式宽度。 */
+.console-shell .ant-pro-layout-content {
+  padding: var(--rbh-content-padding) !important;
+  background: var(--rbh-layout-bg);
 }

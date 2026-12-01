@@ -1,13 +1,25 @@
-import { Card, Col, Row, Statistic } from 'antd';
+import StatisticCards, { StatisticInline, statisticIcon, type StatisticIconKind } from './Statistic';
 
-export default function InventoryStatistics({ items }: { items: [string, number | string][] }) {
-  return (
-    <Row gutter={[12, 12]} style={{ marginBottom: 16 }}>
-      {items.map(([title, value]) => (
-        <Col key={title} xs={12} lg={items.length > 4 ? 4 : 6}>
-          <Card size="small"><Statistic title={title} value={value} /></Card>
-        </Col>
-      ))}
-    </Row>
-  );
+type Props = {
+  /** 保持既有调用契约：[[标题, 数值, 图标语义?], ...]，标题同时作为 React key */
+  items: [string, number | string, StatisticIconKind?][];
+  /** cards：详情页/预览用的指标卡；inline：列表页的 LISA 内联统计条 */
+  variant?: 'cards' | 'inline';
+  className?: string;
+};
+
+/**
+ * 兼容层：页面仍按二元组传入指标，内部统一由 LISA 指标组件渲染。
+ * 默认仍是指标卡（详情页运行统计沿用），只有列表页显式传 `variant="inline"`。
+ */
+export default function InventoryStatistics({ items, variant = 'cards', className }: Props) {
+  const mapped = items.map(([title, value, icon]) => ({
+    key: title,
+    title,
+    value,
+    icon: icon ? statisticIcon(icon) : undefined,
+  }));
+  return variant === 'inline'
+    ? <StatisticInline items={mapped} className={className} />
+    : <StatisticCards items={mapped} className={className} />;
 }

@@ -111,19 +111,20 @@ export default function RunOperations({ id, refreshKey, exceptionsOnly }: { id: 
   );
   const filterKey = JSON.stringify(filter);
   const columns: ProColumns<FileOperation>[] = [
-    { title: 'FID / 文件系统', width: 245, render: (_, row) => (
+    { title: 'FID / 文件系统', width: 245, fixed: 'left', render: (_, row) => (
       <Flex vertical gap={4}>
         <span className="console-mono">{row.fid}</span>
         <Typography.Text type="secondary">{row.filesystem}</Typography.Text>
       </Flex>
     ) },
+    // 任务 38：操作列前移到第二列，与 FID 列一起冻结，横向滚动时「查看证据」始终可见。
+    { title: '操作', width: 106, fixed: 'left', render: (_, row) => <Button type="link" onClick={() => setSelected(row.idExact)}>查看证据</Button> },
     { title: '动作', dataIndex: 'action', width: 180 },
     { title: '操作状态', width: 112, render: (_, row) => <ExecutionStatus state={row.state} operation /> },
     { title: '派发时路径', width: 240, render: (_, { paths }) => paths?.length
       ? <span className="console-mono">{paths.join('、')}</span> : '—' },
     { title: '原因', width: 240, render: (_, row) => <span className="console-mono console-execution-reason">{row.reason ?? '—'}</span> },
     { title: '文件逻辑大小', width: 200, render: (_, row) => logicalBytes(row.sizeExact) },
-    { title: '操作', width: 106, render: (_, row) => <Button type="link" onClick={() => setSelected(row.idExact)}>查看证据</Button> },
   ];
 
   function apply(values: OperationFilters) {

@@ -1,0 +1,653 @@
+/*
+ * LISA 通用组件样式（普通 CSS + 设计令牌，不引入 less 工具链）。
+ *
+ * 规则只承自 LISA 的 RightDrawerForm/index.less、ActionColumn/index.less、
+ * Statistic/index.less 与 styles/components/{common,drawerform}.less 中必要的部分：
+ * 类名统一加 rbh- 前缀，避免污染既有页面样式。
+ */
+
+/* ---------------- RightDrawerForm ---------------- */
+/* LISA：body 灰底 + 16px 内边距，表单内容由调用方用 Card 提供白底；footer 左对齐。 */
+.rbh-drawer-form .ant-drawer-body {
+  height: 100%;
+  padding: 16px;
+  background: #f6f7fb;
+}
+
+.rbh-drawer-form .ant-drawer-body .ant-card {
+  background: #fff;
+}
+
+.rbh-drawer-form .ant-drawer-footer {
+  padding: 12px 16px;
+}
+
+.rbh-drawer-form .ant-drawer-footer > div {
+  justify-content: flex-start;
+}
+
+.rbh-drawer-form form {
+  height: 100%;
+}
+
+/* ---------------- RightDrawerDetail ---------------- */
+/*
+ * LISA 右侧详情抽屉：无遮罩（页面可继续点击，点抽屉外即关闭）、
+ * 自定义标题行 + 大号页签；宽度由组件传入，这里限制为不超过 92vw。
+ */
+.rbh-drawer-detail .ant-drawer-content-wrapper {
+  max-width: 92vw;
+}
+
+.rbh-drawer-detail .ant-drawer-content {
+  border-left: 1px solid #eef2f7;
+  box-shadow: -8px 0 24px rgba(15, 35, 65, 0.08);
+}
+
+.rbh-drawer-detail .ant-drawer-body {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0;
+  overflow: auto;
+}
+
+.rbh-drawer-detail-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 100%;
+  /* 头部白底，内容区浅灰；内容统一由 Card 承载。 */
+  background: #f7f7f7;
+}
+
+.rbh-drawer-detail-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: var(--rbh-content-padding);
+  background: #fff;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+/*
+ * 内容区：外层浅灰底 + 整块单白卡；banner、Tabs 与各分区都在这张卡里，
+ * 不再按分区各画一张白卡。
+ *
+ * 任务 37：外边距与内边距都走 --rbh-content-padding（16px），
+ * 最外内容（分区标题 / 正文）距抽屉边界 = 16 + 16 ≈ 32px，
+ * 与 LISA 详情抽屉「18px 灰底留白 + 16px 卡内留白」的口径一致；
+ * 390 窄屏沿用同一回退，白卡与文字各留 16px，不产生横向滚动。
+ */
+.rbh-drawer-detail-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  gap: var(--rbh-content-padding);
+  margin: var(--rbh-content-padding);
+  padding: var(--rbh-content-padding);
+  background: #fff;
+  border: 1px solid #f0f0f0;
+  border-radius: 6px;
+}
+
+/*
+ * 抽屉里的分区 Card 降级为普通区块：透明底、无边框、无阴影，
+ * 标题下用 1px 分隔线，分区之间由父级 gap 保证 16px 间距。
+ */
+.rbh-drawer-detail .rbh-drawer-detail-content .ant-card {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.rbh-drawer-detail .rbh-drawer-detail-content .ant-card > .ant-card-head {
+  min-height: 0;
+  padding: 0 0 8px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.rbh-drawer-detail .rbh-drawer-detail-content .ant-card > .ant-card-head .ant-card-head-title {
+  padding: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.rbh-drawer-detail .rbh-drawer-detail-content .ant-card > .ant-card-head .ant-card-head-title .ant-typography {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.rbh-drawer-detail .rbh-drawer-detail-content .ant-card > .ant-card-body {
+  padding: 12px 0 0;
+}
+
+.rbh-drawer-detail .rbh-drawer-detail-content .ant-card.rbh-table-card > .ant-card-body {
+  padding: 0;
+}
+
+/* 存储池等无 Card 头的小节标题也收到 15px，与卡内其它分区一致。 */
+.rbh-drawer-detail .rbh-drawer-detail-content .resource-detail-body .ant-typography.resource-subheading {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/*
+ * OST / MDT 这类没有 Card 头的小节标题：与分区卡标题同一口径
+ * （15px/600 + 标题下 8px 留白 + 1px 分隔线），在单白卡里充当分区边界。
+ */
+.rbh-drawer-detail .rbh-drawer-detail-content .storage-ost-heading {
+  padding-bottom: 8px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+/*
+ * OST / MDT 这类没有 Card 头的小节标题：与分区卡标题同一口径
+ * （15px/600 + 标题下 8px 留白 + 1px 分隔线），在单白卡里充当分区边界。
+ */
+.rbh-drawer-detail .rbh-drawer-detail-content .storage-ost-heading {
+  padding-bottom: 8px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+/*
+ * OST / MDT 这类没有 Card 头的小节标题：与分区卡标题同一口径
+ * （15px/600 + 标题下 8px 留白 + 1px 分隔线），在单白卡里充当分区边界。
+ */
+.rbh-drawer-detail .rbh-drawer-detail-content .storage-ost-heading {
+  padding-bottom: 8px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+/*
+ * OST / MDT 这类没有 Card 头的小节标题：与分区卡标题同一口径
+ * （15px/600 + 标题下 8px 留白 + 1px 分隔线），在单白卡里充当分区边界。
+ */
+.rbh-drawer-detail .rbh-drawer-detail-content .storage-ost-heading {
+  padding-bottom: 8px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+/*
+ * OST / MDT 这类没有 Card 头的小节标题：与分区卡标题同一口径
+ * （15px/600 + 标题下 8px 留白 + 1px 分隔线），在单白卡里充当分区边界。
+ */
+.rbh-drawer-detail .rbh-drawer-detail-content .storage-ost-heading {
+  padding-bottom: 8px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+/* 概览：健康状态 / 信息采集在同一白底内左右两栏，中间 1px 竖分隔线。 */
+@media (min-width: 992px) {
+  .rbh-drawer-detail .rbh-drawer-detail-content .resource-overview {
+    column-gap: 0;
+  }
+
+  .rbh-drawer-detail .rbh-drawer-detail-content .resource-overview > .ant-card:first-child {
+    padding-right: 16px;
+  }
+
+  .rbh-drawer-detail .rbh-drawer-detail-content .resource-overview > .ant-card:nth-child(2) {
+    padding-left: 16px;
+    border-left: 1px solid #f0f0f0;
+  }
+}
+
+/* LISA 头部：40×40 浅色底圆角图标 + 主色图标。 */
+.rbh-drawer-detail-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: #eef4fd;
+  color: var(--rbh-color-primary);
+  font-size: 20px;
+}
+
+.rbh-drawer-detail-heading {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* 标题 + 状态标签同一行：标题可省略，标签固定不换行。 */
+.rbh-drawer-detail-title-line {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.rbh-drawer-detail-title-line .rbh-drawer-detail-title.ant-typography {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.rbh-drawer-detail-status {
+  flex: 0 0 auto;
+}
+
+.rbh-drawer-detail-status .ant-tag {
+  height: 20px;
+  margin-inline-end: 0;
+  padding: 0 7px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.rbh-drawer-detail-title.ant-typography {
+  margin: 0;
+  color: var(--rbh-text-color);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 28px;
+}
+
+.rbh-drawer-detail-subtitle.ant-typography {
+  overflow-wrap: anywhere;
+}
+
+.rbh-drawer-detail-actions {
+  flex: 0 0 auto;
+}
+
+.rbh-drawer-detail-tabs.ant-tabs {
+  min-width: 0;
+  margin-top: 0;
+}
+
+.rbh-drawer-detail-tabs.ant-tabs > .ant-tabs-nav {
+  margin-bottom: 16px;
+}
+
+.rbh-drawer-detail-tabs.ant-tabs .ant-tabs-content-holder,
+.rbh-drawer-detail-tabs.ant-tabs .ant-tabs-tabpane {
+  min-width: 0;
+}
+
+/* ---------------- ModalForm ---------------- */
+.rbh-modal-form-body {
+  padding: 16px 8px;
+}
+
+/* ---------------- Toolbar ---------------- */
+.rbh-toolbar {
+  padding-bottom: var(--rbh-content-padding);
+}
+
+/* ---------------- ActionColumn ---------------- */
+.rbh-action-column {
+  line-height: 24px;
+}
+
+.rbh-action-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 24px;
+  padding: 0;
+  /* 与文字基线对齐的纯图标触发器：无边框、无背景块。 */
+  border: 0;
+  background: transparent;
+  color: rgba(0, 0, 0, 0.65);
+  font-size: 16px;
+  line-height: 1;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.rbh-action-more-icon {
+  /* MoreOutlined 默认横排，旋转 90° 得到 LISA 的竖排三点。 */
+  transform: rotate(90deg);
+}
+
+.rbh-action-more:hover,
+.rbh-action-more[aria-expanded='true'] {
+  color: var(--rbh-color-primary);
+}
+
+.rbh-action-more:focus-visible {
+  outline: 2px solid var(--rbh-color-primary);
+  outline-offset: 1px;
+}
+
+/* ---------------- LongText ---------------- */
+.rbh-long-text {
+  min-width: 0;
+}
+
+.rbh-long-text .ant-typography {
+  margin-bottom: 0;
+  color: inherit;
+}
+
+.rbh-scroll-bar {
+  max-height: 260px;
+  overflow: auto;
+  word-break: break-all;
+}
+
+/* ---------------- Statistic 指标卡 ---------------- */
+/* LISA：数值 24px 粗体、标题次要色、左侧 1px 竖线分隔、边框圆角统一。 */
+.rbh-statistic-row {
+  margin: 0;
+}
+
+.rbh-statistic-card {
+  height: 100%;
+  border-color: #f0f0f0;
+  border-radius: var(--rbh-radius);
+  box-shadow: none;
+  transition: border-color 0.2s ease;
+}
+
+.rbh-statistic-card:hover {
+  border-color: #d6e2f0;
+}
+
+.rbh-statistic-card .ant-statistic {
+  padding-left: 10px;
+  border-left: 1px solid #f0f0f0;
+}
+
+.rbh-statistic-card .ant-statistic-title {
+  margin: 0 0 6px;
+  color: rgba(0, 0, 0, 0.65);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.rbh-statistic-card .ant-statistic-content {
+  font-weight: 700;
+  font-size: 24px;
+  line-height: 1.2;
+}
+
+.rbh-statistic-card[role='button'] {
+  cursor: pointer;
+}
+
+.rbh-statistic-card-healthy .ant-statistic-content,
+.rbh-statistic-card-normal .ant-statistic-content {
+  color: var(--rbh-color-primary);
+}
+
+.rbh-statistic-card-warning .ant-statistic-content {
+  color: var(--rbh-color-warning);
+}
+
+.rbh-statistic-card-error .ant-statistic-content {
+  color: var(--rbh-color-error);
+}
+
+.rbh-statistic-card-success .ant-statistic-content {
+  color: var(--rbh-color-success);
+}
+
+.rbh-statistic-card-important .ant-statistic-content {
+  color: #ee6411;
+}
+
+/* ---------------- Statistic 内联统计条 ---------------- */
+/*
+ * LISA 「监控管理 > 任务列表」页头统计：无卡片外壳、无 hover，
+ * 数字 20px 主色在上、标签 14px 在下，每项左侧 1px 竖线，整块底部一条分隔线。
+ *
+ * 布局按一行 8 个等分槽位（grid），每项只占 1/8，不再固定 48px 紧排；
+ * 1200 以下 4 列、768 以下 2 列，390 下换行且不横向滚动。
+ * 规则全部收敛在 .rbh-stat-inline 作用域内：详情页运行统计、预览与向导结果仍走
+ * antd Statistic 默认样式，不会被这里的选择器命中。
+ */
+.rbh-stat-inline {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  align-items: flex-start;
+  /* 保留 LISA 列表口径的段后 16px；与 .rbh-page-content 的 gap 叠加即为统计条到列表的留白。 */
+  margin: 0 0 16px;
+  padding: 0 0 24px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+}
+
+@media (max-width: 1199.98px) {
+  .rbh-stat-inline {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767.98px) {
+  .rbh-stat-inline {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.rbh-stat-inline > .ant-statistic {
+  display: flex;
+  /* DOM 顺序是 title → content，反向排列后数字在上、标签在下 */
+  flex-direction: column-reverse;
+  min-width: 0;
+  padding-left: 10px;
+  border-left: 1px solid #f0f0f0;
+}
+
+.rbh-stat-inline .ant-statistic-content {
+  padding-bottom: 8px;
+  color: var(--rbh-color-primary);
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 18px;
+}
+
+.rbh-stat-inline .ant-statistic-title {
+  margin: 0;
+  color: rgba(0, 0, 0, 0.65);
+  font-weight: 400;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.rbh-stat-inline-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* LISA 的成功/失败/进行中图标由 iconfont 提供，这里用 antd 图标同义替代。 */
+.rbh-stat-icon.anticon {
+  font-size: 14px;
+}
+
+.rbh-stat-icon-success {
+  color: var(--rbh-color-success);
+}
+
+.rbh-stat-icon-error {
+  color: var(--rbh-color-error);
+}
+
+.rbh-stat-icon-warning {
+  color: var(--rbh-color-warning);
+}
+
+.rbh-stat-icon-loading {
+  color: var(--rbh-color-primary);
+}
+
+/* ---------------- CapacityBar 容量条 ---------------- */
+/*
+ * LISA 容量单元格：第一行 6px 轨道 + 右侧加粗百分比（右对齐、与条垂直居中），
+ * 第二行内联数据「总量 · 已用 · 可用（· 不可用）」；不使用 info 图标 / Popover。
+ * 列表 / 抽屉概览 / OST / MDT / 存储池共用；未知值统一 --，总量未知不画条。
+ */
+.rbh-capacity {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rbh-capacity-main {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  /* 条与百分比间距：12px → 8px（LISA 口径 6-8px）。 */
+  gap: 8px;
+}
+
+.rbh-capacity-track {
+  position: relative;
+  /* 段与段横向拼接（flex），不是纵向堆叠后被 6px 轨道裁掉。 */
+  display: flex;
+  align-items: stretch;
+  flex: 1 1 auto;
+  min-width: 40px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  /* 浅蓝灰轨道（LISA 截图口径），与灰色不可用段区分。 */
+  background: #e9eef6;
+}
+
+.rbh-capacity-fill {
+  flex: 0 0 auto;
+  /* 极小占比也至少渲染成左端 6px 圆点，不出现几乎不可见的细线。 */
+  min-width: 6px;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--rbh-color-primary);
+}
+
+.rbh-capacity-fill-warning {
+  background: var(--rbh-color-warning);
+}
+
+.rbh-capacity-fill-error {
+  background: var(--rbh-color-error);
+}
+
+/* 两段：可用（浅蓝 #BBD6F5）；三段：可用按占比 + 灰色不可用段填满余量。 */
+.rbh-capacity-segment {
+  flex: 0 0 auto;
+  height: 100%;
+}
+
+.rbh-capacity-segment-available {
+  background: #bbd6f5;
+}
+
+.rbh-capacity-segment-unavailable {
+  flex: 1 1 auto;
+  min-width: 0;
+  /* 池级不可用段：中性灰 #A6A6A6，与蓝色已用/浅蓝可用区分。 */
+  background: #a6a6a6;
+}
+
+/* 百分比固定最右、主色加粗不换行；无条（总量未知）时也靠右显示 --。 */
+.rbh-capacity-ratio {
+  flex: 0 0 auto;
+  /* 固定最小宽度，保证多行百分比右对齐。 */
+  min-width: 72px;
+  margin-left: auto;
+  color: var(--rbh-color-primary);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 24px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* 第二行内联数据：总量 · 已用 · 可用（· 不可用），沿用原始字段的单位与精度。 */
+.rbh-capacity-summary {
+  color: #8c8c8c;
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.rbh-capacity-empty {
+  color: rgba(0, 0, 0, 0.45);
+  font-size: 12px;
+}
+
+/*
+ * LISA 右侧表单抽屉壳（RightDrawerPanel）：无遮罩、只有标题行 + 内容区，
+ * 表单内容自己负责「内部滚动 + sticky footer」；宽度由组件传入（680-760）。
+ * 注意与 `RightDrawerForm`（ProComponents DrawerForm 封装，.rbh-drawer-form）区分。
+ */
+.rbh-drawer-panel .ant-drawer-content-wrapper {
+  max-width: 92vw;
+}
+
+.rbh-drawer-panel .ant-drawer-content {
+  border-left: 1px solid #eef2f7;
+  box-shadow: -8px 0 24px rgba(15, 35, 65, 0.08);
+}
+
+.rbh-drawer-panel .ant-drawer-body {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+}
+
+.rbh-drawer-panel-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: #fff;
+}
+
+.rbh-drawer-panel-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 24px;
+  border-bottom: 1px solid #eef2f7;
+}
+
+.rbh-drawer-panel-heading {
+  min-width: 0;
+}
+
+.rbh-drawer-panel-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rbh-drawer-panel-title.ant-typography {
+  margin: 0;
+  color: var(--rbh-text-color);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.rbh-drawer-panel-subtitle.ant-typography {
+  font-size: 13px;
+}
+
+.rbh-drawer-panel-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
