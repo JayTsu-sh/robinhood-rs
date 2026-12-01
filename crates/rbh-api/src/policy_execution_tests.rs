@@ -251,6 +251,12 @@ impl Scenario {
         response.json::<Value>()["runId"].as_u64().unwrap()
     }
 
+    async fn run(&self, run: u64) -> Value {
+        let response = self.server.get(&format!("/api/runs/{run}")).await;
+        response.assert_status_ok();
+        response.json()
+    }
+
     async fn operations(&self, policy: u64, run: u64) -> Vec<Value> {
         let response = self
             .server
@@ -468,6 +474,10 @@ async fn policy_enforced_runs_execute_directly_record_acceptance_and_recover_aft
         .await;
     repeated.assert_status(StatusCode::CONFLICT);
     assert_eq!(repeated.json::<Value>()["existingRunIdExact"], once_run.to_string());
+    env.reconcile_until(&fresh, async || {
+        env.operations(id, run).await[0]["state"] == "completed"
+    })
+    .await;
     let completed = &env.operations(id, run).await[0];
     assert_eq!(completed["state"], "completed");
     assert_eq!(completed["revision"], 1);
@@ -934,4 +944,94 @@ async fn policy_enforced_runs_execute_directly_record_acceptance_and_recover_aft
         env.operations(confirming_id, confirming_run).await[0]["state"],
         "completed"
     );
+}
+
+#[tokio::test]
+async fn native_hsm_outstanding_limit_blocks_subsequent_runs_until_pending_operations_finish() {
+    if !integration_enabled() {
+        return;
+    }
+    let mut env = Scenario::setup().await;
+    env.stores = env.stores.with_native_hsm_outstanding_limit(1);
+    let mut state = state_without_database_connection();
+    state.entry_store = env.entries.clone();
+    state.policy_store = env.stores.clone();
+    env.server = policy_test_server(state);
+
+    let first = env.file(101, 1024, HsmState::empty(), 0).await;
+    let second = env.file(102, 1024, HsmState::empty(), 0).await;
+
+    let mut policy = env.policy("hsm-cap", "lustre.hsm.archive");
+    policy["spec"]["execution"]["budget"]["run"]["maxOperations"] = json!(1);
+    let policy_id = env.create(&policy).await;
+
+    // Run 1 submits one archive operation and finishes dispatch while the HSM
+    // request remains durably pending in `policy_operations`.
+    let run1 = env.queue(policy_id).await;
+    env.reconcile_until(&env.stores, async || env.run(run1).await["state"] == "finished")
+        .await;
+    let ops1 = env.operations(policy_id, run1).await;
+    assert_eq!(ops1.len(), 1);
+    assert_eq!(ops1[0]["state"], "submitted");
+
+    // Run 2 sees both eligible files, but the durable outstanding limit (1)
+    // blocks admitting another native HSM operation across runs.
+    let run2 = env.queue(policy_id).await;
+    env.reconcile_until(&env.stores, async || env.run(run2).await["state"] == "finished")
+        .await;
+    let ops2 = env.operations(policy_id, run2).await;
+    assert_eq!(ops2.len(), 2);
+    assert!(
+        ops2.iter()
+            .all(|op| op["state"] == "deferred" && op["reason"] == "filesystem_hsm_outstanding_limit")
+    );
+    assert_eq!(env.hsm.submitted.lock().unwrap().len(), 1);
+
+    // Once the first pending HSM operation completes and reconciles, Run 3
+    // admits and submits the second file.
+    env.hsm.files.lock().unwrap().get_mut(&first).unwrap().state = HsmUserStateInfo {
+        states: HsmState::EXISTS | HsmState::ARCHIVED,
+        archive_id: 17,
+        ..Default::default()
+    };
+    env.reconcile_until(&env.stores, async || {
+        env.operations(policy_id, run1).await[0]["state"] == "completed"
+    })
+    .await;
+
+    let run3 = env.queue(policy_id).await;
+    env.reconcile_until(&env.stores, async || env.run(run3).await["state"] == "finished")
+        .await;
+    let ops3 = env.operations(policy_id, run3).await;
+    assert!(ops3.iter().any(|op| op["state"] == "submitted"));
+    assert_eq!(env.hsm.submitted.lock().unwrap().len(), 2);
+    assert_eq!(env.hsm.submitted.lock().unwrap()[1].0, second);
+}
+
+#[tokio::test]
+async fn repeated_periodic_failures_evaluate_failure_pause_per_run_without_cross_run_breaker() {
+    if !integration_enabled() {
+        return;
+    }
+    let env = Scenario::setup().await;
+    let _file = env.file(201, 1024, HsmState::empty(), 0).await;
+    env.hsm.reject_request.store(true, Ordering::SeqCst);
+
+    let mut policy = env.policy("per-run-fail", "lustre.hsm.archive");
+    policy["spec"]["execution"]["budget"]["run"]["maxOperations"] = json!(1);
+    policy["spec"]["execution"]["failurePause"] = json!({"percent": 100, "minFailures": 2});
+    let policy_id = env.create(&policy).await;
+
+    // Each short run fails 1 operation (below minFailures = 2). Because failure
+    // protection is per-run only (no cross-run circuit breaker), consecutive
+    // runs continue to execute and finish without pausing.
+    for expected_submits in 1..=3 {
+        let run_id = env.queue(policy_id).await;
+        env.reconcile_until(&env.stores, async || env.run(run_id).await["state"] == "finished")
+            .await;
+        let ops = env.operations(policy_id, run_id).await;
+        assert_eq!(ops.len(), 1);
+        assert_eq!(ops[0]["state"], "failed");
+        assert_eq!(env.hsm.submitted.lock().unwrap().len(), expected_submits);
+    }
 }

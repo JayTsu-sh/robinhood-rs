@@ -395,6 +395,12 @@ separate governance resources or per-run approval.
 - `submitted` records a successful Lustre request response. `completed` records
   matching live Lustre HSM state for the FID and expected file generation.
   A run can finish dispatch while individual requests are still outstanding.
+  Native Lustre HSM actions are bounded per filesystem by a durable outstanding
+  operation limit (default 64 pending operations in `policy_operations`) so
+  unresolved requests from prior runs cannot accumulate unboundedly across
+  periodic runs.
+- `spec.execution.failurePause` evaluates failures within a single run only;
+  cross-run policy-level circuit breakers are not supported.
 - Set `spec.enabled` to `false` with `PUT` to stop new submissions. Pending requests
   continue reconciling against their bound revision. Use `DELETE` after all runs
   have ended and pending requests have been reconciled. Operation history remains

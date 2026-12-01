@@ -31,11 +31,16 @@ pub use read_heat::HeatSampler;
 
 type PoolJobHandle = tokio::task::JoinHandle<Result<(), PolicyError>>;
 
+/// Maximum durable pending native HSM operations allowed per filesystem before
+/// new native HSM submissions are deferred.
+pub const DEFAULT_NATIVE_HSM_OUTSTANDING_LIMIT: u64 = 64;
+
 /// MariaDB-backed action policy store.
 #[derive(Clone)]
 pub struct PolicyStore {
     pool: MySqlPool,
     runtime: Option<policy::execution::Runtime>,
+    native_hsm_outstanding_limit: u64,
     read_heat: Arc<BTreeMap<FileSystemId, HeatProfile>>,
     configured_filesystems: Option<Arc<RwLock<BTreeSet<FileSystemId>>>>,
     console_mount_sources: Arc<RwLock<BTreeMap<FileSystemId, String>>>,
@@ -112,6 +117,7 @@ impl PolicyStore {
         Self {
             pool,
             runtime: None,
+            native_hsm_outstanding_limit: DEFAULT_NATIVE_HSM_OUTSTANDING_LIMIT,
             read_heat: Arc::default(),
             configured_filesystems: None,
             console_mount_sources: Arc::default(),
@@ -126,6 +132,12 @@ impl PolicyStore {
 
     pub fn with_execution_runtime(mut self, runtime: policy::execution::Runtime) -> Self {
         self.runtime = Some(runtime);
+        self
+    }
+
+    /// Override the per-filesystem durable pending-operation limit for native HSM actions.
+    pub fn with_native_hsm_outstanding_limit(mut self, limit: u64) -> Self {
+        self.native_hsm_outstanding_limit = limit.max(1);
         self
     }
 

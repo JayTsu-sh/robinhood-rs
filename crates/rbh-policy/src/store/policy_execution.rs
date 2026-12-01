@@ -144,6 +144,7 @@ impl Usage {
 enum AdmissionBlock {
     PolicyBudget,
     MigrationBusy,
+    NativeHsmOutstandingLimit,
 }
 
 impl AdmissionBlock {
@@ -151,11 +152,12 @@ impl AdmissionBlock {
         match self {
             Self::PolicyBudget => "policy_run_budget",
             Self::MigrationBusy => "filesystem_migration_busy",
+            Self::NativeHsmOutstandingLimit => "filesystem_hsm_outstanding_limit",
         }
     }
 
     fn is_capacity(&self) -> bool {
-        matches!(self, Self::MigrationBusy)
+        matches!(self, Self::MigrationBusy | Self::NativeHsmOutstandingLimit)
     }
 }
 
@@ -853,6 +855,18 @@ impl PolicyStore {
             let limit = u64::from(self.filesystem_migration_limit(dispatch)).min(previous_limit.unwrap_or(u64::MAX));
             if active >= limit || self.pool_jobs.lock().await.len() >= self.pool_job_limit() as usize {
                 return Ok(Some(AdmissionBlock::MigrationBusy));
+            }
+        } else {
+            let pending: u64 = sqlx::query_scalar(
+                "SELECT CAST(COUNT(*) AS UNSIGNED)
+                 FROM policy_operations
+                 WHERE filesystem = ? AND pending_fid IS NOT NULL AND pending_migration_fs IS NULL",
+            )
+            .bind(dispatch.policy.filesystem.as_str())
+            .fetch_one(&self.pool)
+            .await?;
+            if pending >= self.native_hsm_outstanding_limit {
+                return Ok(Some(AdmissionBlock::NativeHsmOutstandingLimit));
             }
         }
         Ok(None)
