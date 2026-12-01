@@ -134,7 +134,7 @@ test('runs page and active run controls omit operator approval UI while keeping 
 
   await page.goto('/console/#/runs');
   await expect(page.getByText('待审批')).toHaveCount(0);
-  await page.getByLabel('调度状态').click();
+  await page.getByRole('combobox', { name: '调度状态' }).click();
   await expect(page.getByRole('option', { name: '待人工审批' })).toHaveCount(0);
   await page.keyboard.press('Escape');
 
