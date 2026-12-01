@@ -1,4 +1,4 @@
-import { history, Link, useParams, useSearchParams } from '@umijs/max';
+import { history, Link, useParams } from '@umijs/max';
 import { Alert, Button, Card, Col, Flex, Form, Input, Modal, Row, Steps, Tag, Typography } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import InventoryPage from '@/components/InventoryPage';
@@ -10,7 +10,6 @@ import {
   type FieldIssue, type PolicySettings, type WizardValues,
 } from '@/domain/tieringPolicy';
 import { previewPolicyDocument, type PolicyPreview } from '@/services/policyPreview';
-import { readPolicyDraft, removePolicyDraft, savePolicyDraft, type PolicyDraft } from '@/services/policyDrafts';
 import {
   getPolicy, policyDetailsPath, savePolicy, writeError, writerTransportAllowed,
   type SavedRevision,
@@ -21,30 +20,18 @@ import { requestError, useInventory } from '@/services/useInventory';
 type PreviewState = { loading: true } | { data: PolicyPreview } | { error: string };
 type SaveFailure = { message: string; conflict?: string };
 
-function draftConfirmed(draft: PolicyDraft, filesystems: FilesystemResource[]) {
-  const limit = Math.min(5, Math.max(0, draft.confirmed ?? 0));
-  for (let index = 0; index < limit; index += 1) {
-    if (validateStep(steps[index].id, draft.values, filesystems, draft.settings).length) return index;
-  }
-  return limit;
-}
-
-function Editor({ initial, settings: initialSettings, base: initialBase, filesystems, reload, currentRevision, exitRecovery, slot }: {
+function Editor({ initial, settings: initialSettings, base: initialBase, filesystems, reload }: {
   initial: WizardValues; settings: PolicySettings; base?: SavedRevision; filesystems: FilesystemResource[];
-  reload: (signal: AbortSignal) => Promise<void>; currentRevision?: string; exitRecovery?: () => void; slot?: string;
+  reload: (signal: AbortSignal) => Promise<void>;
 }) {
   const [form] = Form.useForm();
-  const [draft, setDraft] = useState(() => readPolicyDraft(initialBase?.id, slot));
-  const restored = slot ? draft : undefined;
-  const [initialValues] = useState(restored?.values ?? initial);
+  const [initialValues] = useState(initial);
   const [values, setValues] = useState(initialValues);
-  const [base, setBase] = useState(restored?.base ?? initialBase);
-  const [settings, setSettings] = useState(restored?.settings ?? initialSettings);
-  const [confirmed, setConfirmed] = useState(() => restored ? draftConfirmed(restored, filesystems) : 0);
-  const [step, setStep] = useState(confirmed);
-  const [dirty, setDirty] = useState(!!exitRecovery);
-  const [editingDraft, setEditingDraft] = useState(!!restored || !!exitRecovery);
-  const [draftNotice, setDraftNotice] = useState<{ type: 'success' | 'error'; text: string }>();
+  const [base, setBase] = useState(initialBase);
+  const [settings, setSettings] = useState(initialSettings);
+  const [confirmed, setConfirmed] = useState(0);
+  const [step, setStep] = useState(0);
+  const [dirty, setDirty] = useState(false);
   const [invalid, setInvalid] = useState<FieldIssue[]>([]);
   const [preview, setPreview] = useState<PreviewState>();
   const [failure, setFailure] = useState<SaveFailure>();
@@ -97,7 +84,6 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     }
     setValues(readValues());
     setDirty(true);
-    setDraftNotice(undefined);
     form.setFields(invalid.map(({ name }) => ({ name, errors: [] })));
     setInvalid([]);
     setConfirmed((previous) => Math.min(previous, step));
@@ -129,22 +115,6 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     }
   }
 
-  function storeDraft() {
-    const draftSlot = editingDraft && draft ? draft.slot :
-      Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => byte.toString(16).padStart(2, '0')).join('');
-    const nextDraft: PolicyDraft = {
-      version: 1, values: readValues(), base, settings, confirmed, slot: draftSlot, savedAt: Date.now(),
-    };
-    try {
-      savePolicyDraft(nextDraft);
-      setDraft(nextDraft);
-      setEditingDraft(true);
-      setDraftNotice({ type: 'success', text: '草稿已保存到当前浏览器' });
-    } catch {
-      setDraftNotice({ type: 'error', text: '浏览器无法保存草稿' });
-    }
-  }
-
   function replace(config: WizardValues, policy: PolicySettings, revision: SavedRevision | undefined, modified: boolean) {
     form.resetFields();
     form.setFieldsValue(config);
@@ -160,31 +130,9 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     invalidatePreview();
   }
 
-  function restoreDraft() {
-    if (!draft || (dirty && !window.confirm('用浏览器中的草稿替换当前表单？'))) return;
-    replace(draft.values, draft.settings, draft.base, true);
-    setConfirmed(draftConfirmed(draft, filesystems));
-    setEditingDraft(true);
-    setDraftNotice({ type: 'success', text: '已恢复本地草稿' });
-  }
-
-  function clearDraft() {
-    if (!draft || !editingDraft) return;
-    try {
-      removePolicyDraft(draft);
-    } catch {
-      setDraftNotice({ type: 'error', text: '浏览器无法清除草稿' });
-    }
-    setDraft(null);
-    setEditingDraft(false);
-  }
-
   function reset() {
-    if (!window.confirm('重置当前表单并清除本地草稿？')) return;
+    if (!window.confirm('重置当前表单？')) return;
     replace(initial, initialSettings, initialBase, false);
-    setDraftNotice({ type: 'success', text: '表单已重置' });
-    clearDraft();
-    exitRecovery?.();
   }
 
   async function reloadCurrent() {
@@ -227,7 +175,6 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     setFailure(undefined);
     try {
       const saved = await savePolicy(policyDocument(config, settings), base, token);
-      clearDraft();
       allowNavigation.current = true;
       history.replace(policyDetailsPath(saved.idExact));
     } catch (error) {
@@ -263,8 +210,6 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     }
   }
 
-  const canRestore = draft && String(draft.base?.id ?? '') === String(initialBase?.id ?? '');
-  const stale = base && currentRevision !== undefined && String(base.revision) !== currentRevision;
   const validationMessage = invalid.find(({ name }) => name.length === 1 && name[0] === 'rules');
   const busy = saving || reloading;
   return (
@@ -277,12 +222,8 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
       </Card>
       <Flex gap={8} wrap align="center">
         {initialBase && <Tag>编辑修订 {base?.revision}</Tag>}
-        <Button disabled={busy} onClick={storeDraft}>保存草稿</Button>
-        {canRestore && <Button disabled={busy} onClick={restoreDraft}>恢复草稿</Button>}
         <Button disabled={busy} onClick={reset}>重置表单</Button>
-        {draftNotice && <Typography.Text role="status" type={draftNotice.type === 'error' ? 'danger' : 'success'}>{draftNotice.text}</Typography.Text>}
       </Flex>
-      {stale && <Alert type="warning" showIcon message={`草稿基于修订 ${base.revision}，当前修订为 ${currentRevision}`} />}
       {failure && (
         <Alert showIcon type="error"
           message={failure.conflict ? `修订冲突 · 当前修订 ${failure.conflict}` : '保存失败'}
@@ -339,7 +280,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
   );
 }
 
-function PolicyWizardPage({ id, slot }: { id?: string; slot?: string }) {
+function PolicyWizardPage({ id }: { id?: string }) {
   const load = useCallback(async (signal: AbortSignal) => {
     const [filesystems, row] = await Promise.all([
       listFilesystems(signal), id ? getPolicy(id, signal) : Promise.resolve(undefined),
@@ -347,39 +288,32 @@ function PolicyWizardPage({ id, slot }: { id?: string; slot?: string }) {
     return { filesystems, row, editable: row ? readEditablePolicy(row.definition) : null };
   }, [id]);
   const { state, refresh } = useInventory(load);
-  const [recover, setRecover] = useState(false);
   const [reloaded, setReloaded] = useState<Awaited<ReturnType<typeof load>>>();
   async function reload(signal: AbortSignal) {
     const next = await load(signal);
     if (!signal.aborted) {
-      setRecover(false);
       setReloaded(next);
     }
   }
   const data = reloaded ?? (state.status === 'ready' ? state.data : null);
   const row = data?.row;
   const editable = data?.editable;
-  const draft = row && !editable ? readPolicyDraft(row.idExact, slot) : null;
-  const recovered = recover || slot ? draft : null;
   const title = id ? '编辑策略' : '新建策略';
   return (
     <InventoryPage title={title} status={state.status} error={state.status === 'error' ? state.message : undefined}
       refresh={state.status === 'error' ? refresh : undefined}
       action={<Link to={id ? policyDetailsPath(id) : '/policies'}>返回{id ? '策略详情' : '策略列表'}</Link>}>
       {data && (
-        row && !editable && !recovered ? (
+        row && !editable ? (
           <Alert type="info" showIcon message="此修订可只读查看和导出"
             action={<Flex align="center" wrap gap={8}>
-              {draft && <Button onClick={() => setRecover(true)}>恢复草稿</Button>}
               <Link to={policyDetailsPath(row.idExact, row.revisionExact)}>查看策略修订</Link>
             </Flex>} />
         ) : (
           <Editor key={row?.revisionExact ?? 'new'}
-            initial={editable?.values ?? recovered?.values ?? newWizardValues()}
-            settings={editable?.settings ?? recovered?.settings ?? { enabled: false, mode: 'preview' }}
-            slot={slot}
-            base={recovered?.base ?? (row && { id: row.idExact, revision: row.revisionExact })}
-            currentRevision={row?.revisionExact} exitRecovery={recovered ? () => setRecover(false) : undefined}
+            initial={editable?.values ?? newWizardValues()}
+            settings={editable?.settings ?? { enabled: false, mode: 'preview' }}
+            base={row && { id: row.idExact, revision: row.revisionExact }}
             filesystems={data.filesystems} reload={reload} />
         )
       )}
@@ -389,7 +323,5 @@ function PolicyWizardPage({ id, slot }: { id?: string; slot?: string }) {
 
 export default function PolicyWizard() {
   const { id } = useParams();
-  const [params] = useSearchParams();
-  const slot = params.get('draft') ?? undefined;
-  return <PolicyWizardPage key={`${id ?? 'new'}/${slot ?? ''}`} id={id} slot={slot} />;
+  return <PolicyWizardPage key={id ?? 'new'} id={id} />;
 }

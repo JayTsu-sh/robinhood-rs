@@ -10,7 +10,6 @@ import PolicyJson from '@/components/PolicyJson';
 import RunHistoryTable from '@/components/RunHistoryTable';
 import { policyPoolPair, readEditablePolicy } from '@/domain/tieringPolicy';
 import { executionFilters, getRunStatistics, runHistoryPath } from '@/services/executions';
-import { readPolicyDraft } from '@/services/policyDrafts';
 import { getPolicy, getPolicyDefinition, policyDetailsPath, policyEditPath, type PolicyRevision } from '@/services/policies';
 import { filesystemDetailsPath } from '@/services/tiering';
 import { requestError, useInventory } from '@/services/useInventory';
@@ -80,7 +79,6 @@ function Details({ row, historical, refresh, refreshKey }: {
         {decoded && !historical && <Link to={policyEditPath(id)}>编辑策略</Link>}
         {pair && !historical && <PolicyExecutionActions id={id} revision={revision} name={metadata.name}
           enabled={spec.enabled !== false} showToggle latestRun={row.latestRun} onRefresh={refresh} />}
-        {!decoded && !historical && readPolicyDraft(id) && <Link to={policyEditPath(id)}>查看本地草稿</Link>}
         <Button loading={downloading} onClick={exportDefinition}>导出策略 JSON</Button>
       </Flex>
       {exportError && <Alert showIcon type="error" message="导出失败" description={exportError} />}

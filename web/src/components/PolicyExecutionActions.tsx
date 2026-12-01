@@ -6,7 +6,9 @@ import { deletePolicy, requestPolicyRun, setPolicyEnabled, writeError, writerTra
 import { requestError } from '@/services/useInventory';
 import { isActiveRun } from './ExecutionStatus';
 
-const labels = { enable: '启用策略', disable: '停用策略', run: '立即运行', delete: '删除策略' };
+const linkStyle = { padding: 0, height: 'auto', lineHeight: 'inherit', border: 0 };
+
+const labels = { enable: '启用', disable: '停用', run: '立即运行', delete: '删除' };
 type Action = keyof typeof labels;
 const explanations: Record<Action, string> = {
   enable: '启用会保存一个新修订，并按策略配置的周期调度。',
@@ -23,11 +25,12 @@ interface Props {
   latestRun?: LatestRun;
   showToggle?: boolean;
   showDelete?: boolean;
+  compact?: boolean;
   onRefresh: () => void;
 }
 
 export default function PolicyExecutionActions(
-  { id, revision, name, enabled, latestRun, showToggle, showDelete, onRefresh }: Props,
+  { id, revision, name, enabled, latestRun, showToggle, showDelete, compact = false, onRefresh }: Props,
 ) {
   const [action, setAction] = useState<Action>();
   const [saving, setSaving] = useState(false);
@@ -104,15 +107,15 @@ export default function PolicyExecutionActions(
   }
 
   return (
-    <Flex gap={12} align="center" wrap>
-      {showToggle && <Button onClick={() => setAction(enabled ? 'disable' : 'enable')}>
+    <Flex gap={compact ? 10 : 12} align="center" wrap={!compact}>
+      {showToggle && <Button type={compact ? 'link' : 'default'} style={compact ? linkStyle : undefined} onClick={() => setAction(enabled ? 'disable' : 'enable')}>
         {enabled ? labels.disable : labels.enable}
       </Button>}
       {enabled && active
         ? <Link to={runDetailsPath(latestRun.id)}>查看当前运行</Link>
-        : <Button type={showToggle ? 'default' : 'link'} style={showToggle ? undefined : { padding: 0 }}
+        : <Button type={showToggle && !compact ? 'default' : 'link'} style={showToggle && !compact ? undefined : linkStyle}
             disabled={!enabled} onClick={() => setAction('run')}>{labels.run}</Button>}
-      {showDelete && <Button type="link" danger style={{ padding: 0 }} disabled={hasActiveRun}
+      {showDelete && <Button type="link" danger style={linkStyle} disabled={hasActiveRun}
         onClick={() => setAction('delete')}>{labels.delete}</Button>}
       <Modal title={action && labels[action]} open={action !== undefined} onCancel={close} onOk={submit}
         okText={action && labels[action]} cancelText="取消" confirmLoading={saving}

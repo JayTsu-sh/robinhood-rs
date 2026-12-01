@@ -75,7 +75,7 @@ test('the daemon serves the compiled console and its real read APIs', { tag: '@d
       rule.action.params?.sourcePool && rule.action.params?.targetPool)?.action?.params;
     await expect(row).toContainText(`${pair?.sourcePool} → ${pair?.targetPool}`);
     await expect(row).toContainText(spec.enabled === false ? '已停用' : '已启用');
-    await expect(row.getByRole('cell').nth(1)).toHaveText(String(id));
+    await expect(row.getByRole('cell').nth(0)).toHaveText(String(id));
     await expect(row.getByRole('cell').nth(2)).toHaveText(String(revision));
   }
   await page.getByRole('link', { name: 'Lustre 集群' }).click();
@@ -128,6 +128,7 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   let revision = 7;
   let retired = false;
   let active = true;
+  let enabled = false;
   await page.route('**/api/policies?configuredOnly=true&includeLatestRun=true', (route) =>
     route.fulfill({
       status,
@@ -141,7 +142,7 @@ test('policies show saved values and distinguish empty, filtered, and failed req
           definition: {
             metadata: { name: '按访问时间降温' },
             spec: {
-              enabled: false,
+              enabled,
               target: { filesystem: 'lab-a' },
               rules: {
                 defaults: { action: { type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'warm' } } },
@@ -169,6 +170,13 @@ test('policies show saved values and distinguish empty, filtered, and failed req
       ],
     }),
   );
+  await page.route('**/api/policies/42', (route) => {
+    expect(route.request().method()).toBe('PATCH');
+    expect(route.request().headers()['if-match']).toBe(`"${revision}"`);
+    enabled = route.request().postDataJSON().enabled;
+    revision += 1;
+    return route.fulfill({ json: { idExact: '42', revisionExact: String(revision) } });
+  });
   await page.goto('/console/#/policies');
   const row = page.getByRole('row').filter({ hasText: '按访问时间降温' });
   await expect(row).toContainText('42');
@@ -176,9 +184,25 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await expect(row).toContainText('lab-a');
   await expect(row).toContainText('hot → cold');
   await expect(row).toContainText('已停用');
+  await expect(page.getByRole('columnheader').first()).toHaveText('策略 ID');
+  await expect(page.getByRole('columnheader').nth(1)).toHaveText('策略名称');
+  await expect(page.locator('.ant-statistic-title')).toHaveText(['已启用策略', '已停用策略', '近 24 小时全局完成对象']);
+  await expect(page.locator('.ant-statistic-content').nth(0)).toHaveText('0');
+  await expect(page.locator('.ant-statistic-content').nth(1)).toHaveText('1');
+  await row.getByRole('button', { name: '启用' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '启用' }).click();
+  await expect(row.getByRole('button', { name: '停用' })).toBeVisible();
+  await expect(row.getByRole('button', { name: '启用' })).toHaveCount(0);
+  await expect(page.locator('.ant-statistic-content').nth(0)).toHaveText('1');
+  await row.getByRole('button', { name: '停用' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '停用' }).click();
+  await expect(row.getByRole('button', { name: '启用' })).toBeVisible();
+  await expect(page.locator('.ant-statistic-content').nth(1)).toHaveText('1');
+  revision = 7;
+
   await expect(row).toContainText('派发中');
   await expect(row.getByRole('link', { name: '#501' })).toHaveAttribute('href', '#/runs/501');
-  const deleteButton = row.getByRole('button', { name: '删除策略' });
+  const deleteButton = row.getByRole('button', { name: '删除' });
   await expect(deleteButton).toBeDisabled();
   await expect(page.getByText('原生归档')).toHaveCount(0);
   const runState = page.getByRole('combobox', { name: '当前或最近运行状态' });
@@ -216,8 +240,8 @@ test('policies show saved values and distinguish empty, filtered, and failed req
     retired = true;
     return route.fulfill({ status: 204 });
   });
-  const dialog = page.getByRole('dialog', { name: '删除策略' });
-  const confirm = dialog.getByRole('button', { name: '删除策略' });
+  const dialog = page.getByRole('dialog', { name: '删除' });
+  const confirm = dialog.getByRole('button', { name: '删除' });
   const submitWithToken = async () => {
     await deleteButton.click();
     await expect(dialog).toContainText('按访问时间降温');

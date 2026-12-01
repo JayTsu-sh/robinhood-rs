@@ -1,57 +1,49 @@
 import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useSearchParams } from '@umijs/max';
-import { Button, Empty, Flex, Input, Select, Tag } from 'antd';
+import { Button, Empty, Flex, Input, Select, Tag, Typography } from 'antd';
 import { useCallback, useState } from 'react';
 import { LatestRunLink, runStateOptions } from '@/components/ExecutionStatus';
 import InventoryPage from '@/components/InventoryPage';
 import InventoryStatistics from '@/components/InventoryStatistics';
 import PolicyExecutionActions from '@/components/PolicyExecutionActions';
 import { policyDetailsPath, policyEditPath } from '@/services/policies';
-import { draftPath, listPolicyDrafts, type PolicyDraft } from '@/services/policyDrafts';
 import { getRunStatistics } from '@/services/executions';
 import { filesystemDetailsPath, listTieringPolicies, type TieringPolicy } from '@/services/tiering';
 import { useInventory } from '@/services/useInventory';
 import { usePolicyEvents } from '@/services/usePolicyEvents';
 
 const columns: ProColumns<TieringPolicy>[] = [
+  { title: '策略 ID', dataIndex: 'id', width: 85 },
   {
     title: '策略名称',
     dataIndex: 'name',
-    width: 220,
+    width: 200,
+    ellipsis: true,
     render: (_, row) => <Link to={policyDetailsPath(row.id)}>{row.name}</Link>,
   },
-  { title: '策略 ID', dataIndex: 'id', width: 105 },
-  { title: '当前修订', dataIndex: 'revision', width: 110 },
+  { title: '当前修订', dataIndex: 'revision', width: 95 },
   {
     title: '文件系统',
     dataIndex: 'filesystem',
-    width: 145,
+    width: 110,
     render: (_, { filesystem }) => <Link className="console-mono" to={filesystemDetailsPath(filesystem)}>{filesystem}</Link>,
   },
   {
     title: '源池 → 目标池',
-    width: 210,
+    width: 180,
     render: (_, row) => <span className="console-mono">{row.sourcePool} → {row.targetPool}</span>,
   },
   {
     title: '启用状态',
-    width: 120,
+    width: 105,
     render: (_, row) => <Tag color={row.enabled ? 'success' : 'default'}>{row.enabled ? '已启用' : '已停用'}</Tag>,
   },
   {
     title: '当前或最近运行',
-    width: 205,
+    width: 225,
     render: (_, row) => <LatestRunLink run={row.latestRun} />,
   },
-];
-
-const draftColumns: ProColumns<PolicyDraft>[] = [
-  { title: '草稿名称', render: (_, draft) => <Link to={draftPath(draft)}>{draft.values.name || '未命名草稿'}</Link> },
-  { title: '文件系统', render: (_, { values }) => values.filesystem || '—' },
-  { title: '源池 → 目标池', render: (_, { values }) => `${values.sourcePool || '—'} → ${values.targetPool || '—'}` },
-  { title: '状态', render: () => <Tag color="gold">草稿</Tag> },
-  { title: '已确认配置', render: (_, { confirmed }) => `${confirmed ?? 0} / 5` },
 ];
 
 export default function Policies() {
@@ -72,31 +64,29 @@ export default function Policies() {
   const stats = statState.status === 'ready' ? statState.data : undefined;
   const actions: ProColumns<TieringPolicy> = {
     title: '操作',
-    width: 175,
-    render: (_, row) => <Flex gap={12} align="center" wrap>
+    width: 210,
+    render: (_, row) => <Flex gap={10} align="center" style={{ whiteSpace: 'nowrap' }}>
       {row.editable && <Link to={policyEditPath(row.id)}>编辑</Link>}
-      <PolicyExecutionActions key={row.revision} {...row} showDelete onRefresh={refreshAll} />
+      <PolicyExecutionActions key={row.revision} {...row} showToggle showDelete compact onRefresh={refreshAll} />
     </Flex>,
   };
   const [search, setSearch] = useState('');
-  const [drafts] = useState(listPolicyDrafts);
   const [runState, setRunState] = useState('all');
   const policyId = params.get('policy');
   const requestedStatus = params.get('enabled');
-  const enabled = requestedStatus === 'enabled' || requestedStatus === 'disabled' || (!filesystem && requestedStatus === 'draft')
+  const enabled = requestedStatus === 'enabled' || requestedStatus === 'disabled'
     ? requestedStatus : 'all';
   const allRows = state.status === 'ready' ? state.data : [];
   const scopedRows = filesystem ? allRows.filter((row) => row.filesystem === filesystem) : allRows;
   const query = search.trim().toLowerCase();
   const rows = scopedRows.filter((row) =>
     (!policyId || String(row.id) === policyId) &&
-    (enabled !== 'draft' && (enabled === 'all' || row.enabled === (enabled === 'enabled'))) &&
+    (enabled === 'all' || row.enabled === (enabled === 'enabled')) &&
     (runState === 'all' || (row.latestRun?.state ?? 'never') === runState) &&
     [row.name, String(row.id), row.filesystem, row.sourcePool, row.targetPool]
       .some((value) => value.toLowerCase().includes(query)),
   );
-  const visibleDrafts = !filesystem && !policyId && runState === 'all' && ['all', 'draft'].includes(enabled) ? drafts.filter(({ values }) =>
-    [values.name, values.filesystem, values.sourcePool, values.targetPool].some((value) => value.toLowerCase().includes(query))) : [];
+  const filtered = rows.length !== scopedRows.length;
 
   return (
     <InventoryPage
@@ -108,10 +98,8 @@ export default function Policies() {
       primaryAction={<Button type="primary" icon={<PlusOutlined />} href="#/policies/new">新建策略</Button>}
     >
       <InventoryStatistics items={[
-        ['已保存策略', scopedRows.length],
         ['已启用策略', scopedRows.filter(({ enabled }) => enabled).length],
-        ...(filesystem ? [] : [['本地草稿', drafts.length] satisfies [string, number]]),
-        ['全局活动执行', stats ? stats.queued + stats.running + stats.paused : '—'],
+        ['已停用策略', scopedRows.filter(({ enabled }) => !enabled).length],
         ['近 24 小时全局完成对象', stats?.completedLastDay ?? '—'],
       ]} />
       <div className="console-table">
@@ -127,6 +115,7 @@ export default function Policies() {
           />
           <Select
             aria-label="策略启用状态"
+            style={{ minWidth: 116 }}
             value={enabled}
             onChange={(status) => {
               const next = new URLSearchParams(params);
@@ -138,14 +127,20 @@ export default function Policies() {
               { value: 'all', label: '全部状态' },
               { value: 'enabled', label: '已启用' },
               { value: 'disabled', label: '已停用' },
-              ...(filesystem ? [] : [{ value: 'draft', label: '草稿' }]),
             ]}
           />
-          <Select aria-label="当前或最近运行状态" value={runState} onChange={setRunState} virtual={false} options={[
-            { value: 'all', label: '全部运行状态' },
-            { value: 'never', label: '未执行' },
-            ...runStateOptions,
-          ]} />
+          <Select
+            aria-label="当前或最近运行状态"
+            style={{ minWidth: 136 }}
+            value={runState}
+            onChange={setRunState}
+            virtual={false}
+            options={[
+              { value: 'all', label: '全部运行状态' },
+              { value: 'never', label: '未执行' },
+              ...runStateOptions,
+            ]}
+          />
           <Button
             disabled={!policyId && !filesystem && !search && enabled === 'all' && runState === 'all'}
             onClick={() => {
@@ -162,27 +157,25 @@ export default function Policies() {
           </Button>
           {filesystem && <Tag>文件系统 {filesystem}</Tag>}
           {policyId && <Tag>策略 ID {policyId}</Tag>}
+          <Typography.Text type="secondary" style={{ marginLeft: 'auto', whiteSpace: 'nowrap' }}>
+            {filtered ? `显示 ${rows.length} / ${scopedRows.length} 条策略` : `共 ${scopedRows.length} 条策略`}
+          </Typography.Text>
         </div>
-        {(enabled !== 'draft' && (rows.length > 0 || !visibleDrafts.length)) && <ProTable
+        <ProTable
+          size="middle"
           columns={[...columns, actions]}
           dataSource={rows}
           rowKey="id"
           search={false}
           toolBarRender={false}
           pagination={rows.length > 10 ? { defaultPageSize: 10 } : false}
-          scroll={{ x: 1130 }}
+          scroll={{ x: 1210 }}
           locale={{
             emptyText: <Empty className="console-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description={
               allRows.length ? '没有符合筛选条件的策略' : '暂无分层策略'
             } />,
           }}
-        />}
-        {(visibleDrafts.length > 0 || enabled === 'draft') && <ProTable
-          columns={draftColumns} dataSource={visibleDrafts} rowKey={draftPath}
-          search={false} toolBarRender={false} pagination={visibleDrafts.length > 10 ? { defaultPageSize: 10 } : false}
-          scroll={{ x: 720 }}
-          locale={{ emptyText: <Empty className="console-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无符合条件的本地草稿" /> }}
-        />}
+        />
       </div>
     </InventoryPage>
   );

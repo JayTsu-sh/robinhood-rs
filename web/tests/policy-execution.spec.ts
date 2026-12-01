@@ -141,8 +141,8 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   const saved = await (await request.get(`/api/policies/${policy}`)).json();
   expect(saved.definition.spec).toMatchObject({ enabled: false, trigger: { type: 'periodic', interval: '1m' } });
   await expect(page.getByRole('button', { name: '立即运行' })).toBeDisabled();
-  await page.getByRole('button', { name: '启用策略' }).click();
-  await confirm('启用策略');
+  await page.getByRole('button', { name: '启用' }).click();
+  await confirm('启用');
   await expect(page.getByText('修订 2', { exact: true })).toBeVisible();
 
   await page.getByRole('link', { name: '返回策略列表' }).click();
@@ -222,8 +222,8 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   expect(readFileSync(periodicAlias)).toEqual(Buffer.alloc(125, 5));
 
   await page.goto(`/console/#/policies/${policy}`);
-  await page.getByRole('button', { name: '停用策略' }).click();
-  await confirm('停用策略');
+  await page.getByRole('button', { name: '停用' }).click();
+  await confirm('停用');
   await expect(page.getByText('修订 3', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '立即运行' })).toBeDisabled();
   expect((await readRun(request, manualRun)).revisionExact).toBe('2');

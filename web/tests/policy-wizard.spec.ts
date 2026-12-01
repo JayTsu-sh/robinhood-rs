@@ -20,7 +20,7 @@ async function mockWizardResources(page: Page) {
   }));
 }
 
-test('a tiering draft can be resumed and revalidated after changing the filesystem', async ({ page }) => {
+test('the wizard validates filesystem changes and discards unsaved forms without draft actions', async ({ page }) => {
   await mockWizardResources(page);
   await page.goto('/console/#/policies');
   await page.getByRole('link', { name: '新建策略' }).click();
@@ -37,20 +37,20 @@ test('a tiering draft can be resumed and revalidated after changing the filesyst
   await page.getByLabel('起始目录').fill('/team');
   await page.getByRole('button', { name: '添加排除目录' }).click();
   await page.getByLabel('排除子目录 1').fill('/team/archive');
-  await page.getByRole('button', { name: '保存草稿' }).click();
-  await expect(page.getByText('草稿已保存到当前浏览器')).toBeVisible();
+  await expect(page.getByRole('button', { name: /保存草稿|恢复草稿/ })).toHaveCount(0);
   page.once('dialog', (dialog) => dialog.dismiss());
   await page.getByRole('link', { name: 'Lustre 集群' }).click();
   await expect(page.getByRole('heading', { name: '新建策略' })).toBeVisible();
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('link', { name: 'Lustre 集群' }).click();
   await expect(page.getByRole('heading', { name: 'Lustre 集群' })).toBeVisible();
-  await page.goto('/console/#/policies/new');
-  await page.getByRole('button', { name: '恢复草稿' }).click();
-  await expect(page.getByLabel('策略名称')).toHaveValue('daily-tiering');
-  await page.getByRole('button', { name: '下一步' }).click();
-  await expect(page.getByLabel('排除子目录 1')).toHaveValue('/team/archive');
-  await page.getByRole('button', { name: '上一步' }).click();
+  await page.goto('/console/#/policies/new?draft=legacy');
+  await expect(page.getByLabel('策略名称')).toHaveValue('');
+  await expect(page.getByRole('button', { name: /保存草稿|恢复草稿/ })).toHaveCount(0);
+  await page.getByLabel('策略名称').fill('fresh-tiering');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  await select(page, '源池', 'hot');
+  await select(page, '目标池', 'cold');
   await select(page, 'Lustre 文件系统', 'lab-b');
   await expect(page.getByText('选择源池', { exact: true })).toBeVisible();
   await expect(page.getByText('选择目标池', { exact: true })).toBeVisible();
@@ -371,7 +371,7 @@ test('the compiled wizard previews and saves a real disabled revision, with exac
   await saveWithWriter();
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
   await expect(page.getByText('已停用', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '启用策略' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '启用' })).toBeVisible();
   await expect(page.getByRole('button', { name: '立即运行' })).toBeDisabled();
   const pathMatch = /\/policies\/(\d+)$/.exec(page.url());
   expect(pathMatch).not.toBeNull();
