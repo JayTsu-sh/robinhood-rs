@@ -47,7 +47,6 @@ pub fn api_routes() -> Router<AppState> {
         )
         .route("/policies/{id}/run", post(run_policy_now))
         .route("/policies/{id}/runs", get(list_policy_runs))
-        .route("/policies/{id}/breaker/reset", post(reset_policy_breaker))
         .route("/policies/{id}/runs/{run}/operations", get(list_run_operations))
         .route("/policies/preview", post(preview_policy_document))
         .route("/policies/{id}/preview", post(preview_policy))
@@ -304,15 +303,6 @@ struct RunRequest {
 struct RunPage {
     #[serde(default)]
     after_id: u64,
-}
-
-async fn reset_policy_breaker(
-    State(state): State<AppState>, Path(id): Path<u64>, Extension(writers): Extension<crate::PolicyWriters>,
-    headers: HeaderMap,
-) -> Result<StatusCode, ApiError> {
-    let actor = writers.authorize(&headers)?;
-    state.policy_store.reset_policy_breaker(id, actor).await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn list_policy_runs(
@@ -1404,13 +1394,11 @@ pub(crate) mod scoped_api_tests {
                     ]
                 },
                 "execution": {
-                    "profileRef": "builtin-preview",
                     "activation": {"mode": "preview"},
                     "budget": {"run": {
                         "maxOperations": 10, "maxSubmitAttempts": 10, "maxObjectLogicalBytes": "1GiB"
                     }}
-                },
-                "governance": {"authorizationRef": "builtin-preview", "approvalPolicyRef": "builtin-preview"}
+                }
             }
         })
     }
@@ -1621,6 +1609,84 @@ pub(crate) mod scoped_api_tests {
     }
 
     #[tokio::test]
+    async fn policy_rejects_removed_require_operator_approval_field() {
+        let server = policy_test_server(state_without_database_connection());
+        let mut document = archive_policy("lustre", "archive-preview");
+        document["spec"]["execution"]["requireOperatorApproval"] = true.into();
+        for request in [
+            server.post("/api/policies"),
+            server.put("/api/policies/123"),
+            server.post("/api/policies/preview"),
+        ] {
+            let response = request.json(&document).await;
+            response.assert_status_bad_request();
+            let body: serde_json::Value = response.json();
+            let message = body["error"].as_str().unwrap();
+            assert!(
+                message.contains("unknown field `requireOperatorApproval`"),
+                "unexpected error: {message}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn policy_rejects_removed_governance_and_profile_ref_fields() {
+        let server = policy_test_server(state_without_database_connection());
+        let mut with_profile_ref = archive_policy("lustre", "archive-preview");
+        with_profile_ref["spec"]["execution"]["profileRef"] = "builtin-preview".into();
+        let mut with_governance = archive_policy("lustre", "archive-preview");
+        with_governance["spec"]["governance"] =
+            serde_json::json!({"authorizationRef": "builtin-preview", "approvalPolicyRef": "builtin-preview"});
+
+        for (document, expected) in [
+            (with_profile_ref, "unknown field `profileRef`"),
+            (with_governance, "unknown field `governance`"),
+        ] {
+            for request in [
+                server.post("/api/policies"),
+                server.put("/api/policies/123"),
+                server.post("/api/policies/preview"),
+            ] {
+                let response = request.json(&document).await;
+                response.assert_status_bad_request();
+                let body: serde_json::Value = response.json();
+                let message = body["error"].as_str().unwrap();
+                assert!(message.contains(expected), "unexpected error: {message}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn removed_governance_and_breaker_routes_return_not_found() {
+        let server = policy_test_server(state_without_database_connection());
+        for path in [
+            "/api/execution-profiles",
+            "/api/execution-profiles/builtin-preview",
+            "/api/authorization-policies",
+            "/api/authorization-policies/builtin-preview",
+            "/api/approval-policies",
+            "/api/approval-policies/builtin-preview",
+            "/api/system-safety-policies",
+            "/api/system-safety-policies/default",
+        ] {
+            server.get(path).await.assert_status_not_found();
+        }
+        for path in [
+            "/api/execution-profiles",
+            "/api/authorization-policies",
+            "/api/approval-policies",
+            "/api/system-safety-policies",
+            "/api/policies/1/breaker/reset",
+        ] {
+            server
+                .post(path)
+                .json(&serde_json::json!({}))
+                .await
+                .assert_status_not_found();
+        }
+    }
+
+    #[tokio::test]
     async fn policy_preview_uses_scoped_candidates_and_preserves_the_latest_revision() {
         if !integration_enabled() {
             return;
@@ -1696,7 +1762,6 @@ pub(crate) mod scoped_api_tests {
         let server = build_server(store);
         let mut document = archive_policy(first.as_str(), &format!("archive-preview-{suffix}"));
         for (field, value, error_field) in [
-            ("/spec/execution/profileRef", "unknown".into(), "profileRef"),
             ("/spec/rules/entries/0/match/field", "object.fizz".into(), "match.field"),
             ("/spec/rules/entries/0/match/op", "less".into(), "match.op"),
             (
@@ -1770,7 +1835,7 @@ pub(crate) mod scoped_api_tests {
         assert_eq!(preview["candidateCount"], 1);
         assert_eq!(preview["estimatedBytes"], 64);
 
-        check_resource_bindings(&server, &first, suffix, &policy_url, &preview_url, document).await;
+        check_resource_bindings(&server, suffix, &policy_url, &preview_url, document).await;
         server.delete(&policy_url).await.assert_status(StatusCode::NO_CONTENT);
         server.get(&policy_url).await.assert_status_not_found();
         server
@@ -1780,113 +1845,47 @@ pub(crate) mod scoped_api_tests {
     }
 
     async fn check_resource_bindings(
-        server: &TestServer, filesystem: &FileSystemId, suffix: &str, policy_url: &str, preview_url: &str,
-        mut policy: serde_json::Value,
+        server: &TestServer, suffix: &str, policy_url: &str, preview_url: &str, mut policy: serde_json::Value,
     ) {
         use serde_json::{Value, json};
 
         let name = format!("config-{suffix}");
         let alias = format!("alias-{suffix}");
-        let resources = [
-            (
-                "selectors",
-                "Selector",
-                json!({"where": {"field": "object.size", "op": "gte", "value": 64}}),
-            ),
-            (
-                "execution-profiles",
-                "ExecutionProfile",
-                json!({
-                    "concurrency": {"global": 1},
-                    "retry": {"maxAttempts": 1, "backoff": "fixed", "initialDelay": "1s", "maxDelay": "1s", "retryableErrors": ["transient_io"]},
-                    "workerLease": {"ttl": "1m", "renewEvery": "10s", "onLeaseLost": "stop_and_reconcile"},
-                    "circuitBreaker": {"scopes": [{"domain": {"key": "policy"}, "errorClasses": ["transient_io"], "evaluation": "any",
-                        "conditions": [{"type": "consecutive_failures", "threshold": 1}], "onOpen": "suspend_submissions", "resetMode": "manual"}]}
-                }),
-            ),
-            (
-                "authorization-policies",
-                "AuthorizationPolicy",
-                json!({
-                    "defaultDecision": "deny", "statements": [{"id": "archive", "decision": "allow",
-                        "subjects": {"roles": ["archive-admin"]}, "actions": ["lustre.hsm.archive"], "scope": {"filesystems": [filesystem]}}]
-                }),
-            ),
-            (
-                "approval-policies",
-                "ApprovalPolicy",
-                json!({"defaultDecision": "deny", "requirements": [
-                    {"id": "archive", "actions": ["lustre.hsm.archive"], "mode": "not_required"}
-                ]}),
-            ),
-            (
-                "system-safety-policies",
-                "SystemSafetyPolicy",
-                json!({
-                    "scope": {"filesystems": [filesystem]}, "limits": {"maxOperations": 10}
-                }),
-            ),
-        ];
-        for (collection, kind, spec) in resources {
-            let base = format!("/api/{collection}");
-            let url = format!("{base}/{name}");
-            let mut document = resource_document(kind, &name, spec);
-            let response = server
-                .post(&base)
-                .add_header("x-rbh-principal", "spoofed")
-                .json(&document)
-                .await;
-            response.assert_status(StatusCode::CREATED);
-            let created = response.json::<Value>();
-            assert_eq!(created["modifiedBy"], "config-operator");
-            assert_eq!(created["revision"], 1);
-            let list = server.get(&base).await;
-            list.assert_status_ok();
-            assert!(list.json::<Vec<Value>>().contains(&created));
-            document["metadata"]["description"] = "revision two".into();
-            let response = server.put(&url).json(&document).await;
-            response.assert_status_ok();
-            assert_eq!(response.json::<Value>()["revision"], 2);
-            let history = server.get(&format!("{url}/revisions/1")).await;
-            history.assert_status_ok();
-            assert_eq!(history.json::<Value>(), created);
-        }
-        let auto_rebound = server.get(policy_url).await;
-        auto_rebound.assert_status_ok();
-        assert!(
-            auto_rebound.json::<Value>()["resourceBindings"]
-                .as_array()
-                .unwrap()
-                .contains(&json!({"kind": "SystemSafetyPolicy", "name": name, "revision": 2}))
+        let base = "/api/selectors";
+        let selector_url = format!("{base}/{name}");
+        let mut document = resource_document(
+            "Selector",
+            &name,
+            json!({"where": {"field": "object.size", "op": "gte", "value": 64}}),
         );
+        let response = server
+            .post(base)
+            .add_header("x-rbh-principal", "spoofed")
+            .json(&document)
+            .await;
+        response.assert_status(StatusCode::CREATED);
+        let created = response.json::<Value>();
+        assert_eq!(created["modifiedBy"], "config-operator");
+        assert_eq!(created["revision"], 1);
+        let list = server.get(base).await;
+        list.assert_status_ok();
+        assert!(list.json::<Vec<Value>>().contains(&created));
+        document["metadata"]["description"] = "revision two".into();
+        let response = server.put(&selector_url).json(&document).await;
+        response.assert_status_ok();
+        assert_eq!(response.json::<Value>()["revision"], 2);
+        let history = server.get(&format!("{selector_url}/revisions/1")).await;
+        history.assert_status_ok();
+        assert_eq!(history.json::<Value>(), created);
+
         let nested = resource_document("Selector", &alias, json!({"where": {"selectorRef": name}}));
-        server
-            .post("/api/selectors")
-            .json(&nested)
-            .await
-            .assert_status(StatusCode::CREATED);
-        let selector_url = format!("/api/selectors/{name}");
+        server.post(base).json(&nested).await.assert_status(StatusCode::CREATED);
         let cycle = resource_document("Selector", &name, json!({"where": {"selectorRef": alias}}));
         let response = server.put(&selector_url).json(&cycle).await;
         response.assert_status_bad_request();
         assert!(response.json::<Value>()["error"].as_str().unwrap().contains("cycle"));
-        let invalid = resource_document(
-            "ApprovalPolicy",
-            &name,
-            json!({"defaultDecision": "deny", "requirements": [
-                {"id": "archive", "actions": ["lustre.hsm.archive"], "mode": "not_required", "ttl": "1h"}
-            ]}),
-        );
-        server
-            .put(&format!("/api/approval-policies/{name}"))
-            .json(&invalid)
-            .await
-            .assert_status_bad_request();
 
         policy["spec"]["target"]["where"] = json!({"selectorRef": alias});
-        policy["spec"]["execution"]["profileRef"] = name.clone().into();
-        policy["spec"]["governance"]["authorizationRef"] = name.clone().into();
-        policy["spec"]["governance"]["approvalPolicyRef"] = name.clone().into();
         server
             .put(policy_url)
             .json(&policy)
@@ -1897,9 +1896,9 @@ pub(crate) mod scoped_api_tests {
         let linked_preview = linked_preview.json::<Value>();
         assert_eq!(linked_preview["candidateCount"], 1);
         let bindings = linked_preview["resourceBindings"].as_array().unwrap();
-        assert_eq!(bindings.len(), 7);
+        assert_eq!(bindings.len(), 3);
         assert!(bindings.contains(&json!({"kind": "Selector", "name": name, "revision": 2})));
-        assert!(bindings.contains(&json!({"kind": "SystemSafetyPolicy", "name": name, "revision": 2})));
+        assert!(bindings.contains(&json!({"kind": "Selector", "name": alias, "revision": 1})));
         let contract = bindings
             .iter()
             .find(|binding| binding["kind"] == "ActionContract")
@@ -1907,26 +1906,6 @@ pub(crate) mod scoped_api_tests {
         assert_eq!(contract["name"], "lustre.hsm.archive");
         assert_eq!(contract["revision"], 2);
         assert_eq!(contract["serverDefinition"]["metadata"]["name"], "lustre.hsm.archive");
-
-        let human_floor = resource_document(
-            "SystemSafetyPolicy",
-            &name,
-            json!({
-                "scope": {"filesystems": [filesystem]}, "effectRules": [{
-                    "effect": "data_copy", "minimumApproval": "human", "allowAutoBreakerReset": false
-                }]
-            }),
-        );
-        let safety_url = format!("/api/system-safety-policies/{name}");
-        let incompatible = server.put(&safety_url).json(&human_floor).await;
-        incompatible.assert_status_bad_request();
-        assert!(
-            incompatible.json::<Value>()["error"]
-                .as_str()
-                .unwrap()
-                .contains("APPROVAL_FLOOR_UNSATISFIABLE")
-        );
-        assert_eq!(server.get(&safety_url).await.json::<Value>()["revision"], 2);
 
         let changed = resource_document(
             "Selector",
@@ -1953,10 +1932,8 @@ pub(crate) mod scoped_api_tests {
             linked_preview["resourceBindings"]
         );
 
-        let profile_url = format!("/api/execution-profiles/{name}");
-        server.delete(&profile_url).await.assert_status(StatusCode::CONFLICT);
         server
-            .delete(&format!("{profile_url}%20"))
+            .delete(&format!("{selector_url}%20"))
             .await
             .assert_status(StatusCode::NOT_FOUND);
         server.delete(&selector_url).await.assert_status(StatusCode::CONFLICT);
@@ -1966,26 +1943,17 @@ pub(crate) mod scoped_api_tests {
             .json(&policy)
             .await
             .assert_status(StatusCode::NO_CONTENT);
-        for collection in [
-            "execution-profiles",
-            "authorization-policies",
-            "approval-policies",
-            "system-safety-policies",
-        ] {
-            let url = format!("/api/{collection}/{name}");
-            server.delete(&url).await.assert_status(StatusCode::NO_CONTENT);
-            server.get(&url).await.assert_status(StatusCode::NOT_FOUND);
-            let tombstone = server.get(&format!("{url}/revisions/3")).await;
-            tombstone.assert_status_ok();
-            let tombstone = tombstone.json::<Value>();
-            assert_eq!(tombstone["modifiedBy"], "config-operator");
-            assert!(tombstone["definition"].is_null());
-        }
         server
-            .delete(&format!("/api/selectors/{alias}"))
+            .delete(&format!("{base}/{alias}"))
             .await
             .assert_status(StatusCode::NO_CONTENT);
         server.delete(&selector_url).await.assert_status(StatusCode::NO_CONTENT);
+        server.get(&selector_url).await.assert_status(StatusCode::NOT_FOUND);
+        let tombstone = server.get(&format!("{selector_url}/revisions/4")).await;
+        tombstone.assert_status_ok();
+        let tombstone = tombstone.json::<Value>();
+        assert_eq!(tombstone["modifiedBy"], "config-operator");
+        assert!(tombstone["definition"].is_null());
         server
             .get(&format!("{selector_url}/revisions/1"))
             .await

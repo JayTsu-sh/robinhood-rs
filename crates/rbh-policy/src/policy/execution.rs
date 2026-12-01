@@ -1,6 +1,6 @@
 //! native Lustre HSM admission and submission.
 
-mod governance;
+mod window;
 
 use std::{
     collections::BTreeSet,
@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{ActionKind, Invocation};
-pub(crate) use governance::{Admission, Decision, Profile, Window};
+pub(crate) use window::{Window, window_check, window_open};
 
 /// Identity supplied by the daemon deployment for its own workload.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -98,7 +98,6 @@ pub enum Submission {
 pub enum SubmissionDeferral {
     WindowClosed,
     PolicyRunDuration,
-    SystemSafetyRunDuration,
     MountChanged,
     MountIdentityUnavailable,
     DispatchCancelled,
@@ -113,7 +112,6 @@ impl SubmissionDeferral {
         match self {
             Self::WindowClosed => "admission_window_closed",
             Self::PolicyRunDuration => "policy_run_duration",
-            Self::SystemSafetyRunDuration => "system_safety_run_duration",
             Self::MountChanged => "hsm_mount_changed",
             Self::MountIdentityUnavailable => "hsm_mount_identity_unavailable",
             Self::DispatchCancelled => "native_hsm_dispatch_cancelled",
@@ -208,12 +206,6 @@ impl TerminalError {
             Self::BackendUnavailable => "backend_unavailable",
             Self::TransientIo => "transient_io",
         }
-    }
-
-    pub(crate) fn resolve(name: &str) -> Option<Self> {
-        [Self::BackendUnavailable, Self::TransientIo]
-            .into_iter()
-            .find(|class| class.name() == name)
     }
 }
 

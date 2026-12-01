@@ -6,7 +6,6 @@ const runStates = {
   queued: { label: '排队中', color: 'default' },
   running: { label: '派发中', color: 'processing' },
   paused: { label: '已暂停', color: 'warning' },
-  awaiting_approval: { label: '待人工审批', color: 'warning' },
   previewed: { label: '已评估', color: 'blue' },
   finished: { label: '派发已结束', color: 'blue' },
   deferred: { label: '已暂缓', color: 'warning' },
@@ -14,7 +13,7 @@ const runStates = {
 };
 
 export function isActiveRun(state: string | undefined) {
-  return state !== undefined && ['queued', 'running', 'paused', 'awaiting_approval'].includes(state);
+  return state !== undefined && ['queued', 'running', 'paused'].includes(state);
 }
 
 const operationStates = {

@@ -28,7 +28,6 @@ function RunOverview({ run, refreshKey, controls }: { run: RunDetail; refreshKey
           { key: 'reason', label: '调度原因', children: <span className="console-mono">{run.reason ?? '—'}</span> },
           { key: 'trigger', label: '触发来源', children: executionTrigger(run) },
           { key: 'actor', label: '请求人', children: run.requestedBy ?? '—' },
-          ...(run.approvedBy ? [{ key: 'approver', label: '本次批准人', children: run.approvedBy }] : []),
           { key: 'activation', label: '执行模式', children: executionMode(run.activationMode) },
           { key: 'mode', label: '策略模式', children: mode ?? '—' },
           { key: 'created', label: '创建时间', children: executionTime(run.createdAt) },

@@ -8,7 +8,6 @@ export const steps = [
 ] as const;
 export type WizardStep = typeof steps[number]['id'];
 export const poolMigration = 'lustre.pool_migrate';
-export const builtinPreview = 'builtin-preview';
 export const week = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 
 export const sizeUnits = { B: 'B', KiB: 'KiB', MiB: 'MiB', GiB: 'GiB', TiB: 'TiB', PiB: 'PiB' };
@@ -88,10 +87,6 @@ export interface WizardValues {
   maxConcurrency?: string;
   pauseErrorRate?: string;
   pauseMinFailures?: string;
-  requireOperatorApproval?: boolean;
-  profile: string;
-  authorization: string;
-  approval: string;
 }
 
 export interface PolicySettings {
@@ -126,9 +121,7 @@ export interface PolicyDefinition {
       highPercent?: number; lowPercent?: number };
     rules: { defaults?: { action?: PolicyAction }; entries: RuleEntry[]; exclude?: unknown[] };
     execution: {
-      profileRef: string;
       candidateOrder?: keyof typeof candidateOrders;
-      requireOperatorApproval?: boolean;
       failurePause?: { percent: number; minFailures: number };
       activation?: { mode: ActivationMode };
       admissionWindow?: { timezone: string; weekly: { days: string[]; start: string; end: string }[] };
@@ -139,7 +132,6 @@ export interface PolicyDefinition {
         maxDuration?: string;
       } };
     };
-    governance: { authorizationRef: string; approvalPolicyRef: string };
   };
 }
 
@@ -162,7 +154,6 @@ export function newWizardValues(): WizardValues {
     maxLogicalBytes: { amount: '100', unit: 'GiB' },
     maxDuration: { amount: '30', unit: 'm' },
     maxFileBytes: { amount: '10', unit: 'GiB' },
-    profile: builtinPreview, authorization: builtinPreview, approval: builtinPreview,
   };
 }
 
@@ -217,9 +208,7 @@ export function policyDocument(values: WizardValues, settings: PolicySettings) {
         })),
       },
       execution: {
-        profileRef: values.profile,
         ...(values.candidateOrder && { candidateOrder: values.candidateOrder }),
-        ...(values.requireOperatorApproval !== undefined && { requireOperatorApproval: values.requireOperatorApproval }),
         ...(values.pauseErrorRate && { failurePause: {
           percent: Number(values.pauseErrorRate), minFailures: Number(values.pauseMinFailures),
         } }),
@@ -235,7 +224,6 @@ export function policyDocument(values: WizardValues, settings: PolicySettings) {
           },
         },
       },
-      governance: { authorizationRef: values.authorization, approvalPolicyRef: values.approval },
     },
   };
 }
@@ -320,12 +308,9 @@ export function readEditablePolicy(document: PolicyDefinition) {
       minTargetFree: params.minTargetFreePercent === undefined ? undefined : String(params.minTargetFreePercent),
       retries: params.retries === undefined ? undefined : String(params.retries),
       maxConcurrency: params.maxConcurrency === undefined ? undefined : String(params.maxConcurrency),
-      profile: spec.execution.profileRef,
       candidateOrder: spec.execution.candidateOrder,
-      requireOperatorApproval: spec.execution.requireOperatorApproval,
       pauseErrorRate: spec.execution.failurePause && String(spec.execution.failurePause.percent),
       pauseMinFailures: spec.execution.failurePause && String(spec.execution.failurePause.minFailures),
-      authorization: spec.governance.authorizationRef, approval: spec.governance.approvalPolicyRef,
     };
     // Only configurations that can be submitted without losing fields are editable.
     return equalJson(document, policyDocument(decoded, settings)) ? { values: decoded, settings } : null;
@@ -348,10 +333,10 @@ export function policyPoolPair(definition: PolicyDefinition) {
   return sourcePool && targetPool ? { sourcePool, targetPool } : null;
 }
 
-type ResourcesForValidation = {
-  filesystems: { id: string; tieringAvailable: boolean; pools: { name: string; eligible: boolean }[] | null }[];
-  profile: { name: string }[];
-  authorization: { name: string }[];
+type FilesystemForValidation = {
+  id: string;
+  tieringAvailable: boolean;
+  pools: { name: string; eligible: boolean }[] | null;
 };
 
 export interface FieldIssue { name: FieldPath; message: string }
@@ -386,7 +371,7 @@ function validTimezone(zone: string) {
   } catch { return false; }
 }
 
-export function validateStep(step: WizardStep, v: WizardValues, resources: ResourcesForValidation, settings: PolicySettings) {
+export function validateStep(step: WizardStep, v: WizardValues, filesystems: FilesystemForValidation[], settings: PolicySettings) {
   const issues: FieldIssue[] = [];
   const report = (name: FieldPath, message: string) => issues.push({ name, message });
   const checkQuantity = (field: FieldPath, input: Quantity | undefined, factors: Record<string, bigint>, limit: bigint, zero = false) => {
@@ -419,7 +404,7 @@ export function validateStep(step: WizardStep, v: WizardValues, resources: Resou
       else if (!/^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/.test(v.name)) {
         report(['name'], '名称须为 1–253 个小写字母、数字、点或连字符，首尾须为字母或数字');
       }
-      const fs = resources.filesystems.find(({ id, tieringAvailable }) => tieringAvailable && id === v.filesystem);
+      const fs = filesystems.find(({ id, tieringAvailable }) => tieringAvailable && id === v.filesystem);
       if (!fs) report(['filesystem'], '请选择可用的 Lustre 文件系统');
       const pools = fs?.pools?.filter(({ eligible }) => eligible) ?? [];
       if (!pools.some(({ name }) => name === v.sourcePool)) report(['sourcePool'], '请选择有效源池');
@@ -497,10 +482,6 @@ export function validateStep(step: WizardStep, v: WizardValues, resources: Resou
         if ((integer(v.pauseMinFailures ?? '') ?? (maxU64 + 1n)) > BigInt(Number.MAX_SAFE_INTEGER)) {
           report(['pauseMinFailures'], '请输入支持范围内的正整数');
         }
-      }
-      // 审批策略字段已隐藏，仅保留载荷；不再要求它匹配当前资源列表。
-      for (const key of ['profile', 'authorization'] as const) {
-        if (!resources[key].some(({ name }) => name === v[key])) report([key], '请选择当前可用的资源');
       }
       break;
   }

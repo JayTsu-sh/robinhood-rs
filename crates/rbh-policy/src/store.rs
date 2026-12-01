@@ -31,11 +31,16 @@ pub use read_heat::HeatSampler;
 
 type PoolJobHandle = tokio::task::JoinHandle<Result<(), PolicyError>>;
 
+/// Maximum durable pending native HSM operations allowed per filesystem before
+/// new native HSM submissions are deferred.
+pub const DEFAULT_NATIVE_HSM_OUTSTANDING_LIMIT: u64 = 64;
+
 /// MariaDB-backed action policy store.
 #[derive(Clone)]
 pub struct PolicyStore {
     pool: MySqlPool,
     runtime: Option<policy::execution::Runtime>,
+    native_hsm_outstanding_limit: u64,
     read_heat: Arc<BTreeMap<FileSystemId, HeatProfile>>,
     configured_filesystems: Option<Arc<RwLock<BTreeSet<FileSystemId>>>>,
     console_mount_sources: Arc<RwLock<BTreeMap<FileSystemId, String>>>,
@@ -95,7 +100,7 @@ const POLICY_REVISION_FIELDS: &str = "r.policy_id AS id, r.revision, r.definitio
     CAST(r.policy_id AS CHAR) AS id_exact, CAST(r.revision AS CHAR) AS revision_exact";
 
 const POLICY_HEAD_REVISION: &str = "SELECT revision FROM policies WHERE id = ? AND name IS NOT NULL";
-const ACTIVE_RUN_STATES: &str = "'queued','running','paused','awaiting_approval'";
+const ACTIVE_RUN_STATES: &str = "'queued','running','paused'";
 
 fn check_policy_revision(id: u64, expected: Option<u64>, current: Option<u64>) -> Result<u64, PolicyError> {
     let current = current.ok_or(PolicyError::NotFound(id))?;
@@ -112,6 +117,7 @@ impl PolicyStore {
         Self {
             pool,
             runtime: None,
+            native_hsm_outstanding_limit: DEFAULT_NATIVE_HSM_OUTSTANDING_LIMIT,
             read_heat: Arc::default(),
             configured_filesystems: None,
             console_mount_sources: Arc::default(),
@@ -126,6 +132,12 @@ impl PolicyStore {
 
     pub fn with_execution_runtime(mut self, runtime: policy::execution::Runtime) -> Self {
         self.runtime = Some(runtime);
+        self
+    }
+
+    /// Override the per-filesystem durable pending-operation limit for native HSM actions.
+    pub fn with_native_hsm_outstanding_limit(mut self, limit: u64) -> Self {
+        self.native_hsm_outstanding_limit = limit.max(1);
         self
     }
 
@@ -257,9 +269,9 @@ impl PolicyStore {
                         "spec.target.directoryScope requires live FID-to-path access on the executor mount. Check Lustre user_fid2path or the daemon's CAP_DAC_READ_SEARCH. {error:?}"
                     )))?;
             }
-            Some(runtime.principal.clone())
+            true
         } else {
-            None
+            false
         };
         let next_run = input.first_run(Utc::now())?;
         let mut tx = self.lock_configuration().await?;
@@ -287,7 +299,7 @@ impl PolicyStore {
         if let Some(migration) = policy.pool_migration() {
             migration.validate_pools(&config.mount_path).await?;
         }
-        if let Some(principal) = activation {
+        if activation {
             if policy.uses_read_heat && !self.read_heat.contains_key(&policy.filesystem) {
                 return Err(policy::invalid(
                     "enforced read heat conditions require a configured Lustre read_heat profile",
@@ -298,7 +310,6 @@ impl PolicyStore {
                     "enforced activation requires an execute rule".into(),
                 ));
             }
-            Self::compile_admission(&mut tx, &policy, &bindings, principal).await?;
         }
         let next_run = next_run.filter(|_| policy.enabled);
         let heat_filesystem =

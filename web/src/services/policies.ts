@@ -2,7 +2,6 @@ import { request } from '@umijs/max';
 import type { PolicyDefinition } from '@/domain/tieringPolicy';
 import type { LatestRun } from './executions';
 import type { PolicyPreview } from './policyPreview';
-import { listFilesystems } from './tiering';
 
 export interface PolicyRevision {
   id: number;
@@ -14,12 +13,6 @@ export interface PolicyRevision {
   modifiedBy: string | null;
   latestRun?: LatestRun;
   nextRun?: string | null;
-}
-
-export interface ResourceRevision {
-  name: string;
-  revision: number;
-  definition?: { spec: Record<string, unknown> };
 }
 
 const readOptions = { timeout: 15_000, skipErrorHandler: true };
@@ -43,34 +36,6 @@ export async function getPolicyDefinition(id: number | string, revision: number 
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.text();
 }
-
-/** 授权策略是可选资源：部署后端未开放读取路由（404/405）或网络失败时的回退引用。 */
-export const fallbackAuthorizationPolicies: ResourceRevision[] = [{ name: 'builtin-preview', revision: 1 }];
-
-export async function loadWizardResources(signal: AbortSignal) {
-  const list = (path: string) => request<ResourceRevision[]>(`/api/${path}`, { ...readOptions, signal });
-  // 审批策略字段已从向导隐藏（载荷仍保留 governance.approvalPolicyRef），
-  // 因此不再拉取 /api/approval-policies：部署后端未开放该读取路由时会 405。
-  const [filesystems, profile, authorization] = await Promise.all([
-    listFilesystems(signal),
-    list('execution-profiles'),
-    // 授权策略列表读取失败只降级该项：向导照常打开，默认引用与新建载荷保持一致。
-    list('authorization-policies').then(
-      (rows) => ({ rows, degraded: false }),
-      (error) => {
-        if (signal.aborted) throw error;
-        return { rows: fallbackAuthorizationPolicies, degraded: true };
-      },
-    ),
-  ]);
-  return {
-    filesystems, profile,
-    authorization: authorization.rows,
-    authorizationDegraded: authorization.degraded,
-  };
-}
-
-export type WizardResources = Awaited<ReturnType<typeof loadWizardResources>>;
 
 export interface SavedRevision { id: string | number; revision: string | number }
 

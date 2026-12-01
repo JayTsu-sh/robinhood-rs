@@ -19,11 +19,6 @@ async function mockWizardResources(page: Page) {
       pools: ['hot', 'cold'].map((name, index) => ({ name, eligible: true, ostIndices: [index], reason: null, capacity })),
     })),
   }));
-  for (const resource of ['execution-profiles', 'authorization-policies', 'approval-policies']) {
-    await page.route(`**/api/${resource}`, (route) => route.fulfill({
-      json: [{ name: 'builtin-preview', revision: 1 }],
-    }));
-  }
 }
 
 test('a tiering draft can be resumed and revalidated after changing the filesystem', async ({ page }) => {
@@ -72,80 +67,6 @@ test('a tiering draft can be resumed and revalidated after changing the filesyst
   await expect(page.getByRole('button', { name: '恢复草稿' })).toHaveCount(0);
 });
 
-test('the wizard hides approval policy UI but keeps governance.approvalPolicyRef on save and edit', async ({ page }) => {
-  const capacity: Capacity = { status: 'missing', attemptedAt: null, sample: null, reason: null };
-  await page.route('**/api/filesystems', (route) => route.fulfill({
-    json: [{
-      id: 'lab-a', mountPath: '/mnt/lab-a', mountStatus: 'mounted', collectionStatus: 'collected',
-      observedAt: null, mount: null, capacity, tieringAvailable: true, reason: null,
-      pools: ['hot', 'cold'].map((name, index) => ({ name, eligible: true, ostIndices: [index], reason: null, capacity })),
-    } as FilesystemResource],
-  }));
-  for (const resource of ['execution-profiles', 'authorization-policies', 'approval-policies']) {
-    await page.route(`**/api/${resource}`, (route) => route.fulfill({
-      json: [{ name: 'builtin-preview', revision: 1 }],
-    }));
-  }
-  await page.route('**/api/runs/summary*', (route) => route.fulfill({ json: {
-    total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
-    exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0,
-    completedLogicalBytes: '0',
-  } }));
-  const saves: { spec: { governance: { authorizationRef: string; approvalPolicyRef: string } }; metadata: { name: string } }[] = [];
-  await page.route(/\/api\/policies(?:\?|$)/, (route) => {
-    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
-    saves.push(route.request().postDataJSON());
-    return route.fulfill({ status: 201, json: { idExact: '7', revisionExact: '1' } });
-  });
-  let revision = 1;
-  await page.route((url) => url.pathname === '/api/policies/7', (route) => {
-    if (route.request().method() === 'PUT') {
-      saves.push(route.request().postDataJSON());
-      revision += 1;
-      return route.fulfill({ json: { idExact: '7', revisionExact: String(revision) } });
-    }
-    return route.fulfill({ json: {
-      id: 7, revision, idExact: '7', revisionExact: String(revision),
-      definition: saves.at(-1), resourceBindings: null, modifiedBy: '测试',
-    } });
-  });
-
-  const approvalField = page.getByLabel('审批策略');
-  await page.goto('/console/#/policies/new');
-  await page.getByLabel('策略名称').fill('approval-hidden');
-  await select(page, 'Lustre 文件系统', 'lab-a');
-  await select(page, '源池', 'hot');
-  await select(page, '目标池', 'cold');
-  for (let i = 0; i < 4; i += 1) await page.getByRole('button', { name: '下一步' }).click();
-  // 执行步骤仍展示执行配置与授权策略，但不再出现审批策略字段。
-  await expect(approvalField).toHaveCount(0);
-  await expect(page.getByLabel('授权策略')).toHaveCount(1);
-  await expect(page.getByLabel('执行配置')).toHaveCount(1);
-  await page.getByRole('button', { name: '下一步' }).click();
-  // 第 5 步汇总与「已确认配置」侧栏同样不出现审批策略。
-  await expect(page.getByText('审批策略', { exact: true })).toHaveCount(0);
-  await expect(page.getByText('授权策略', { exact: true }).first()).toBeVisible();
-
-  await page.getByRole('button', { name: '保存策略' }).click();
-  await expect.poll(() => saves.length).toBe(1);
-  // 仅隐藏 UI：新建默认 builtin-preview 仍写入治理载荷。
-  expect(saves[0].spec.governance).toEqual({ authorizationRef: 'builtin-preview', approvalPolicyRef: 'builtin-preview' });
-  const detail = drawerTitle(page, 'approval-hidden');
-  await expect(detail).toBeVisible();
-
-  // 编辑沿用原值：字段依旧隐藏，提交载荷继续保持 approvalPolicyRef。
-  await page.getByRole('link', { name: '编辑策略' }).click();
-  await expect(drawerTitle(page, '编辑策略')).toBeVisible();
-  for (let i = 0; i < 4; i += 1) await page.getByRole('button', { name: '下一步' }).click();
-  await expect(approvalField).toHaveCount(0);
-  await page.getByRole('button', { name: '下一步' }).click();
-  await expect(page.getByText('审批策略', { exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: '保存策略' }).click();
-  await expect.poll(() => saves.length).toBe(2);
-  expect(saves[1].spec.governance).toEqual({ authorizationRef: 'builtin-preview', approvalPolicyRef: 'builtin-preview' });
-  expect(saves[1].metadata.name).toBe('approval-hidden');
-});
-
 test('the policy form drawer keeps a sticky footer and preserves list filters when closed', async ({ page }) => {
   const capacity: Capacity = { status: 'missing', attemptedAt: null, sample: null, reason: null };
   await page.route('**/api/filesystems', (route) => route.fulfill({
@@ -155,13 +76,8 @@ test('the policy form drawer keeps a sticky footer and preserves list filters wh
       pools: ['hot', 'cold'].map((name, index) => ({ name, eligible: true, ostIndices: [index], reason: null, capacity })),
     })),
   }));
-  for (const resource of ['execution-profiles', 'authorization-policies', 'approval-policies']) {
-    await page.route(`**/api/${resource}`, (route) => route.fulfill({
-      json: [{ name: 'builtin-preview', revision: 1 }],
-    }));
-  }
   await page.route('**/api/runs/summary', (route) => route.fulfill({ json: {
-    total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
+    total: 0, queued: 0, running: 0, paused: 0, ended: 0,
     exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
   } }));
   await page.route('**/api/policies?configuredOnly=*&includeLatestRun=true', (route) =>
@@ -233,7 +149,10 @@ test('the wizard retries a failed preview and displays exact bytes and directory
       candidateCount: 2,
       estimatedBytes: 9007199254740992,
       estimatedBytesExact: '9007199254740993',
-      resourceBindings: [{ kind: 'ExecutionProfile', name: 'builtin-preview', revision: 3 }],
+      resourceBindings: [
+        { kind: 'ActionContract', name: 'lustre.pool_migrate', revision: 1 },
+        { kind: 'Selector', name: 'cold-files', revision: 2 },
+      ],
       directoryScope: {
         excludedByReason: { link_outside_scope: 4, link_in_excluded_subtree: 5 },
         deferredByReason: { incomplete_link_evidence: 6 },
@@ -265,7 +184,135 @@ test('the wizard retries a failed preview and displays exact bytes and directory
   await expect(result).toContainText('链接位于范围外');
   await expect(result).toContainText('链接位于排除子树');
   await expect(result).toContainText('链接证据不完整');
-  await expect(result).toContainText('builtin-preview');
+  await expect(result).toContainText('资源修订');
+  await expect(result).toContainText('ActionContract');
+  await expect(result).toContainText('lustre.pool_migrate · 修订 1');
+  await expect(result).toContainText('Selector');
+  await expect(result).toContainText('cold-files · 修订 2');
+});
+
+test('step 5, preview, and policy details omit governance bindings while keeping remaining resource revisions', async ({ page }) => {
+  await mockWizardResources(page);
+  const governanceRequests: string[] = [];
+  page.on('request', (request) => {
+    const pathname = new URL(request.url()).pathname;
+    if (/^\/api\/(?:execution-profiles|authorization-policies|approval-policies|system-safety-policies)(?:\/|$)/.test(pathname)) {
+      governanceRequests.push(pathname);
+    }
+  });
+  let previewPayload: Record<string, unknown> | undefined;
+  let savedPayload: Record<string, unknown> | undefined;
+  const bindings = [
+    { kind: 'ActionContract', name: 'lustre.pool_migrate', revision: 1 },
+    { kind: 'Selector', name: 'cold-files', revision: 2 },
+  ];
+  await page.route('**/api/policies/preview', (route) => {
+    previewPayload = route.request().postDataJSON() as Record<string, unknown>;
+    return route.fulfill({
+      json: {
+        revision: null,
+        candidateCount: 0,
+        estimatedBytes: 0,
+        estimatedBytesExact: '0',
+        resourceBindings: bindings,
+      },
+    });
+  });
+  await page.route('**/api/policies', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    savedPayload = route.request().postDataJSON() as Record<string, unknown>;
+    return route.fulfill({ json: { idExact: '42', revisionExact: '1' } });
+  });
+  await page.route(/\/api\/policies\/42(?:\?|$)/, (route) => route.fulfill({
+    json: {
+      id: 42,
+      revision: 1,
+      idExact: '42',
+      revisionExact: '1',
+      definition: savedPayload,
+      resourceBindings: bindings,
+      modifiedBy: 'operator',
+    },
+  }));
+  await page.route('**/api/policies/42/revisions/1/definition', (route) => route.fulfill({
+    contentType: 'application/json',
+    body: JSON.stringify(savedPayload),
+  }));
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, (route) => route.fulfill({
+    json: {
+      total: 0, queued: 0, running: 0, paused: 0, ended: 0, exceptionRuns: 0,
+      completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
+    },
+  }));
+
+  await page.goto('/console/#/policies/new');
+  await page.getByLabel('策略名称').fill('enforced-no-governance');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  await select(page, '源池', 'hot');
+  await select(page, '目标池', 'cold');
+  for (let step = 0; step < 4; step += 1) {
+    await page.getByRole('button', { name: '下一步' }).click();
+  }
+
+  const assertStep5OnlyExecutionMode = async () => {
+    await expect(page.getByLabel('执行模式')).toBeVisible();
+    for (const removed of [
+      '执行与治理资源', '执行配置', '授权策略', '审批策略', '执行配置全局并发上限',
+      '并发准入', '服务端准入', '文件保护', 'builtin-preview', '正式执行前需要操作员批准',
+    ]) {
+      await expect(page.getByText(removed)).toHaveCount(0);
+    }
+  };
+
+  // Dry-run (preview) mode
+  await assertStep5OnlyExecutionMode();
+  // Live (enforced) mode
+  await select(page, '执行模式', '实际执行');
+  await assertStep5OnlyExecutionMode();
+  expect(governanceRequests).toEqual([]);
+
+  await page.getByRole('button', { name: '下一步' }).click();
+  for (const removed of ['执行配置', '授权策略', '审批策略', '逐次运行审批']) {
+    await expect(page.getByText(removed)).toHaveCount(0);
+  }
+  await page.getByRole('button', { name: '计算预览' }).click();
+  const previewResult = page.getByRole('region', { name: '预览结果' });
+  await expect(previewResult).toBeVisible();
+  await expect(previewResult).toContainText('资源修订');
+  await expect(previewResult).toContainText('ActionContract');
+  await expect(previewResult).toContainText('Selector');
+
+  for (const payload of [previewPayload]) {
+    const spec = payload?.spec as { execution?: Record<string, unknown>; governance?: unknown } | undefined;
+    expect(spec).toBeDefined();
+    expect(spec).not.toHaveProperty('governance');
+    expect(spec?.execution).toBeDefined();
+    expect(spec?.execution).not.toHaveProperty('profileRef');
+    expect(spec?.execution).not.toHaveProperty('requireOperatorApproval');
+  }
+
+  await page.getByRole('button', { name: '保存策略' }).click();
+  await expect(page.getByRole('heading', { name: 'enforced-no-governance', exact: true })).toBeVisible();
+  const savedSpec = savedPayload?.spec as { execution?: Record<string, unknown>; governance?: unknown } | undefined;
+  expect(savedSpec).not.toHaveProperty('governance');
+  expect(savedSpec?.execution).not.toHaveProperty('profileRef');
+
+  await page.getByRole('tab', { name: '策略配置' }).click();
+  for (const removed of ['执行配置', '授权策略', '审批策略', '逐次运行审批']) {
+    await expect(page.getByText(removed)).toHaveCount(0);
+  }
+  await expect(page.getByText('资源修订')).toBeVisible();
+  await expect(page.getByText('lustre.pool_migrate · 修订 1')).toBeVisible();
+  await expect(page.getByText('cold-files · 修订 2')).toBeVisible();
+
+  // LISA 详情抽屉：编辑入口在「策略概览」页签，先切回概览再点。
+  await page.getByRole('tab', { name: '策略概览' }).click();
+  await page.getByRole('link', { name: '编辑策略' }).click();
+  for (let step = 0; step < 4; step += 1) {
+    await page.getByRole('button', { name: '下一步' }).click();
+  }
+  await assertStep5OnlyExecutionMode();
+  expect(governanceRequests).toEqual([]);
 });
 
 test('the compiled wizard previews and saves a real disabled revision, with exact read-only export and edit conflicts', { tag: '@daemon' }, async ({ page, request, baseURL }) => {
@@ -424,52 +471,4 @@ test('the compiled wizard previews and saves a real disabled revision, with exac
   await expect(drawerTitle(page, active.metadata.name)).toBeVisible();
   const edited = await (await request.get(`/api/policies/${activeId}`)).json();
   expect(edited).toMatchObject({ revision: 2, definition: { spec: { enabled: true } } });
-});
-
-test('the wizard falls back to the default authorization ref when the authorization list returns 405', async ({ page }) => {
-  const capacity: Capacity = { status: 'missing', attemptedAt: null, sample: null, reason: null };
-  await page.route('**/api/filesystems', (route) => route.fulfill({
-    json: [{
-      id: 'lab-a', mountPath: '/mnt/lab-a', mountStatus: 'mounted', collectionStatus: 'collected',
-      observedAt: null, mount: null, capacity, tieringAvailable: true, reason: null,
-      pools: ['hot', 'cold'].map((name, index) => ({ name, eligible: true, ostIndices: [index], reason: null, capacity })),
-    } as FilesystemResource],
-  }));
-  await page.route('**/api/execution-profiles', (route) => route.fulfill({
-    json: [{ name: 'builtin-preview', revision: 1 }],
-  }));
-  // 部署后端未开放该读取路由时的真实响应：405。
-  await page.route('**/api/authorization-policies', (route) =>
-    route.fulfill({ status: 405, body: 'Method Not Allowed' }));
-  await page.route('**/api/runs/summary*', (route) => route.fulfill({ json: {
-    total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
-    exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
-  } }));
-  const saves: { spec: { governance: { authorizationRef: string } } }[] = [];
-  await page.route(/\/api\/policies(?:\?|$)/, (route) => {
-    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
-    saves.push(route.request().postDataJSON());
-    return route.fulfill({ status: 201, json: { idExact: '11', revisionExact: '1' } });
-  });
-  await page.route((url) => url.pathname === '/api/policies/11', (route) => route.fulfill({ json: {
-    id: 11, revision: 1, idExact: '11', revisionExact: '1',
-    definition: saves.at(-1), resourceBindings: null, modifiedBy: '测试',
-  } }));
-
-  await page.goto('/console/#/policies/new');
-  await page.getByLabel('策略名称').fill('fallback-auth');
-  await select(page, 'Lustre 文件系统', 'lab-a');
-  await select(page, '源池', 'hot');
-  await select(page, '目标池', 'cold');
-  for (let i = 0; i < 4; i += 1) await page.getByRole('button', { name: '下一步' }).click();
-  // 向导仍停在执行步骤：授权策略降级为默认引用，并给一条不打断的提示。
-  const authorizationItem = page.locator('.ant-form-item')
-    .filter({ has: page.getByLabel('授权策略', { exact: true }) });
-  await expect(authorizationItem.locator('.ant-select-selection-item')).toHaveText('builtin-preview');
-  await expect(authorizationItem.getByText('授权策略列表读取失败，已降级为默认引用')).toBeVisible();
-  await page.getByRole('button', { name: '下一步' }).click();
-  await page.getByRole('button', { name: '保存策略' }).click();
-  await expect.poll(() => saves.length).toBe(1);
-  expect(saves[0].spec.governance.authorizationRef).toBe('builtin-preview');
-  await expect(drawerTitle(page, 'fallback-auth')).toBeVisible();
 });

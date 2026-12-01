@@ -23,7 +23,6 @@ export interface RunHistory {
   candidateCount: number | null;
   estimatedBytesExact: string | null;
   requestedBy: string | null;
-  approvedBy?: string | null;
   createdAt: string;
   operationResults?: OperationResults;
 }
@@ -100,7 +99,6 @@ export interface RunStatistics {
   queued: number;
   running: number;
   paused: number;
-  awaitingApproval: number;
   ended: number;
   exceptionRuns: number;
   completedObjects: number;
@@ -122,7 +120,7 @@ export function getRunTelemetry(id: string, signal: AbortSignal) {
   return request<RunTelemetry>(`/api/runs/${encodeURIComponent(id)}/telemetry`, { ...readOptions, signal });
 }
 
-export type RunControl = 'pause' | 'resume' | 'cancel' | 'approve';
+export type RunControl = 'pause' | 'resume' | 'cancel';
 
 export function controlRun(id: string, action: RunControl, signal: AbortSignal, token?: string) {
   return request(`/api/runs/${encodeURIComponent(id)}/control`, {

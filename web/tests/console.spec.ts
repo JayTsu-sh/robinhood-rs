@@ -142,7 +142,7 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   let retired = false;
   let active = true;
   await page.route('**/api/runs/summary', (route) => route.fulfill({ json: {
-    total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
+    total: 0, queued: 0, running: 0, paused: 0, ended: 0,
     exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
   } }));
   await page.route('**/api/policies?configuredOnly=true&includeLatestRun=true', (route) =>
@@ -372,7 +372,7 @@ test('policy queries return to the first page and the toolbar wraps without over
     canCreateMount: false, resources: [], availableMounts: [],
   } }));
   await page.route('**/api/runs/summary', (route) => route.fulfill({ json: {
-    total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
+    total: 0, queued: 0, running: 0, paused: 0, ended: 0,
     exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
   } }));
   await page.route('**/api/policies?configuredOnly=true&includeLatestRun=true', (route) =>
@@ -419,7 +419,7 @@ test('the enabled status column filters policies and switches to the draft table
     canCreateMount: false, resources: [], availableMounts: [],
   } }));
   await page.route('**/api/runs/summary', (route) => route.fulfill({ json: {
-    total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
+    total: 0, queued: 0, running: 0, paused: 0, ended: 0,
     exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
   } }));
   await page.route('**/api/policies?configuredOnly=true&includeLatestRun=true', (route) =>

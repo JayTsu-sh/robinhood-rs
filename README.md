@@ -191,61 +191,25 @@ daemon can restore active registrations after a restart.
 3. Keep **仅评估（Dry-run）** and select **计算预览**. Check the candidate counts and
    sample files before saving. New policies are saved disabled. Supply the
    writer token when prompted.
-4. To move data, configure the daemon workload identity and governance below.
-   Edit the policy, select **实际执行**, save, and use **启用策略**. Choose
-   **立即运行** for the manual trigger. If the policy requires operator approval,
-   approve the pending run in its details.
+4. To move data, configure `RBH_HSM_PRINCIPAL_FILE` on the daemon as described
+   below. Edit the policy, select **实际执行**, save, and use **启用策略**.
+   Choose **立即运行** for the manual trigger.
 5. Open the run details to check progress, per-file dispositions and live
    target-pool evidence, or to download a report. Use the run controls to
    pause, resume, or cancel further dispatch.
 
 For actual migration, set `RBH_HSM_PRINCIPAL_FILE` to a daemon-readable JSON
 file such as `{"serviceAccount":"tiering-daemon"}` and restart the daemon after
-changing its environment. Bind an authorization policy that allows the
-service account, an approval policy that permits the action, and a matching
-system safety policy. Select the named authorization and approval resources
-in the wizard. The built-in preview governance is for Dry-run.
-[Policy resource API](#policy-resources)
-
-For a test filesystem registered as `lustre`, the following commands use
-`curl` and `jq` to create the three resources for `tiering-daemon`. Set
-`RBH_API_URL` to the daemon's loopback HTTP origin and
-`RBH_POLICY_TOKEN_FILE` to the writer token file. For the trusted gateway
-deployment, use the daemon's private Unix socket from the Docker host. Set
-`RBH_CONSOLE_SOCKET` to its host path and run the commands from a root shell.
-Use `tiering-local` for the authorization and approval selections in the wizard.
-The system safety policy applies by filesystem scope.
-
-```bash
-create_tiering_resource() {
-  local -a transport
-  local api
-  if [[ -n ${RBH_CONSOLE_SOCKET:-} ]]; then
-    transport=(--unix-socket "$RBH_CONSOLE_SOCKET")
-    api=http://localhost
-  else
-    transport=(-H "Authorization: Bearer $(cat "$RBH_POLICY_TOKEN_FILE")")
-    api=${RBH_API_URL:-http://127.0.0.1:8080}
-  fi
-  jq -c --arg kind "$2" '{apiVersion:"hsm.storage.io/v1alpha3",kind:$kind,metadata:{name:"tiering-local"},spec:.}' |
-    curl -fsS "${transport[@]}" "$api/api/$1" -H 'Content-Type: application/json' --data-binary @-
-}
-
-create_tiering_resource authorization-policies AuthorizationPolicy <<'JSON'
-{"defaultDecision":"deny","statements":[{"id":"tiering","decision":"allow","actions":["lustre.pool_migrate"],"subjects":{"serviceAccounts":["tiering-daemon"]},"scope":{"filesystems":["lustre"],"objectTypes":["file"]}}]}
-JSON
-create_tiering_resource approval-policies ApprovalPolicy <<'JSON'
-{"defaultDecision":"deny","requirements":[{"id":"tiering","actions":["lustre.pool_migrate"],"mode":"not_required"}],"floorDefaults":{"minApprovers":1,"approverRoles":["approver"]}}
-JSON
-create_tiering_resource system-safety-policies SystemSafetyPolicy <<'JSON'
-{"scope":{"filesystems":["lustre"]},"allowedActions":["lustre.pool_migrate"]}
-JSON
-```
+changing its environment. Enforced policies execute directly using their own
+execution parameters (run budget, admission window, same-filesystem concurrency,
+and failure pause) without external governance resources or per-run operator
+approval. Policy and run writes remain protected by `PolicyWriters` (bearer
+token or trusted gateway).
 
 Provide the executor with write access to the mount and live FID-to-path
 lookup for directory-scoped policies.
-For parallel migration, set the policy's same-filesystem concurrency and
-choose an execution profile with enough global slots.
+For parallel migration, set the policy's same-filesystem `maxConcurrency`
+limit (bounded by the daemon database pool's job limit).
 [Systemd and executor permissions](packaging/README.md#enable-pool-migration-under-systemd)
 · [Pool migration API](#lustre-pool-migration)
 
@@ -387,11 +351,9 @@ the ID of a registered Lustre filesystem with HSM enabled.
       }]
     },
     "execution": {
-      "profileRef": "builtin-preview",
       "activation": { "mode": "preview" },
       "budget": { "run": { "maxOperations": 100, "maxSubmitAttempts": 100, "maxObjectLogicalBytes": "1TiB", "maxDuration": "30m" } }
-    },
-    "governance": { "authorizationRef": "builtin-preview", "approvalPolicyRef": "builtin-preview" }
+    }
   }
 }
 ```
@@ -401,8 +363,8 @@ body. The result gives the stored `revision`, the catalog `candidateCount`,
 and the total logical `estimatedBytes` before any execution budget is applied.
 `GET /api/policies/{id}` returns the stored document under `definition`.
 `PUT /api/policies/{id}` saves a new revision. This preview accepts indexed
-regular files, the built-in preview references, and first-match archive rules
-with size comparisons or boolean conditions.
+regular files and first-match archive rules with size comparisons or boolean
+conditions.
 
 To enable execution, point `RBH_HSM_PRINCIPAL_FILE` to a JSON file supplied
 by the daemon deployment, for example
@@ -414,34 +376,35 @@ volume. Deploy the daemon as the trusted actuator. Separate deployment
 attestation and cross-node permit log verification are outside this execution
 path.
 
-Use `lustre.hsm.archive`, `lustre.hsm.release` or `lustre.hsm.restore`. Configure
-an applicable `SystemSafetyPolicy`, grant the workload access in an
-`AuthorizationPolicy`, and select an `ApprovalPolicy` that explicitly allows
-unattended execution for the action. Set `spec.execution.activation.mode` to
-`enforced` and bind a saved execution profile. This serial executor accepts a
-single submit attempt per operation. Set `concurrency.global` to cap unresolved
-operations sharing the profile. Policy-scoped consecutive-failure breakers
-support definitive `backend_unavailable` and `transient_io` errors and manual
-reset. System safety limits cap unresolved submissions. Authorization can constrain filesystem,
-object type and archive ID. Activation rejects grants that require namespace
-or OST authorization, human approval, or unsupported profile combinations.
-Use the profile and policy admission windows to restrict submission times.
+Use `lustre.hsm.archive`, `lustre.hsm.release` or `lustre.hsm.restore`. Set
+`spec.execution.activation.mode` to `enforced` and configure the policy's run
+budget (`spec.execution.budget`), optional `admissionWindow`, and optional
+`failurePause`. This executor accepts a single submit attempt per operation and
+enforces the policy's own budget, concurrency limit (bounded by the daemon
+database pool's job limit), admission window, and error-rate pause without
+separate governance resources or per-run approval.
 
 - `POST /api/policies/{id}/run` queues a manual run and returns its `runId`.
   A periodic trigger queues runs automatically. One-shot runs wait for available
-  profile or safety capacity within their run deadline. The preview endpoint
-  evaluates candidates immediately without writing a run.
+  capacity within their run deadline. The preview endpoint evaluates candidates
+  immediately without writing a run.
+- `POST /api/runs/{id}/control` accepts `pause`, `resume`, or `cancel` from an
+  authenticated writer (`PolicyWriters`).
 - `GET /api/policies/{id}/runs` lists runs. `GET /api/policies/{id}/runs/{run}/operations`
   lists the file-level decisions. Both accept `afterId` for pagination.
 - `submitted` records a successful Lustre request response. `completed` records
   matching live Lustre HSM state for the FID and expected file generation.
   A run can finish dispatch while individual requests are still outstanding.
+  Native Lustre HSM actions are bounded per filesystem by a durable outstanding
+  operation limit (default 64 pending operations in `policy_operations`) so
+  unresolved requests from prior runs cannot accumulate unboundedly across
+  periodic runs.
+- `spec.execution.failurePause` evaluates failures within a single run only;
+  cross-run policy-level circuit breakers are not supported.
 - Set `spec.enabled` to `false` with `PUT` to stop new submissions. Pending requests
   continue reconciling against their bound revision. Use `DELETE` after all runs
   have ended and pending requests have been reconciled. Operation history remains
   available by policy ID after deletion.
-- `POST /api/policies/{id}/breaker/reset` resets the policy circuit breaker
-  with an authenticated writer. Outstanding operation limits remain in force.
 
 ### Policy execution history
 
@@ -482,25 +445,20 @@ Use the profile and policy admission windows to restrict submission times.
 
 ### Policy resources
 
-Manage `Selector`, `ExecutionProfile`, `AuthorizationPolicy`, `ApprovalPolicy`
-and `SystemSafetyPolicy` at `/api/selectors`, `/api/execution-profiles`,
-`/api/authorization-policies`, `/api/approval-policies` and
-`/api/system-safety-policies`. Submit a resource document with `POST` on the
-collection and use `GET`, `PUT` or `DELETE` at the resource name. The controls
-registered by the server are available at `GET /api/action-contracts` and
+Manage reusable `Selector` resources at `/api/selectors` (submit a resource
+document with `POST` on the collection and use `GET`, `PUT`, or `DELETE` at
+`/api/selectors/{name}`). The read-only action contracts registered by the
+server are available at `GET /api/action-contracts` and
 `GET /api/action-contracts/{name}`.
 
-Use `selectorRef` inside a supported condition and set `profileRef`,
-`authorizationRef` and `approvalPolicyRef` to the names of saved resources.
-Matching system safety resources are bound by scope. Each policy revision
-pins the resolved resource revisions, including transitive selectors.
-Matching system safety changes create a new revision of affected enabled
-policies. Submit a new policy revision to adopt changes to named resources.
-Preview responses
-return the bindings in `resourceBindings`. Read the pinned definitions at
-`GET /api/{collection}/{name}/revisions/{revision}` or find the original
-policy binding at `GET /api/policies/{id}/revisions/{revision}`. References
-from enabled policies and from other selectors block resource deletion.
+Use `selectorRef` inside a supported condition to reference a saved `Selector`.
+Each policy revision pins its resolved `ActionContract` and `Selector`
+revisions, including transitive selectors. Submit a new policy revision to
+adopt changes to named selectors. Preview responses return the bindings in
+`resourceBindings`. Read pinned selector definitions at
+`GET /api/selectors/{name}/revisions/{revision}` or find the original policy
+binding at `GET /api/policies/{id}/revisions/{revision}`. References from
+enabled policies and from other selectors block selector deletion.
 
 ### Lustre pool migration
 
@@ -541,9 +499,8 @@ For example, use these fields in a policy:
 }
 ```
 
-Merge these fields into `spec` and bind the execution and governance resources
-described above. For enforced execution, authorize `lustre.pool_migrate`, provide
-matching system safety and approval policies, and set the run budget including
+Merge these fields into `spec`, set `spec.execution.activation.mode` to
+`enforced` when ready to migrate, and set the run budget including
 `maxDuration`. The candidate count uses indexed conditions and source pool.
 Execution rechecks the source placement and HSM state. Classifier tags come
 from the catalog and are rechecked on the locked candidate row along with its
@@ -609,8 +566,8 @@ for local business mounts too when the controller runs as the unprivileged
 packaged service.
 
 Submit a separate periodic policy through the policy API for warming.
-For example, set this execute rule and use the execution and governance
-resources for `lustre.pool_migrate` described above.
+For example, set this execute rule with `spec.execution` configured for
+`lustre.pool_migrate` as described above.
 
 ```json
 {
@@ -680,7 +637,7 @@ from the running process environment.
 | `RBH_POLICY_WRITERS_FILE` | Enables bearer-token writes. The daemon reads a JSON map of writer names to SHA-256 token digests. |
 | `RBH_TRUSTED_GATEWAY_WRITES` | Defaults to `false`. Set to `true` with a loopback daemon listener and an access-controlled gateway. Leave `RBH_POLICY_WRITERS_FILE` unset in this mode. |
 | `RBH_TRUSTED_GATEWAY_SOCKET` | In trusted gateway mode, an absolute Unix socket path inside a directory shared exclusively with the gateway. The daemon keeps its loopback listener for reads. |
-| `RBH_HSM_PRINCIPAL_FILE` | Set for actual policy execution. The daemon reads a JSON workload identity with a `serviceAccount` authorized for the requested action. |
+| `RBH_HSM_PRINCIPAL_FILE` | Set for actual policy execution. The daemon reads a JSON workload identity with a non-empty `serviceAccount` to enable native HSM and pool-migration execution. |
 | `RBH_HSM_POLL_SECS` | Native HSM state polling interval in seconds for HSM-capable runtimes. Defaults to `0`, which disables the poller. |
 | `RBH_HSM_POLL_BATCH` | Native HSM state polling batch size. Defaults to `200`. |
 | `RBH_HSM_POLL_PAUSE_MS` | Delay between native HSM polling batches in milliseconds. Defaults to `500`. |
@@ -695,7 +652,7 @@ from the running process environment.
 | `RBH_POLICY_TOKEN_FILE` | File containing the writer's bearer token for `rbh policy-run`. `--token-file PATH` also works. |
 
 Pool migration concurrency is configured by `maxConcurrency` on the policy
-action and `concurrency.global` on its execution profile. For read-heat agent
+action and bounded by the daemon database pool's job limit. For read-heat agent
 variables, see [Lustre read heat](#lustre-read-heat). For test fixtures, see the
 [integration test guide](tests/README.md).
 

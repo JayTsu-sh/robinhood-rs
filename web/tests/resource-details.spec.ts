@@ -886,7 +886,7 @@ async function mockClusters(page: Page) {
   }
   await page.route('**/api/policies*', (route) => route.fulfill({ json: [] }));
   await page.route('**/api/runs/summary', (route) => route.fulfill({ json: {
-    total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
+    total: 0, queued: 0, running: 0, paused: 0, ended: 0,
     exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
   } }));
   await page.route(/\/api\/runs(?:\?|$)/, (route) => route.fulfill({ json: { items: [], nextCursor: null } }));

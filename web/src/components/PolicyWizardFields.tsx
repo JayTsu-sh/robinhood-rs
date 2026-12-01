@@ -1,12 +1,12 @@
 import { DeleteOutlined } from '@ant-design/icons';
 import { Link } from '@umijs/max';
-import { Alert, Button, Card, Checkbox, Col, Descriptions, Flex, Form, Input, Radio, Row, Select, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Checkbox, Col, Flex, Form, Input, Radio, Row, Select, Tag, Typography } from 'antd';
 import {
-  ageComparisons, builtinPreview, candidateOrders, comparisons, conditionFields, durationUnits, intervalUnits, isIdentityField,
+  ageComparisons, candidateOrders, comparisons, conditionFields, durationUnits, intervalUnits, isIdentityField,
   isNamespaceField, namespaceComparisons, newRule, sizeUnits,
   type Field, type FieldPath, type PolicySettings, type WizardStep,
 } from '@/domain/tieringPolicy';
-import type { WizardResources } from '@/services/policies';
+import type { FilesystemResource } from '@/services/tiering';
 import { Reason } from '@/services/resourceHealth';
 import { formatBytes, formatObservationTime } from './ResourceStatus';
 
@@ -95,12 +95,12 @@ function ConditionFields({ path, title, empty, parent = [] }: {
   );
 }
 
-function BasicFields({ resources }: { resources: WizardResources }) {
+function BasicFields({ filesystems }: { filesystems: FilesystemResource[] }) {
   const form = Form.useFormInstance();
   const filesystemId = Form.useWatch('filesystem', { form, preserve: true });
   const source = Form.useWatch('sourcePool', { form, preserve: true });
-  const eligible = resources.filesystems.filter(({ tieringAvailable }) => tieringAvailable);
-  const filesystem = resources.filesystems.find(({ id }) => id === filesystemId);
+  const eligible = filesystems.filter(({ tieringAvailable }) => tieringAvailable);
+  const filesystem = filesystems.find(({ id }) => id === filesystemId);
   const pools = filesystem?.tieringAvailable ? filesystem.pools?.filter(({ eligible }) => eligible) ?? [] : [];
   const labels = pools.map(({ name, capacity }) => {
     const sample = capacity?.sample;
@@ -141,7 +141,7 @@ function BasicFields({ resources }: { resources: WizardResources }) {
       {(!eligible.length || (filesystemId && !filesystem?.tieringAvailable)) && (
         <Alert type="warning" showIcon message={eligible.length ? '当前选择的文件系统不可用' : '暂无可用于分层的文件系统'}
           description={<>{filesystem ? <Reason reason={filesystem.reason} /> :
-            resources.filesystems.map(({ id, reason }) => <div key={id}>{id}<Reason reason={reason} /></div>)}
+            filesystems.map(({ id, reason }) => <div key={id}>{id}<Reason reason={reason} /></div>)}
             <Link to="/resources">查看 Lustre 资源</Link></>} />
       )}
       <Row gutter={16} style={{ marginTop: 12 }}>
@@ -300,14 +300,9 @@ function TriggerFields() {
   );
 }
 
-function ExecutionFields({ resources, settings, setMode }: {
-  resources: WizardResources; settings: PolicySettings; setMode: (mode: PolicySettings['mode']) => void;
+function ExecutionFields({ settings, setMode }: {
+  settings: PolicySettings; setMode: (mode: PolicySettings['mode']) => void;
 }) {
-  const form = Form.useFormInstance();
-  const selectedProfile = Form.useWatch('profile', { form, preserve: true });
-  const selectedAuthorization = Form.useWatch('authorization', { form, preserve: true });
-  const profile = resources.profile.find(({ name }) => name === selectedProfile)?.definition?.spec;
-  const slots = (profile?.concurrency as { global?: number } | undefined)?.global;
   return (
     <>
       <Row gutter={16}>
@@ -326,50 +321,26 @@ function ExecutionFields({ resources, settings, setMode }: {
         <Col xs={24} sm={12}><Form.Item name="pauseErrorRate" label="暂停错误率（%）"><Input inputMode="numeric" placeholder="留空时禁用" /></Form.Item></Col>
         <Col xs={24} sm={12}><Form.Item name="pauseMinFailures" label="暂停所需最少失败数"><Input inputMode="numeric" /></Form.Item></Col>
       </Row>
-      <Card size="small" title="执行与治理资源">
+      <Card size="small" title="执行模式">
         <Form.Item label="执行模式" htmlFor="execution-mode">
           <Select id="execution-mode" value={settings.mode} onChange={setMode}
             options={options({ preview: '仅评估（Dry-run）', enforced: '实际执行' })} virtual={false} />
         </Form.Item>
-        {settings.mode === 'enforced' && <Form.Item name="requireOperatorApproval" valuePropName="checked">
-          <Checkbox>正式执行前需要操作员批准</Checkbox>
-        </Form.Item>}
-        <Row gutter={16}>
-          {([['profile', '执行配置'], ['authorization', '授权策略']] as const).map(([key, label]) => (
-            <Col key={key} xs={24} lg={8}>
-              <Form.Item name={key} label={label}
-                extra={key === 'authorization' && resources.authorizationDegraded
-                  ? '授权策略列表读取失败，已降级为默认引用' : undefined}>
-                <Select options={resources[key].map(({ name, revision }) => ({ value: name, label: name, revision }))}
-                  optionRender={({ data }) => data.revision ? `${data.label} · 修订 ${data.revision}` : data.label} virtual={false} />
-              </Form.Item>
-            </Col>
-          ))}
-        </Row>
-        <Descriptions column={1} size="small" items={[
-          { key: 'concurrency', label: '执行配置全局并发上限', children: slots ?? '—' },
-          { key: 'parallelism', label: '并发准入', children: '实际并发受执行配置、未完成操作和 daemon 可用数据库连接限制。' },
-          { key: 'constraints', label: '服务端准入', children: '执行配置、系统安全策略、HSM 资格和实时复核共同约束。实际绑定见预览和已保存修订。' },
-          { key: 'files', label: '文件保护', children: '执行前复核文件标识、布局和状态。忙文件及证据不足的文件暂缓。' },
-        ]} />
-        {selectedAuthorization === builtinPreview && (
-          <Alert type="info" showIcon message="builtin-preview 仅供预览。实际执行需绑定部署中允许池迁移的治理资源。" />
-        )}
       </Card>
     </>
   );
 }
 
 export default function PolicyWizardFields({
-  step, resources, settings, allowScopeToggle, setMode,
-}: { step: WizardStep; resources: WizardResources; settings: PolicySettings; allowScopeToggle: boolean;
+  step, filesystems, settings, allowScopeToggle, setMode,
+}: { step: WizardStep; filesystems: FilesystemResource[]; settings: PolicySettings; allowScopeToggle: boolean;
   setMode: (mode: PolicySettings['mode']) => void }) {
   switch (step) {
-    case 'basics': return <BasicFields resources={resources} />;
+    case 'basics': return <BasicFields filesystems={filesystems} />;
     case 'filter': return <ScopeFields allowToggle={allowScopeToggle} />;
     case 'rules': return <RuleFields />;
     case 'trigger': return <TriggerFields />;
-    case 'execution': return <ExecutionFields resources={resources} settings={settings} setMode={setMode} />;
+    case 'execution': return <ExecutionFields settings={settings} setMode={setMode} />;
     default: return null;
   }
 }

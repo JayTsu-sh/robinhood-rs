@@ -63,7 +63,6 @@ export default function Runs() {
       <InventoryStatistics variant="inline" items={[
         ['派发中', stats?.running ?? '—', 'warning'],
         ['已暂停', stats?.paused ?? '—'],
-        ['待审批', stats?.awaitingApproval ?? '—'],
         ['派发已结束', stats?.ended ?? '—', 'success'],
         ['含异常操作', stats?.exceptionRuns ?? '—', 'error'],
       ]} />

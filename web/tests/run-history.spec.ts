@@ -43,7 +43,7 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await page.route('**/api/runs/summary', (route) => {
     summaryQueries += 1;
     return route.fulfill({ json: {
-      total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
+      total: 0, queued: 0, running: 0, paused: 0, ended: 0,
       exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0,
       completedLogicalBytes: '0',
     } });
@@ -236,7 +236,7 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
   const second = { ...run, idExact: '401', policyIdExact: '43', revisionExact: '1', policyName: '第二条策略' };
   let detailReads = 0;
   await page.route('**/api/runs/summary', (route) => route.fulfill({ json: {
-    total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
+    total: 0, queued: 0, running: 0, paused: 0, ended: 0,
     exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
   } }));
   const listRequests: URLSearchParams[] = [];
@@ -331,6 +331,53 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
   await row('401').getByRole('link', { name: /第二条策略/ }).click();
   await expect(page).toHaveURL(/#\/policies\/43\/revisions\/1/);
   expect(detailReads).toBe(1);
+});
+
+test('runs page and active run controls omit operator approval UI while keeping pause, resume, and cancel', async ({ page }) => {
+  let state = 'running';
+  const controls: string[] = [];
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, (route) => route.fulfill({
+    json: {
+      total: 3, queued: 0, running: 1, paused: 1, ended: 1, exceptionRuns: 0,
+      completedObjects: 5, failedObjects: 0, completedLastDay: 5, completedLogicalBytes: '1024',
+    },
+  }));
+  await page.route(/\/api\/runs(?:\?|$)/, (route) => route.fulfill({
+    json: { items: [{ ...run, idExact: '501', state }], nextCursor: null },
+  }));
+  await page.route('**/api/runs/501', (route) => route.fulfill({
+    json: { ...run, idExact: '501', state, hasPendingOperations: false },
+  }));
+  await page.route('**/api/runs/501/telemetry', (route) => route.fulfill({
+    json: { controls: [], completions: [] },
+  }));
+  await page.route('**/api/runs/501/control', (route) => {
+    const { action } = route.request().postDataJSON() as { action: string };
+    controls.push(action);
+    state = action === 'pause' ? 'paused' : action === 'resume' ? 'running' : 'cancelled';
+    return route.fulfill({ status: 204 });
+  });
+
+  await page.goto('/console/#/runs');
+  await expect(page.getByText('待审批')).toHaveCount(0);
+  // LISA 版式把调度状态收进列头筛选：下拉里不得再出现「待人工审批」。
+  await page.getByRole('columnheader', { name: '调度状态' }).locator('.ant-table-filter-trigger').click();
+  await expect(page.locator('.ant-table-filter-dropdown:visible').getByText('待人工审批')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('link', { name: '#501', exact: true }).click();
+  await expect(page.getByText('本次批准人')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '批准本次运行' })).toHaveCount(0);
+  await page.getByRole('button', { name: '暂停', exact: true }).click();
+  await page.getByRole('dialog', { name: '暂停' }).getByRole('button', { name: '暂停', exact: true }).click();
+  await expect(page.getByRole('button', { name: '恢复', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '恢复', exact: true }).click();
+  await page.getByRole('dialog', { name: '恢复' }).getByRole('button', { name: '恢复', exact: true }).click();
+  await expect(page.getByRole('button', { name: '暂停', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '取消执行', exact: true }).click();
+  await page.getByRole('dialog', { name: '取消执行' }).getByRole('button', { name: '取消执行', exact: true }).click();
+  await expect(page.getByRole('button', { name: '取消执行', exact: true })).toHaveCount(0);
+  expect(controls).toEqual(['pause', 'resume', 'cancel']);
 });
 
 test('the built console reads a recorded run and file evidence from the daemon', { tag: '@daemon' }, async ({ page, request }) => {

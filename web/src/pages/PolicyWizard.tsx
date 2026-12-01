@@ -12,9 +12,10 @@ import {
 import { previewPolicyDocument, type PolicyPreview } from '@/services/policyPreview';
 import { readPolicyDraft, removePolicyDraft, savePolicyDraft, type PolicyDraft } from '@/services/policyDrafts';
 import {
-  getPolicy, loadWizardResources, policyDetailsPath, savePolicy, writeError, writerTransportAllowed,
-  type SavedRevision, type WizardResources,
+  getPolicy, policyDetailsPath, savePolicy, writeError, writerTransportAllowed,
+  type SavedRevision,
 } from '@/services/policies';
+import { listFilesystems, type FilesystemResource } from '@/services/tiering';
 import { requestError, useInventory } from '@/services/useInventory';
 import './policy-wizard.css';
 
@@ -27,10 +28,10 @@ function CardHeading({ level, children }: { level: 2 | 3; children: ReactNode })
   return <Heading className="rbh-card-heading">{children}</Heading>;
 }
 
-function draftConfirmed(draft: PolicyDraft, resources: WizardResources) {
+function draftConfirmed(draft: PolicyDraft, filesystems: FilesystemResource[]) {
   const limit = Math.min(5, Math.max(0, draft.confirmed ?? 0));
   for (let index = 0; index < limit; index += 1) {
-    if (validateStep(steps[index].id, draft.values, resources, draft.settings).length) return index;
+    if (validateStep(steps[index].id, draft.values, filesystems, draft.settings).length) return index;
   }
   return limit;
 }
@@ -44,8 +45,8 @@ function listQueryFromHash() {
   return next.size ? `?${next}` : '';
 }
 
-function Editor({ initial, settings: initialSettings, base: initialBase, resources, reload, currentRevision, exitRecovery, slot, onClose }: {
-  initial: WizardValues; settings: PolicySettings; base?: SavedRevision; resources: WizardResources;
+function Editor({ initial, settings: initialSettings, base: initialBase, filesystems, reload, currentRevision, exitRecovery, slot, onClose }: {
+  initial: WizardValues; settings: PolicySettings; base?: SavedRevision; filesystems: FilesystemResource[];
   reload: (signal: AbortSignal) => Promise<void>; currentRevision?: string; exitRecovery?: () => void; slot?: string;
   onClose: () => void;
 }) {
@@ -57,7 +58,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, resourc
   const [values, setValues] = useState(initialValues);
   const [base, setBase] = useState(restored?.base ?? initialBase);
   const [settings, setSettings] = useState(restored?.settings ?? initialSettings);
-  const [confirmed, setConfirmed] = useState(() => restored ? draftConfirmed(restored, resources) : 0);
+  const [confirmed, setConfirmed] = useState(() => restored ? draftConfirmed(restored, filesystems) : 0);
   const [step, setStep] = useState(confirmed);
   const [dirty, setDirty] = useState(!!exitRecovery);
   const [editingDraft, setEditingDraft] = useState(!!restored || !!exitRecovery);
@@ -129,7 +130,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, resourc
 
   function validate(config: WizardValues, stages: number[]) {
     for (const stage of stages) {
-      const issues = validateStep(steps[stage].id, config, resources, settings);
+      const issues = validateStep(steps[stage].id, config, filesystems, settings);
       if (issues.length) {
         setStep(stage);
         setConfirmed((previous) => Math.min(previous, stage));
@@ -185,7 +186,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, resourc
   function restoreDraft() {
     if (!draft || (dirty && !window.confirm('用浏览器中的草稿替换当前表单？'))) return;
     replace(draft.values, draft.settings, draft.base, true);
-    setConfirmed(draftConfirmed(draft, resources));
+    setConfirmed(draftConfirmed(draft, filesystems));
     setEditingDraft(true);
     setDraftNotice({ type: 'success', text: '已恢复本地草稿' });
   }
@@ -320,14 +321,14 @@ function Editor({ initial, settings: initialSettings, base: initialBase, resourc
               extra={<Typography.Text type="secondary">第 {step + 1} / {steps.length} 步</Typography.Text>}>
               <Form form={form} name="tiering-policy-wizard" layout="vertical" initialValues={initialValues}
                 onValuesChange={changed} disabled={busy}>
-                <PolicyWizardFields step={steps[step].id} resources={resources} settings={settings}
+                <PolicyWizardFields step={steps[step].id} filesystems={filesystems} settings={settings}
                   setMode={(mode) => { setSettings({ ...settings, mode }); changed({}); }}
                   allowScopeToggle={!initial.scoped && !settings.enabled} />
               </Form>
               {validationMessage && <Alert type="error" showIcon message={validationMessage.message} />}
               {step === 5 && (
                 <Flex vertical gap={16}>
-                  <PolicyConfiguration values={values} settings={settings} showApproval={false} />
+                  <PolicyConfiguration values={values} settings={settings} />
                   <Alert type="info" showIcon message={base ? `保存时保留当前${settings.enabled ? '启用' : '停用'}状态` : '新策略保存为停用状态'} />
                   {preview && 'error' in preview && <Alert type="error" showIcon message="预览失败" description={preview.error} />}
                   {preview && 'data' in preview && <PolicyPreviewResult preview={preview.data} />}
@@ -338,7 +339,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, resourc
           {step < 5 && (
             <Col span={24}>
               <Card className="rbh-card rbh-wizard-summary" title={<CardHeading level={3}>已确认配置</CardHeading>}>
-                <PolicyConfiguration values={values} settings={settings} confirmed={confirmed} showApproval={false} />
+                <PolicyConfiguration values={values} settings={settings} confirmed={confirmed} />
               </Card>
             </Col>
           )}
@@ -380,19 +381,10 @@ function Editor({ initial, settings: initialSettings, base: initialBase, resourc
  */
 function PolicyWizardDrawer({ id, slot, onClose }: { id?: string; slot?: string; onClose: () => void }) {
   const load = useCallback(async (signal: AbortSignal) => {
-    const [resources, row] = await Promise.all([
-      loadWizardResources(signal), id ? getPolicy(id, signal) : Promise.resolve(undefined),
+    const [filesystems, row] = await Promise.all([
+      listFilesystems(signal), id ? getPolicy(id, signal) : Promise.resolve(undefined),
     ]);
-    // 授权策略列表降级时编辑态已有引用优先：补进候选项，既不改写原值也能通过可用性校验。
-    const existingRef = row?.definition?.spec?.governance?.authorizationRef;
-    const authorization = resources.authorizationDegraded && existingRef
-      && !resources.authorization.some(({ name }) => name === existingRef)
-      ? [{ name: existingRef, revision: 0 }, ...resources.authorization]
-      : resources.authorization;
-    return {
-      resources: { ...resources, authorization }, row,
-      editable: row ? readEditablePolicy(row.definition) : null,
-    };
+    return { filesystems, row, editable: row ? readEditablePolicy(row.definition) : null };
   }, [id]);
   const { state, refresh } = useInventory(load);
   const [recover, setRecover] = useState(false);
@@ -443,7 +435,7 @@ function PolicyWizardDrawer({ id, slot, onClose }: { id?: string; slot?: string;
             slot={slot}
             base={recovered?.base ?? (row && { id: row.idExact, revision: row.revisionExact })}
             currentRevision={row?.revisionExact} exitRecovery={recovered ? () => setRecover(false) : undefined}
-            resources={data.resources} reload={reload} onClose={onClose} />
+            filesystems={data.filesystems} reload={reload} onClose={onClose} />
         )
       )}
     </RightDrawerPanel>

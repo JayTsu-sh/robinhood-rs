@@ -5,8 +5,8 @@ SET @definition = '{
   "spec":{"target":{"filesystem":"execution-fixture","objectType":"file"},
     "trigger":{"type":"periodic","interval":"1h"},"objective":{"type":"exhaust"},
     "rules":{"entries":[{"match":{"field":"object.size","op":"gte","value":64},"decision":"execute","action":{"type":"lustre.hsm.archive","params":{"archiveId":1}}}]},
-    "execution":{"profileRef":"builtin-preview","budget":{"run":{"maxOperations":10,"maxSubmitAttempts":10,"maxObjectLogicalBytes":"1GiB"}}},
-    "governance":{"authorizationRef":"builtin-preview","approvalPolicyRef":"builtin-preview"},"enabled":false}
+    "execution":{"budget":{"run":{"maxOperations":10,"maxSubmitAttempts":10,"maxObjectLogicalBytes":"1GiB"}}},
+    "enabled":false}
 }';
 SET @original = JSON_SET(@definition,'$.metadata.name',@name);
 SET @current = JSON_SET(@definition,'$.metadata.name',@next_name);

@@ -5,7 +5,6 @@ use std::{
 };
 
 use chrono::Utc;
-use rbh_entry_store::FileSystemId;
 use sqlx::{MySql, MySqlExecutor, Transaction};
 use tokio::{sync::oneshot, task::JoinHandle};
 
@@ -17,13 +16,12 @@ use super::{
 use crate::{
     PolicyError, PolicyTickTask,
     policy::{
-        ActionKind, BudgetLimits, Invocation,
+        ActionKind, Invocation,
         execution::{
-            Admission, Decision, FidObservation, NativeHsm, NativeSubmissionSlot, Observation, Submission,
-            SubmissionDeferral, SubmissionGate, SubmissionOwner,
+            FidObservation, NativeHsm, NativeSubmissionSlot, Observation, Submission, SubmissionDeferral,
+            SubmissionGate, SubmissionOwner, Window, window_check, window_open,
         },
         invalid,
-        resources::safety_matches,
     },
 };
 
@@ -60,8 +58,7 @@ impl PolicyStore {
         worker: &mut Transaction<'_, MySql>,
     ) -> Result<ControlFlow<&'static str>, PolicyError> {
         let fid = decode_fid(&candidate.fid)?;
-        let filesystem = &dispatch.policy.filesystem;
-        let deadline = NativeDeadline::new(dispatch, invocation.kind)?;
+        let deadline = NativeDeadline::new(dispatch)?;
         let tick_deadline = *dispatch
             .preflight_until
             .get_or_init(|| Instant::now() + PolicyTickTask::INTERVAL);
@@ -89,8 +86,7 @@ impl PolicyStore {
                 run_deadline,
             };
             let backend = Arc::clone(backend);
-            let admission = Arc::clone(&dispatch.admission);
-            let filesystem = filesystem.clone();
+            let window = dispatch.window.clone();
             let key = key.clone();
             let action = invocation.clone();
             let result = self
@@ -99,7 +95,7 @@ impl PolicyStore {
                     if let Some(previous) = previous {
                         verify_native_candidate(backend.as_ref(), &key, previous.invocation, previous.snapshot).await
                     } else {
-                        observe_native_candidate(backend, admission, filesystem, key, action, run_deadline).await
+                        observe_native_candidate(backend, window, key, action, run_deadline).await
                     }
                 })
                 .await?;
@@ -146,7 +142,7 @@ impl PolicyStore {
         let mut tx = self.pool.begin().await?;
         let active = current_revision(&mut tx, dispatch.run).await?;
         // Revoke the gate before releasing the locked policy revision.
-        let (gate, owner) = deadline.gate(&dispatch.admission, run_deadline);
+        let (gate, owner) = deadline.gate(dispatch.window.clone(), run_deadline);
         let gate = gate.holding(slot);
         let early_deferral = if !active {
             Some(SubmissionDeferral::PolicyInactive)
@@ -222,7 +218,7 @@ impl PolicyStore {
                         }
                         Submission::Unknown(SUBMISSION_PENDING.into())
                     } else {
-                        let reason = if !dispatch.admission.window_open(Utc::now()) {
+                        let reason = if !window_open(dispatch.window.as_ref(), Utc::now()) {
                             SubmissionDeferral::WindowClosed
                         } else if wait_until == run_deadline {
                             deadline.reason
@@ -334,8 +330,8 @@ async fn record_submission(
 }
 
 async fn observe_native_candidate(
-    backend: Arc<dyn NativeHsm>, admission: Arc<Admission>, filesystem: FileSystemId, key: PreflightKey,
-    mut invocation: Invocation, deadline: Instant,
+    backend: Arc<dyn NativeHsm>, window: Option<Window>, key: PreflightKey, mut invocation: Invocation,
+    deadline: Instant,
 ) -> NativePreflight {
     let FidObservation::Present(snapshot) = backend.observe_in_background(&key.mount, key.fid).await? else {
         return Err("fid_missing".into());
@@ -347,14 +343,11 @@ async fn observe_native_candidate(
     if matches!(invocation.kind, ActionKind::Release | ActionKind::Restore) {
         invocation.archive_id = snapshot.state.archive_id;
     }
-    if let Decision::Defer(reason) = admission.authorize(filesystem.as_str(), &invocation) {
-        return Err(reason);
-    }
     invocation.precondition(&snapshot.state)?;
     if Instant::now() >= deadline {
         return Err(PreflightWait::TimedOut.native_reason().into());
     }
-    if !admission.window_open(Utc::now()) {
+    if !window_open(window.as_ref(), Utc::now()) {
         return Err(SubmissionDeferral::WindowClosed.reason().into());
     }
     verify_native_candidate(backend.as_ref(), &key, invocation, snapshot).await
@@ -388,36 +381,28 @@ struct NativeDeadline {
 }
 
 impl NativeDeadline {
-    fn new(dispatch: &Dispatch<'_>, action: ActionKind) -> Result<Self, PolicyError> {
+    fn new(dispatch: &Dispatch<'_>) -> Result<Self, PolicyError> {
         let now = Instant::now();
-        let policy = dispatch
+        let limit = dispatch
             .policy
             .budget
             .duration_ms
             .ok_or_else(|| invalid("enforced native HSM requires a run duration"))?;
-        let safety = dispatch
-            .admission
-            .safety
-            .iter()
-            .filter(|scope| safety_matches(scope, dispatch.policy.filesystem.as_str(), action))
-            .filter_map(|scope| BudgetLimits::from_safety(scope).duration_ms)
-            .min();
-        let (limit, reason) = match safety {
-            Some(safety) if safety < policy => (safety, SubmissionDeferral::SystemSafetyRunDuration),
-            _ => (policy, SubmissionDeferral::PolicyRunDuration),
-        };
         let remaining = Duration::from_millis(limit.saturating_sub(elapsed_ms(dispatch.run)));
         let at = now
             .checked_add(remaining)
             .ok_or_else(|| invalid("native HSM run duration exceeds the supported range"))?;
-        Ok(Self { at, reason })
+        Ok(Self {
+            at,
+            reason: SubmissionDeferral::PolicyRunDuration,
+        })
     }
 
-    fn gate(&self, admission: &Admission, retained_deadline: Instant) -> (SubmissionGate, SubmissionOwner) {
-        let window_open = admission.window_check();
+    fn gate(&self, window: Option<Window>, retained_deadline: Instant) -> (SubmissionGate, SubmissionOwner) {
+        let window_is_open = window_check(window);
         let reason = self.reason;
         SubmissionGate::owned(move || {
-            if !window_open() {
+            if !window_is_open() {
                 return ControlFlow::Break(SubmissionDeferral::WindowClosed);
             }
             if Instant::now() >= retained_deadline {

@@ -42,18 +42,12 @@ async function stub(page: Page) {
     pools: ['hot', 'cold'].map((name, index) => ({ name, eligible: true, ostIndices: [index], reason: null, capacity })),
   }] }));
   await page.route('**/api/runs/summary', (route) => route.fulfill({ json: {
-    total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
+    total: 0, queued: 0, running: 0, paused: 0, ended: 0,
     exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
   } }));
   await page.route('**/api/policies?configuredOnly=true&includeLatestRun=true', (route) =>
     route.fulfill({ json: [policy] }));
   await page.route((url) => url.pathname === '/api/policies/42', (route) => route.fulfill({ json: policy }));
-  await page.route('**/api/execution-profiles', (route) => route.fulfill({
-    json: [{ name: 'builtin-preview', revision: 1 }],
-  }));
-  await page.route('**/api/authorization-policies', (route) => route.fulfill({
-    json: [{ name: 'builtin-preview', revision: 1 }],
-  }));
 }
 
 /** 详情内容区不得横向溢出：收窄后描述列表 / 表格应自行换行或内部滚动。 */
@@ -108,7 +102,7 @@ test('detail and form drawers cap their width at min(design, 92vw) on wide and n
 
 test('run detail content fits the drawer at wide and narrow viewports', async ({ page }) => {
   await page.route('**/api/runs/summary', (route) => route.fulfill({ json: {
-    total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
+    total: 0, queued: 0, running: 0, paused: 0, ended: 0,
     exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
   } }));
   await page.route(/\/api\/runs(?:\?|$)/, (route) => route.fulfill({ json: { items: [run], nextCursor: null } }));
