@@ -205,7 +205,7 @@
 }
 
 .rbh-card > .ant-card-body {
-  padding: 16px;
+  padding: var(--rbh-content-padding);
 }
 
 /* 普通卡片里的表格：窄屏只在卡片内滚动 */
@@ -308,7 +308,7 @@
 
 /* LISA 基线：toolbar 与表格之间同样 16px，且 toolbar 自身不留标题占位。 */
 .rbh-table-panel .ant-pro-table-list-toolbar-container {
-  padding: 0 0 16px;
+  padding: 0 0 var(--rbh-content-padding);
 }
 
 /* 工具栏末位的刷新按钮：32×32、6px 圆角（对齐 LISA 任务列表）。 */
@@ -377,7 +377,7 @@
 
 /* ---------------- 详情页：LISA 大号页签 ---------------- */
 .rbh-tabs.ant-tabs > .ant-tabs-nav {
-  margin: 0 0 16px;
+  margin: 0 0 var(--rbh-content-padding);
 }
 
 .rbh-tabs.ant-tabs > .ant-tabs-nav::before {
@@ -460,7 +460,7 @@
 }
 
 .rbh-details .ant-card > .ant-card-body {
-  padding: 16px;
+  padding: var(--rbh-content-padding);
 }
 
 /* 表卡：表体保持零内边距，表格自行贴边 */

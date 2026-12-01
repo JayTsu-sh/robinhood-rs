@@ -67,23 +67,28 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px;
+  padding: var(--rbh-content-padding);
   background: #fff;
   border-bottom: 1px solid #f0f0f0;
 }
 
 /*
- * 内容区：外层浅灰底 + 16px 外边距，内部只有这一整块白卡；
- * banner、Tabs 与各分区都在这张卡里，不再按分区各画一张白卡。
+ * 内容区：外层浅灰底 + 整块单白卡；banner、Tabs 与各分区都在这张卡里，
+ * 不再按分区各画一张白卡。
+ *
+ * 任务 37：外边距与内边距都走 --rbh-content-padding（16px），
+ * 最外内容（分区标题 / 正文）距抽屉边界 = 16 + 16 ≈ 32px，
+ * 与 LISA 详情抽屉「18px 灰底留白 + 16px 卡内留白」的口径一致；
+ * 390 窄屏沿用同一回退，白卡与文字各留 16px，不产生横向滚动。
  */
 .rbh-drawer-detail-content {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   min-width: 0;
-  gap: 16px;
-  margin: 16px;
-  padding: 16px;
+  gap: var(--rbh-content-padding);
+  margin: var(--rbh-content-padding);
+  padding: var(--rbh-content-padding);
   background: #fff;
   border: 1px solid #f0f0f0;
   border-radius: 6px;
@@ -130,6 +135,51 @@
 .rbh-drawer-detail .rbh-drawer-detail-content .resource-detail-body .ant-typography.resource-subheading {
   font-size: 15px;
   font-weight: 600;
+}
+
+/*
+ * OST / MDT 这类没有 Card 头的小节标题：与分区卡标题同一口径
+ * （15px/600 + 标题下 8px 留白 + 1px 分隔线），在单白卡里充当分区边界。
+ */
+.rbh-drawer-detail .rbh-drawer-detail-content .storage-ost-heading {
+  padding-bottom: 8px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+/*
+ * OST / MDT 这类没有 Card 头的小节标题：与分区卡标题同一口径
+ * （15px/600 + 标题下 8px 留白 + 1px 分隔线），在单白卡里充当分区边界。
+ */
+.rbh-drawer-detail .rbh-drawer-detail-content .storage-ost-heading {
+  padding-bottom: 8px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+/*
+ * OST / MDT 这类没有 Card 头的小节标题：与分区卡标题同一口径
+ * （15px/600 + 标题下 8px 留白 + 1px 分隔线），在单白卡里充当分区边界。
+ */
+.rbh-drawer-detail .rbh-drawer-detail-content .storage-ost-heading {
+  padding-bottom: 8px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+/*
+ * OST / MDT 这类没有 Card 头的小节标题：与分区卡标题同一口径
+ * （15px/600 + 标题下 8px 留白 + 1px 分隔线），在单白卡里充当分区边界。
+ */
+.rbh-drawer-detail .rbh-drawer-detail-content .storage-ost-heading {
+  padding-bottom: 8px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+/*
+ * OST / MDT 这类没有 Card 头的小节标题：与分区卡标题同一口径
+ * （15px/600 + 标题下 8px 留白 + 1px 分隔线），在单白卡里充当分区边界。
+ */
+.rbh-drawer-detail .rbh-drawer-detail-content .storage-ost-heading {
+  padding-bottom: 8px;
+  border-bottom: 1px solid #f0f0f0;
 }
 
 /* 概览：健康状态 / 信息采集在同一白底内左右两栏，中间 1px 竖分隔线。 */
@@ -232,7 +282,7 @@
 
 /* ---------------- Toolbar ---------------- */
 .rbh-toolbar {
-  padding-bottom: 16px;
+  padding-bottom: var(--rbh-content-padding);
 }
 
 /* ---------------- ActionColumn ---------------- */

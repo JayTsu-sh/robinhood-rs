@@ -186,6 +186,17 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await expect(policyFixedHeaders).toHaveCount(2);
   await expect(policyFixedHeaders.nth(0)).toHaveText('策略名称');
   await expect(policyFixedHeaders.nth(1)).toHaveText('操作');
+  // 任务 37：页标题 / 统计 / toolbar / 表格左边缘落在同一条 16px 基线。
+  const [titleBox, statBox, toolbarBox, tableBox] = await Promise.all([
+    page.locator('.ant-page-header-heading-title').boundingBox(),
+    page.locator('.rbh-stat-inline').boundingBox(),
+    page.locator('.rbh-policies-panel .ant-pro-table-list-toolbar-container').boundingBox(),
+    page.locator('.rbh-policies-panel .ant-table').first().boundingBox(),
+  ]);
+  for (const box of [titleBox, statBox, toolbarBox, tableBox]) expect(box).not.toBeNull();
+  expect(statBox!.x).toBe(titleBox!.x);
+  expect(toolbarBox!.x).toBe(titleBox!.x);
+  expect(tableBox!.x).toBe(titleBox!.x);
   await expect(page.getByRole('combobox', { name: '全部状态' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '重置筛选' })).toHaveCount(0);
   const header = page.locator('.ant-page-header');
@@ -278,6 +289,24 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   expect(actionsBox).not.toBeNull();
   expect(tabsBox).not.toBeNull();
   expect(actionsBox!.y).toBeGreaterThan(tabsBox!.y);
+  // 任务 37：详情内容浅灰底 + 整块单白卡；最外内容距抽屉边界约 32px。
+  const policyContent = policyDetail.locator('.rbh-drawer-detail-content');
+  await expect(policyDetail.locator('.rbh-drawer-detail-body'))
+    .toHaveCSS('background-color', 'rgb(247, 247, 247)');
+  await expect(policyContent).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(policyContent).toHaveCSS('margin-left', '16px');
+  await expect(policyContent).toHaveCSS('padding-left', '16px');
+  // 分区不再各自成卡：卡片透明无边框，只保留标题下的 1px 分隔线。
+  const policySection = policyContent.locator('.ant-card.rbh-card').first();
+  await expect(policySection).toHaveCSS('border-top-width', '0px');
+  await expect(policySection.locator('.ant-card-head')).toHaveCSS('border-bottom-width', '1px');
+  const [policyDrawerBox, policySectionTitleBox] = await Promise.all([
+    policyDetail.boundingBox(),
+    policySection.locator('.ant-card-head-title').first().boundingBox(),
+  ]);
+  expect(policyDrawerBox).not.toBeNull();
+  expect(policySectionTitleBox).not.toBeNull();
+  expect(Math.abs(policySectionTitleBox!.x - policyDrawerBox!.x - 32)).toBeLessThanOrEqual(2);
   await policyDetail.getByRole('button', { name: '关闭抽屉' }).click();
   await expect(policyDetail).toHaveCount(0);
   await expect(row).toBeVisible();
@@ -512,6 +541,19 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   await expect(metricNumber).toHaveCSS('font-weight', '700');
   await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0']);
   await expect(page.getByText('本机 Lustre Client · 当前节点', { exact: true })).toHaveCount(0);
+  // 任务 37：统计条 / toolbar / 表格左边缘与页标题同一条 16px 基线。
+  const [resourceTitleBox, resourceStatsBox, resourceToolbarBox, resourceTableBox] = await Promise.all([
+    page.locator('.ant-page-header-heading-title').boundingBox(),
+    metrics.boundingBox(),
+    page.locator('.rbh-table-panel .ant-pro-table-list-toolbar-container').boundingBox(),
+    page.locator('.rbh-table-panel .ant-table').first().boundingBox(),
+  ]);
+  for (const box of [resourceTitleBox, resourceStatsBox, resourceToolbarBox, resourceTableBox]) {
+    expect(box).not.toBeNull();
+  }
+  expect(resourceStatsBox!.x).toBe(resourceTitleBox!.x);
+  expect(resourceToolbarBox!.x).toBe(resourceTitleBox!.x);
+  expect(resourceTableBox!.x).toBe(resourceTitleBox!.x);
   const row = page.getByRole('row').filter({ hasText: '测试集群' });
   const cells = row.getByRole('cell');
   await expect(cells.nth(0)).toHaveText('lab');

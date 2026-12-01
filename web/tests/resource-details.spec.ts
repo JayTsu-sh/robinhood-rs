@@ -370,9 +370,24 @@ test('updates the open resource on notification and follows an associated policy
   await expect(header.getByRole('heading', { name: 'lab-a', exact: true })).toHaveCount(1);
   await expect(header.locator('.rbh-drawer-detail-title')).toHaveText('lab-a');
   await expect(header.locator('.rbh-drawer-detail-subtitle')).toHaveText('挂载于 /mnt/lab');
+  // 任务 37：内容区浅灰底 + 整块单白卡；分区卡不再自带边框。
+  const drawerContent = detail.locator('.rbh-drawer-detail-content');
+  await expect(detail.locator('.rbh-drawer-detail-body'))
+    .toHaveCSS('background-color', 'rgb(247, 247, 247)');
+  await expect(drawerContent).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(drawerContent).toHaveCSS('margin-left', '16px');
+  await expect(drawerContent).toHaveCSS('padding-left', '16px');
+  await expect(drawerContent.locator('.ant-card.rbh-card').first()).toHaveCSS('border-top-width', '0px');
   const poolTable = page.getByRole('region', { name: '存储池容量' });
   const pool = (name: string) => poolTable.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }) });
   await expect(poolTable.getByRole('columnheader')).toHaveText(['池名称', 'OST 数量', '容量构成', '最近成功采集']);
+  // 任务 37：OST / MDT 小节标题与分区卡标题同口径（15px/600 + 1px 分隔线）。
+  const storageHeadings = detail.locator('.storage-ost-heading');
+  await expect(storageHeadings).toHaveCount(2);
+  for (const heading of await storageHeadings.all()) {
+    await expect(heading.locator('.resource-subheading')).toHaveCSS('font-size', '15px');
+    await expect(heading).toHaveCSS('border-bottom-width', '1px');
+  }
   // LISA 两行结构：第一行条 + 右侧百分比，第二行内联数据（池级 4 项，含不可用）。
   await expect(pool('hot')).toContainText('总量 1 KiB');
   await expect(pool('hot')).toContainText('已用 512 B');

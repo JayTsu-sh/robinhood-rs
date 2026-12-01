@@ -128,6 +128,17 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await expect(page.getByText('第 1 页')).toBeVisible();
   await expectSettledCount(() => summaryQueries, summaryReads + 1);
   await expectSettledCount(() => listQueries, listReads + 1);
+  // 任务 37：页标题 / 统计条 / toolbar / 表格左边缘同一条 16px 基线。
+  const [runsTitleBox, runsStatsBox, runsToolbarBox, runsTableBox] = await Promise.all([
+    page.locator('.ant-page-header-heading-title').boundingBox(),
+    page.locator('.rbh-stat-inline').boundingBox(),
+    page.locator('.rbh-runs-toolbar').boundingBox(),
+    page.locator('.rbh-runs-table .ant-table').first().boundingBox(),
+  ]);
+  for (const box of [runsTitleBox, runsStatsBox, runsToolbarBox, runsTableBox]) expect(box).not.toBeNull();
+  expect(runsStatsBox!.x).toBe(runsTitleBox!.x);
+  expect(runsToolbarBox!.x).toBe(runsTitleBox!.x);
+  expect(runsTableBox!.x).toBe(runsTitleBox!.x);
 
   const listReadsBeforeOpen = listQueries;
   await page.getByRole('link', { name: `#${run.idExact}`, exact: true }).click();
@@ -145,6 +156,21 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await expect(detailHeader.getByRole('button', { name: '关闭抽屉' })).toBeVisible();
   await expect(detailHeader.getByRole('link')).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`#/runs/${run.idExact}\\?policyName=`));
+  // 任务 37：运行详情内容浅灰底 + 单白卡；分区标题距抽屉边界约 32px，卡片只留 1px 分隔线。
+  const runContent = detail.locator('.rbh-drawer-detail-content');
+  await expect(detail.locator('.rbh-drawer-detail-body'))
+    .toHaveCSS('background-color', 'rgb(247, 247, 247)');
+  await expect(runContent).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  const runInfoCard = runContent.locator('.ant-card.rbh-card').first();
+  await expect(runInfoCard).toHaveCSS('border-top-width', '0px');
+  await expect(runInfoCard.locator('.ant-card-head')).toHaveCSS('border-bottom-width', '1px');
+  const [runDrawerBox, runSectionTitleBox] = await Promise.all([
+    detail.boundingBox(),
+    runInfoCard.locator('.ant-card-head-title').first().boundingBox(),
+  ]);
+  expect(runDrawerBox).not.toBeNull();
+  expect(runSectionTitleBox).not.toBeNull();
+  expect(Math.abs(runSectionTitleBox!.x - runDrawerBox!.x - 32)).toBeLessThanOrEqual(2);
   // 列表与详情路由复用同一实例：打开详情不重取列表。
   await expectSettledCount(() => listQueries, listReadsBeforeOpen);
   await expect(detail.getByText('派发已结束', { exact: true })).toBeVisible();

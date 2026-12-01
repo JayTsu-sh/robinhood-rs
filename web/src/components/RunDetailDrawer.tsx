@@ -20,7 +20,7 @@ import '@/pages/run-details.css';
 function RunOverview({ run, refreshKey, controls }: { run: RunDetail; refreshKey: number; controls?: ReactNode }) {
   const mode = run.policyMode === 'one_shot' ? '一次性' : run.policyMode === 'continuous' ? '持续运行' : run.policyMode;
   return (
-    <Flex gap={12} vertical>
+    <Flex gap={16} vertical>
       {/* 任务 38：暂停/恢复/取消执行属于运行操作，放在「执行总览」内容顶部，头部只留关闭。 */}
       {controls}
       <Card className="rbh-card" title="运行信息">
@@ -48,7 +48,7 @@ function RunOverview({ run, refreshKey, controls }: { run: RunDetail; refreshKey
 function RunReport({ run, params, refreshKey }: { run: RunDetail; params: URLSearchParams; refreshKey: number }) {
   const reports = useMemo(() => [operationFilters(params), operationFilters(params, true)], [params]);
   return (
-    <Flex gap={12} vertical>
+    <Flex gap={16} vertical>
       {reports.map((filters) => {
         const { state, reason, fid, path, exceptionsOnly } = filters;
         const stateLabel = operationStateOptions.find(({ value }) => value === state)?.label ?? state;
@@ -162,7 +162,7 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
           ? <div className="rbh-details rbh-run-details"><RunOperations id={id} refreshKey={refreshKey} /></div> : fallback },
         { key: 'exceptions', label: '异常明细', children: run
           ? <div className="rbh-details rbh-run-details">
-            <Flex gap={12} vertical>
+            <Flex gap={16} vertical>
               <RunDirectoryScope run={run} />
               <RunOperations id={id} refreshKey={refreshKey} exceptionsOnly />
             </Flex>
