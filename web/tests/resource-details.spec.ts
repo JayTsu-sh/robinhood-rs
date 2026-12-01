@@ -672,7 +672,7 @@ test('updates the open resource on notification and follows an associated policy
   await expect(row('lab-b')).toContainText('异常');
   await expect(page.getByRole('combobox', { name: '分层可用性' })).toHaveCount(0);
   await expect(row('lab-b').getByRole('link', { name: '详情' })).toHaveCount(0);
-  await row('lab-b').getByRole('link', { name: 'lab-b', exact: true }).click();
+  await row('lab-b').locator('a[href="#/resources/detail?filesystem=lab-b"]').click();
   await expect(drawerTitle(page, 'lab-b')).toBeVisible();
   removed = true;
   await send('management', 'lab-b');
