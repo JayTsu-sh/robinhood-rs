@@ -43,12 +43,13 @@ export const NAV_SECTIONS: NavSection[] = [
 /** 控制台路由表，与 `web/config/config.ts` 的 routes 保持一一对应。 */
 export const ROUTES: ConsoleRoute[] = [
   { path: '/', redirect: '/policies' },
-  { path: '/policies', component: '@/pages/Policies' },
   { path: '/policies/preview', component: '@/pages/PolicyPreview' },
   { path: '/policies/new', component: '@/pages/PolicyWizard' },
   { path: '/policies/:id/edit', component: '@/pages/PolicyWizard' },
-  { path: '/policies/:id/revisions/:revision', component: '@/pages/PolicyDetails' },
-  { path: '/policies/:id', component: '@/pages/PolicyDetails' },
+  // 列表与详情合并成一条 splat 路由（/policies ↔ /policies/:id、
+  // /policies/:id/revisions/:revision）：Umi 才不会在打开/关闭详情时
+  // 卸载列表实例，抽屉关闭后的列表刷新也才可控。
+  { path: '/policies/*', component: '@/pages/Policies' },
   // 列表与详情必须合并成「一条」路由：Umi 会为每条路由单独生成 React.lazy，
   // 即使 component 相同，两条路由也是两个组件类型，切换时仍会卸载重挂。
   // 使用 splat 路由让 /runs ↔ /runs/:id、/resources ↔ /resources/detail
