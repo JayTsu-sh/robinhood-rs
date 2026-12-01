@@ -526,6 +526,9 @@ test('wizard uses filesystem names, hides pool timestamps, restricts time compar
     spec: { enabled: true, target: { filesystem: 'lab-a' } },
   });
   const detail = drawerTitle(page, 'fs-name-policy');
+  await expect(detail.getByRole('link', { name: '生产集群 FS', exact: true })).toBeVisible();
+  await expect(detail.getByRole('button', { name: '导出策略 JSON' })).toHaveCount(0);
+  await expect(detail.getByText('策略原文', { exact: true })).toHaveCount(0);
   await expect(detail.getByRole('button', { name: '启用', exact: true })).toHaveCount(0);
   await expect(detail.getByRole('button', { name: '停用', exact: true })).toHaveCount(0);
   await expect(detail.getByRole('button', { name: '立即运行' })).toHaveCount(0);
@@ -623,7 +626,7 @@ test('the compiled wizard previews and saves a real enabled revision, with exact
   const savedPreview = await (await request.post(`${path}/preview`)).json();
   expect(savedPreview).toMatchObject({ revision: 1, candidateCount: 1, estimatedBytes: 100 });
   await page.reload();
-  await expect(page.locator('pre')).toContainText('迁移候选');
+  await expect(page.getByText('迁移候选')).toBeVisible();
   // 任务 38：编辑入口在「策略概览」内容里（头部不放操作），先切回概览。
   await page.getByRole('tab', { name: '策略概览' }).click();
   await page.getByRole('link', { name: '编辑策略' }).click();
@@ -664,15 +667,8 @@ test('the compiled wizard previews and saves a real enabled revision, with exact
   await expect(page.getByText('起始目录', { exact: true })).toBeVisible();
   await expect(page.getByText('排除子目录', { exact: true })).toBeVisible();
   await expect(page.getByText('启动方式', { exact: true })).toBeVisible();
-  await expect(page.locator('pre')).toContainText('9007199254740993');
-  const downloadEvent = page.waitForEvent('download');
-  await page.getByRole('button', { name: '导出策略 JSON' }).click();
-  const download = await downloadEvent;
-  expect(download.suggestedFilename()).toBe(`${name}-readonly-r1.json`);
-  const stream = await download.createReadStream();
-  const chunks = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  expect(Buffer.concat(chunks).toString('utf-8')).toContain('9007199254740993');
+  await expect(page.getByRole('button', { name: '导出策略 JSON' })).toHaveCount(0);
+  await expect(page.getByText('策略原文', { exact: true })).toHaveCount(0);
 
   const active = structuredClone(current.definition);
   active.metadata.name = `${name}-enabled`;

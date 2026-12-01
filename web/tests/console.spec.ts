@@ -321,9 +321,11 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await expect(policyHeader.getByRole('link')).toHaveCount(0);
   await expect(policyDetail.locator('.rbh-policy-detail-banner')).toHaveCount(0);
   await expect(policyDetail.locator('.rbh-drawer-detail-actions').getByRole('button')).toHaveCount(1);
-  // 编辑/修订/运行/导出都在「策略概览」内容顶部：几何上位于页签栏之下。
+  // 编辑/修订链接在「策略概览」内容顶部，不再显示「导出策略 JSON」和「策略原文」。
   const policyActions = policyDetail.locator('.rbh-policy-detail-actions');
-  await expect(policyActions.getByRole('button', { name: '导出策略 JSON' })).toBeVisible();
+  await expect(policyActions.getByRole('link', { name: '查看上一修订' })).toBeVisible();
+  await expect(policyDetail.getByRole('button', { name: '导出策略 JSON' })).toHaveCount(0);
+  await expect(policyDetail.getByText('策略原文', { exact: true })).toHaveCount(0);
   const [actionsBox, tabsBox] = await Promise.all([
     policyActions.boundingBox(),
     policyDetail.getByRole('tablist').boundingBox(),

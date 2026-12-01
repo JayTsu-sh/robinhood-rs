@@ -377,4 +377,4 @@ CREATE TABLE rbh_schema (
   id tinyint unsigned NOT NULL PRIMARY KEY CHECK (id = 1),
   version int unsigned NOT NULL
 ) ENGINE=InnoDB;
-INSERT INTO rbh_schema (id, version) VALUES (1, 6);
+INSERT INTO rbh_schema (id, version) VALUES (1, 5);
