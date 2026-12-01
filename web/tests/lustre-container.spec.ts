@@ -84,7 +84,7 @@ test('shows an actual external mount directly in the cluster list', { tag: '@dae
   await expect(row.getByRole('link')).toHaveCount(0);
 });
 
-test('authenticates pause, resume, cancel and approval against MariaDB', { tag: '@daemon' }, async ({ page, request }) => {
+test('authenticates pause, resume, and cancel against MariaDB', { tag: '@daemon' }, async ({ page, request }) => {
   test.setTimeout(50_000);
   test.skip(!token, 'requires the container Lustre fixture');
   const open = async (id: string) => page.goto('/console/#/runs/' + id);

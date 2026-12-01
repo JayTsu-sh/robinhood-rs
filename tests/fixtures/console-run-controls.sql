@@ -3,8 +3,8 @@ SET @def = '{
   "spec":{"target":{"filesystem":"execution-fixture","objectType":"file"},
     "trigger":{"type":"periodic","interval":"1h"},"objective":{"type":"exhaust"},
     "rules":{"entries":[{"match":{"field":"object.size","op":"gte","value":64},"decision":"execute","action":{"type":"lustre.hsm.archive","params":{"archiveId":1}}}]},
-    "execution":{"profileRef":"builtin-preview","budget":{"run":{"maxOperations":10,"maxSubmitAttempts":10,"maxObjectLogicalBytes":"1GiB"}}},
-    "governance":{"authorizationRef":"builtin-preview","approvalPolicyRef":"builtin-preview"},"enabled":false}
+    "execution":{"budget":{"run":{"maxOperations":10,"maxSubmitAttempts":10,"maxObjectLogicalBytes":"1GiB"}}},
+    "enabled":false}
 }';
 START TRANSACTION;
 SET @backlog = JSON_SET(@def,'$.metadata.name','qa-queue-backlog');

@@ -47,34 +47,6 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   const ids = files.map(fid);
   const originalOsts = files.map(ost);
   const label = `execution-${Date.now()}`;
-  for (const [path, kind, spec] of [
-    ['authorization-policies', 'AuthorizationPolicy', {
-      defaultDecision: 'deny',
-      statements: [{ id: 'tiering', actions: [action], decision: 'allow',
-        subjects: { serviceAccounts: ['tiering-daemon'] },
-        scope: { filesystems: [filesystem], objectTypes: ['file'] } }],
-    }],
-    ['approval-policies', 'ApprovalPolicy', {
-      defaultDecision: 'deny', requirements: [{ id: 'tiering', actions: [action], mode: 'not_required' }],
-      floorDefaults: { minApprovers: 1, approverRoles: ['approver'] },
-    }],
-    ['system-safety-policies', 'SystemSafetyPolicy', { scope: { filesystems: [filesystem] }, allowedActions: [action] }],
-    ['execution-profiles', 'ExecutionProfile', {
-      concurrency: { global: 2 },
-      retry: { maxAttempts: 1, backoff: 'fixed', initialDelay: '1s', maxDelay: '1s', retryableErrors: ['transient_io'] },
-      workerLease: { ttl: '1m', renewEvery: '10s', onLeaseLost: 'stop_and_reconcile' },
-      circuitBreaker: { scopes: [{
-        domain: { key: 'policy' }, errorClasses: ['backend_unavailable'], evaluation: 'any',
-        conditions: [{ type: 'consecutive_failures', threshold: 1 }],
-        onOpen: 'suspend_submissions', resetMode: 'manual',
-      }] },
-    }],
-  ] as const) {
-    const response = await request.post(`/api/${path}`, {
-      headers: writer, data: { apiVersion: 'hsm.storage.io/v1alpha3', kind, metadata: { name: label }, spec },
-    });
-    expect(response.status(), await response.text()).toBe(201);
-  }
 
   const scanFixture = async () => {
     const scan = await request.post('/api/scans', { data: { filesystem, root } });
@@ -101,10 +73,9 @@ test('an operator creates a scoped policy in the console and downloads real Lust
         exclude: [], entries: [{ name: '迁移', priority: 1, match: true, decision: 'execute' }],
       },
       execution: {
-        profileRef: 'builtin-preview', activation: { mode: 'enforced' },
+        activation: { mode: 'enforced' },
         budget: { run: { maxOperations: 10, maxSubmitAttempts: 10, maxObjectLogicalBytes: '1MiB', maxDuration: '1m' } },
       },
-      governance: { authorizationRef: label, approvalPolicyRef: label },
     },
   };
   const create = async (data: object) => {
@@ -145,9 +116,6 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   await next();
   await select('单位', '分钟');
   await next();
-  const governanceOption = new RegExp(`^${label} · 修订 `);
-  await select('授权策略', governanceOption);
-  await select('审批策略', governanceOption);
   await select('执行模式', '实际执行');
   await next();
   await page.getByRole('button', { name: '计算预览' }).click();
@@ -287,7 +255,6 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   parallel.metadata.name += '-parallel';
   parallel.spec.enabled = true;
   parallel.spec.target.where.all[0] = { field: 'object.size', op: 'eq', value: '4MiB' };
-  parallel.spec.execution.profileRef = label;
   parallel.spec.execution.budget.run.maxObjectLogicalBytes = '8MiB';
   const params = {
     ...parallel.spec.rules.defaults.action.params, maxFileBytes: '4MiB', maxConcurrency: 2, maxMibPerSecond: 2,
