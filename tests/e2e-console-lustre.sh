@@ -293,7 +293,7 @@ runs=$(get '/api/runs?state=finished' | jq -er '.items | select(length == 4) | s
 while IFS= read -r run; do
     get "/api/runs/$run/reports/run" > "$output/migration-report-$run.json"
 done <<< "$runs"
-jq -s 'map({run:.run.idExact, trigger:(if .run.requestedBy == null then "periodic" else "manual" end),
+jq -s 'map({run:.run.idExact, trigger:(if .run.triggerSource == "scheduled" then "periodic" else "manual" end),
     state:.run.state, completedBytes:.operationResults.completedLogicalBytes,
     completedPools:[.operations[] | select(.state == "completed") | .completionEvidence.pool]})' \
     "$output"/migration-report-*.json > "$output/migration-summary.json"

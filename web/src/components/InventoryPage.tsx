@@ -47,7 +47,7 @@ export default function InventoryPage({
           action={retry && <Button onClick={retry}>重试</Button>}
         />
       )}
-      {status === 'ready' && refreshError && <Alert type="warning" showIcon message="资源快照读取失败"
+      {status === 'ready' && refreshError && <Alert type="warning" showIcon message="刷新失败"
         description={refreshError} action={retry && <Button onClick={retry}>重试</Button>} />}
       {status === 'loading' && (
         <div className="console-loading" role="status">

@@ -14,10 +14,11 @@ import { readPolicyDraft } from '@/services/policyDrafts';
 import { getPolicy, getPolicyDefinition, policyDetailsPath, policyEditPath, type PolicyRevision } from '@/services/policies';
 import { filesystemDetailsPath } from '@/services/tiering';
 import { requestError, useInventory } from '@/services/useInventory';
+import { usePolicyEvents } from '@/services/usePolicyEvents';
 
-function PolicyRunStatistics({ id }: { id: string }) {
+function PolicyRunStatistics({ id, refreshKey }: { id: string; refreshKey: number }) {
   const load = useCallback((signal: AbortSignal) => getRunStatistics(signal, id), [id]);
-  const { state } = useInventory(load);
+  const { state } = useInventory(load, load, { keepPrevious: true, queueRefresh: true, refreshKey });
   const stats = state.status === 'ready' ? state.data : undefined;
   return <InventoryStatistics items={[
     ['历史执行', stats?.total ?? '—'],
@@ -27,7 +28,9 @@ function PolicyRunStatistics({ id }: { id: string }) {
   ]} />;
 }
 
-function Details({ row, historical, refresh }: { row: PolicyRevision; historical: boolean; refresh: () => void }) {
+function Details({ row, historical, refresh, refreshKey }: {
+  row: PolicyRevision; historical: boolean; refresh: () => void; refreshKey: number;
+}) {
   const { definition, idExact: id, revisionExact: revision } = row;
   const previous = BigInt(revision) - 1n;
   const { metadata, spec } = definition;
@@ -35,7 +38,7 @@ function Details({ row, historical, refresh }: { row: PolicyRevision; historical
   const pair = policyPoolPair(definition);
   const [params, setParams] = useSearchParams();
   const selectedTab = params.get('tab');
-  const tab = selectedTab === 'configuration' || selectedTab === 'history' ? selectedTab : 'overview';
+  const tab = selectedTab === 'history' ? 'history' : 'overview';
   const [downloading, setDownloading] = useState(false);
   const [exportError, setExportError] = useState<string>();
   const exportRequest = useRef<AbortController | null>(null);
@@ -86,32 +89,40 @@ function Details({ row, historical, refresh }: { row: PolicyRevision; historical
         {
           key: 'overview', label: '策略概览',
           children: (
-            <Flex vertical>
-            {!historical && <PolicyRunStatistics id={id} />}
-            <Card>
-              <Descriptions column={{ xs: 1, md: 2 }} items={[
-                { key: 'name', label: '策略名称', children: metadata.name },
-                { key: 'id', label: '策略 ID', children: id },
-                { key: 'description', label: '描述', children: metadata.description || '—' },
-                { key: 'actor', label: '保存者', children: row.modifiedBy ?? '—' },
-                { key: 'filesystem', label: '文件系统', children: <Link to={filesystemDetailsPath(spec.target.filesystem)}>{spec.target.filesystem}</Link> },
-                { key: 'pools', label: '源池 → 目标池', children: pair && `${pair.sourcePool} → ${pair.targetPool}` },
-                { key: 'root', label: '起始目录', children: spec.target.directoryScope?.root ?? '未限定目录' },
-                { key: 'excluded', label: '排除子目录', children: spec.target.directoryScope?.excludedSubtrees?.join('、') || '无' },
-                { key: 'interval', label: '启动方式', children: spec.trigger.type === 'manual'
-                  ? '仅手动触发' : spec.trigger.interval ?? '—' },
-                ...(!historical ? [{
-                  key: 'next', label: '下次调度', children: executionTime(row.nextRun),
-                }] : []),
-                ...(!historical ? [{
-                  key: 'run', label: '当前或最近运行',
-                  children: <Flex vertical gap={8} align="start">
-                    <LatestRunLink run={row.latestRun} />
-                    <Button type="link" style={{ padding: 0 }} onClick={() => openTab('history')}>查看执行历史</Button>
-                  </Flex>,
-                }] : []),
-              ]} />
-            </Card>
+            <Flex vertical gap={12}>
+              {!historical && <PolicyRunStatistics id={id} refreshKey={refreshKey} />}
+              <Card
+                size="small"
+                title="基本信息"
+                extra={!historical ? (
+                  <Button type="link" size="small" style={{ padding: 0 }} onClick={() => openTab('history')}>
+                    查看执行历史
+                  </Button>
+                ) : undefined}
+              >
+                <Descriptions size="small" column={{ xs: 1, sm: 2, lg: 3 }} items={[
+                  { key: 'name', label: '策略名称', children: metadata.name },
+                  { key: 'id', label: '策略 ID', children: id },
+                  { key: 'description', label: '描述', children: metadata.description || '—' },
+                  { key: 'filesystem', label: '文件系统', children: <Link to={filesystemDetailsPath(spec.target.filesystem)}>{spec.target.filesystem}</Link> },
+                  { key: 'pools', label: '源池 → 目标池', children: pair && `${pair.sourcePool} → ${pair.targetPool}` },
+                  ...(!decoded ? [
+                    { key: 'root', label: '起始目录', children: spec.target.directoryScope?.root ?? '未限定目录' },
+                    { key: 'excluded', label: '排除子目录', children: spec.target.directoryScope?.excludedSubtrees?.join('、') || '无' },
+                    { key: 'interval', label: '启动方式', children: spec.trigger.type === 'manual' ? '仅手动触发' : spec.trigger.interval ?? '—' },
+                  ] : []),
+                  ...(!historical ? [{
+                    key: 'next', label: '下次调度', children: executionTime(row.nextRun),
+                  }] : []),
+                  ...(!historical ? [{
+                    key: 'run', label: '当前或最近运行', span: { xs: 1, sm: 2, lg: 3 },
+                    children: <LatestRunLink run={row.latestRun} inline />,
+                  }] : []),
+                ]} />
+              </Card>
+              {decoded && <PolicyConfiguration values={decoded.values} settings={decoded.settings} omitBasics layout="grid" />}
+              <PolicyBindings bindings={row.resourceBindings} columns={{ xs: 1, sm: 2, lg: 3 }} />
+              <PolicyJson id={id} revision={revision} />
             </Flex>
           ),
         },
@@ -119,18 +130,8 @@ function Details({ row, historical, refresh }: { row: PolicyRevision; historical
           key: 'history', label: '执行历史',
           children: <Flex vertical gap={12}>
             <Link to={runHistoryPath(id)}>在执行记录中查看</Link>
-            <RunHistoryTable policyId={id} />
+            <RunHistoryTable policyId={id} refreshKey={refreshKey} />
           </Flex>,
-        },
-        {
-          key: 'configuration', label: '策略配置',
-          children: (
-            <Flex vertical gap={12}>
-              {decoded && <PolicyConfiguration values={decoded.values} settings={decoded.settings} />}
-              <PolicyBindings bindings={row.resourceBindings} />
-              <PolicyJson id={id} revision={revision} />
-            </Flex>
-          ),
         },
       ]} />
     </Flex>
@@ -138,15 +139,24 @@ function Details({ row, historical, refresh }: { row: PolicyRevision; historical
 }
 
 function PolicyRevisionPage({ id, revision }: { id: string; revision?: string }) {
+  const historical = revision !== undefined;
   const load = useCallback((signal: AbortSignal) => getPolicy(id, signal, revision, true), [id, revision]);
-  const { state, refresh } = useInventory(load);
+  const { state, refresh } = useInventory(load, load, { keepPrevious: true, queueRefresh: true });
+  const [refreshKey, setRefreshKey] = useState(0);
+  const refreshAll = useCallback(() => {
+    refresh();
+    setRefreshKey((value) => value + 1);
+  }, [refresh]);
+  usePolicyEvents(refreshAll, id, !historical);
   const title = state.status === 'ready' ? state.data.definition.metadata.name : '策略详情';
   return (
-    <InventoryPage title={title} status={state.status} error={state.status === 'error' ? state.message : undefined}
-      refresh={refresh}
+    <InventoryPage title={title} status={state.status}
+      error={state.status === 'error' ? state.message : undefined}
+      refreshError={state.status === 'ready' ? state.refreshError : undefined}
+      retry={refreshAll}
       action={<Link to="/policies">返回策略列表</Link>}>
       {state.status === 'ready' && <Details key={state.data.revisionExact} row={state.data}
-        historical={revision !== undefined} refresh={refresh} />}
+        historical={historical} refresh={refreshAll} refreshKey={refreshKey} />}
     </InventoryPage>
   );
 }

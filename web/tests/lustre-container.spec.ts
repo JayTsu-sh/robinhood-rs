@@ -111,11 +111,14 @@ test('authenticates pause, resume, and cancel against MariaDB', { tag: '@daemon'
   await open(queued);
   await control(page, '暂停');
   await assertState(queued, 'paused');
-  await expect(page.getByText('操作员暂停（qa-operator）', { exact: false })).toBeVisible();
+  await expect(page.getByText('操作员暂停', { exact: false })).toBeVisible();
+  await expect(page.getByText('操作员暂停（', { exact: false })).toHaveCount(0);
   await control(page, '恢复');
   await assertState(queued, 'queued');
-  await expect(page.getByText('操作员恢复（qa-operator）', { exact: false })).toBeVisible();
+  await expect(page.getByText('操作员恢复', { exact: false })).toBeVisible();
+  await expect(page.getByText('操作员恢复（', { exact: false })).toHaveCount(0);
   await control(page, '取消执行');
   await assertState(queued, 'cancelled');
-  await expect(page.getByText('操作员取消（qa-operator）', { exact: false })).toBeVisible();
+  await expect(page.getByText('操作员取消', { exact: false })).toBeVisible();
+  await expect(page.getByText('操作员取消（', { exact: false })).toHaveCount(0);
 });

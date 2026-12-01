@@ -17,7 +17,7 @@ pub mod trigger_parser;
 pub use classifier::{ClassifierDef, ClassifierRow, ClassifierRule, ClassifierStore, evaluate_classifier, parse_when};
 pub use model::TriggerSpec;
 pub use rbh_entry_store::FileSystemId;
-pub use store::PolicyStore;
+pub use store::{PolicyStore, PolicyUpdate};
 pub use task::{PolicyRuntime, PolicyTickTask, init_runtime};
 pub use trigger_parser::parse_trigger;
 

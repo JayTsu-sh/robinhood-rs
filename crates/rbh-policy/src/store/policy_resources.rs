@@ -14,10 +14,10 @@ use crate::{
 };
 
 const CURRENT_RESOURCES: &str = "SELECT CAST(r.kind AS CHAR CHARACTER SET utf8mb4) AS kind, \
-    CAST(r.name AS CHAR CHARACTER SET utf8mb4) AS name, r.revision, r.definition, r.modified_by \
+    CAST(r.name AS CHAR CHARACTER SET utf8mb4) AS name, r.revision, r.definition \
     FROM policy_resource_heads h JOIN policy_resource_revisions r USING (kind, name, revision) WHERE NOT h.deleted";
 const HISTORICAL_RESOURCE: &str = "SELECT CAST(kind AS CHAR CHARACTER SET utf8mb4) AS kind, \
-    CAST(name AS CHAR CHARACTER SET utf8mb4) AS name, revision, definition, modified_by \
+    CAST(name AS CHAR CHARACTER SET utf8mb4) AS name, revision, definition \
     FROM policy_resource_revisions WHERE kind = ? AND name = ? AND revision = ?";
 
 #[derive(Clone, Debug, Serialize, sqlx::FromRow)]
@@ -28,7 +28,6 @@ pub struct ResourceRevision {
     pub name: String,
     pub revision: u64,
     pub definition: Option<Json<Value>>,
-    pub modified_by: String,
 }
 
 impl ResourceRevision {
@@ -86,7 +85,7 @@ impl PolicyStore {
 
     #[tracing::instrument(skip(self, document))]
     pub async fn save_resource(
-        &self, kind: ResourceKind, path_name: Option<&str>, document: Value, actor: &str,
+        &self, kind: ResourceKind, path_name: Option<&str>, document: Value,
     ) -> Result<ResourceRevision, PolicyError> {
         let name = kind.validate(&document)?.to_owned();
         if path_name.is_some_and(|path_name| path_name != name) {
@@ -108,19 +107,18 @@ impl PolicyStore {
             policy::validate_selector(&name, &selectors)?;
         }
         let revision = head.map_or(0, |(revision, _)| revision) + 1;
-        record_resource(&mut tx, kind, &name, revision, Some(&document), actor).await?;
+        record_resource(&mut tx, kind, &name, revision, Some(&document)).await?;
         tx.commit().await?;
         Ok(ResourceRevision {
             kind,
             name,
             revision,
             definition: Some(Json(document)),
-            modified_by: actor.into(),
         })
     }
 
     #[tracing::instrument(skip(self))]
-    pub async fn delete_resource(&self, kind: ResourceKind, name: &str, actor: &str) -> Result<(), PolicyError> {
+    pub async fn delete_resource(&self, kind: ResourceKind, name: &str) -> Result<(), PolicyError> {
         if !policy::valid_name(name) {
             return Err(not_found(kind, name));
         }
@@ -154,7 +152,7 @@ impl PolicyStore {
                 )));
             }
         }
-        record_resource(&mut tx, kind, name, revision + 1, None, actor).await?;
+        record_resource(&mut tx, kind, name, revision + 1, None).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -266,7 +264,6 @@ async fn read_head(
 
 async fn record_resource(
     tx: &mut Transaction<'_, MySql>, kind: ResourceKind, name: &str, revision: u64, document: Option<&Value>,
-    actor: &str,
 ) -> Result<(), PolicyError> {
     sqlx::query(
         "INSERT INTO policy_resource_heads (kind, name, revision, deleted) VALUES (?, ?, ?, ?) \
@@ -278,15 +275,12 @@ async fn record_resource(
     .bind(document.is_none())
     .execute(&mut **tx)
     .await?;
-    sqlx::query(
-        "INSERT INTO policy_resource_revisions (kind, name, revision, definition, modified_by) VALUES (?, ?, ?, ?, ?)",
-    )
-    .bind(kind.as_str())
-    .bind(name)
-    .bind(revision)
-    .bind(document.map(Json))
-    .bind(actor)
-    .execute(&mut **tx)
-    .await?;
+    sqlx::query("INSERT INTO policy_resource_revisions (kind, name, revision, definition) VALUES (?, ?, ?, ?)")
+        .bind(kind.as_str())
+        .bind(name)
+        .bind(revision)
+        .bind(document.map(Json))
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }

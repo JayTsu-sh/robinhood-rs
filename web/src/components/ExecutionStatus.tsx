@@ -67,18 +67,29 @@ export function executionMode(mode: string | null) {
   return mode ?? '—';
 }
 
-export function executionTrigger({ requestedBy }: Pick<RunHistory, 'requestedBy'>) {
-  return requestedBy === null ? '周期调度' : '手动提交';
+export function executionTrigger({ triggerSource }: Pick<RunHistory, 'triggerSource'>) {
+  return triggerSource === 'scheduled' ? '周期调度' : '手动提交';
 }
 
-export function LatestRunLink({ run }: { run?: LatestRun }) {
-  return run ? (
+export function LatestRunLink({ run, inline = false }: { run?: LatestRun; inline?: boolean }) {
+  if (!run) return <Typography.Text type="secondary">未执行</Typography.Text>;
+  const started = <Typography.Text type="secondary">开始 {executionTime(run.startedAt)}</Typography.Text>;
+  if (inline) {
+    return (
+      <Flex gap={8} align="center" wrap>
+        <Link to={runDetailsPath(run.id)}>#{run.id}</Link>
+        <ExecutionStatus state={run.state} />
+        {started}
+      </Flex>
+    );
+  }
+  return (
     <Flex gap={6} vertical>
       <Flex gap={8} align="center" wrap>
         <Link to={runDetailsPath(run.id)}>#{run.id}</Link>
         <ExecutionStatus state={run.state} />
       </Flex>
-      <Typography.Text type="secondary">开始 {executionTime(run.startedAt)}</Typography.Text>
+      {started}
     </Flex>
-  ) : <Typography.Text type="secondary">未执行</Typography.Text>;
+  );
 }

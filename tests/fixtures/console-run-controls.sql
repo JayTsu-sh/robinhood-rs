@@ -17,5 +17,5 @@ SET @controls = JSON_SET(@def,'$.metadata.name','qa-run-controls','$.spec.enable
 INSERT INTO policies (name,definition,revision,enabled) VALUES ('qa-run-controls',@controls,1,TRUE);
 SET @policy = LAST_INSERT_ID();
 INSERT INTO policy_revisions (policy_id,revision,definition) VALUES (@policy,1,@controls);
-INSERT INTO policy_runs (policy_id,revision,state,requested_by) VALUES (@policy,1,'queued','qa-fixture');
+INSERT INTO policy_runs (policy_id,revision,state,trigger_source) VALUES (@policy,1,'queued','manual');
 COMMIT;

@@ -14,14 +14,26 @@ export default function CursorResults<T>({
 }) {
   const [cursors, setCursors] = useState<string[]>([]);
   const cursor = cursors.at(-1);
-  const read = useCallback((signal: AbortSignal) => load(cursor, signal), [cursor, load]);
-  const { state, refresh } = useInventory(read, read, { refreshKey });
-  const next = state.status === 'ready' ? state.data.nextCursor : null;
-  const loading = state.status === 'loading';
+  const read = useCallback(async (signal: AbortSignal) => ({
+    cursor,
+    page: await load(cursor, signal),
+  }), [cursor, load]);
+  const coalesced = refreshKey !== undefined;
+  const { state, refresh } = useInventory(read, read, {
+    keepPrevious: coalesced,
+    queueRefresh: coalesced,
+    refreshKey,
+  });
+  const pageMatched = state.status === 'ready' && state.data.cursor === cursor;
+  const loading = state.status === 'loading' || (state.status === 'ready' && !pageMatched);
+  const next = pageMatched ? state.data.page.nextCursor : null;
 
   function goToPage(value: string[]) {
-    setCursors(value);
-    refresh();
+    if (value.length === cursors.length && value.at(-1) === cursor) {
+      refresh();
+    } else {
+      setCursors(value);
+    }
   }
 
   return (
@@ -29,12 +41,12 @@ export default function CursorResults<T>({
       {loading && <div className="console-loading" role="status"><Spin /> <span>正在读取</span></div>}
       {state.status === 'error' && <Alert type="error" showIcon message="读取失败" description={state.message}
         action={<Button onClick={refresh}>重试</Button>} />}
-      {state.status === 'ready' && children(state.data.items)}
+      {pageMatched && children(state.data.page.items)}
       <Flex className="console-pagination" gap={8} align="center" wrap>
         {refreshable && <Button icon={<ReloadOutlined aria-hidden />} loading={loading} onClick={() => goToPage([])}>刷新列表</Button>}
         <Typography.Text type="secondary">第 {cursors.length + 1} 页</Typography.Text>
         <Button disabled={!cursors.length || loading} onClick={() => goToPage(cursors.slice(0, -1))}>上一页</Button>
-        <Button disabled={next === null} onClick={() => { if (next !== null) goToPage([...cursors, next]); }}>下一页</Button>
+        <Button disabled={next === null || loading} onClick={() => { if (next !== null && !loading) goToPage([...cursors, next]); }}>下一页</Button>
       </Flex>
     </>
   );

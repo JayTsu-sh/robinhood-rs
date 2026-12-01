@@ -10,7 +10,6 @@ export interface PolicyRevision {
   revisionExact: string;
   definition: PolicyDefinition;
   resourceBindings: PolicyPreview['resourceBindings'] | null;
-  modifiedBy: string | null;
   latestRun?: LatestRun;
   nextRun?: string | null;
 }

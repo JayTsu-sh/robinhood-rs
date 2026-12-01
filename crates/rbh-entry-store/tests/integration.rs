@@ -69,7 +69,15 @@ async fn connection_requires_a_completed_current_schema() {
         EntryStore::connect(&url).await,
         Err(StoreError::SchemaMissing)
     ));
-    sqlx::query("INSERT INTO rbh_schema (id, version) VALUES (1, 999)")
+    sqlx::query("INSERT INTO rbh_schema (id, version) VALUES (1, 4)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        EntryStore::connect(&url).await,
+        Err(StoreError::SchemaVersion { actual: 4, expected: 5 })
+    ));
+    sqlx::query("UPDATE rbh_schema SET version = 999 WHERE id = 1")
         .execute(&pool)
         .await
         .unwrap();
@@ -77,7 +85,7 @@ async fn connection_requires_a_completed_current_schema() {
         EntryStore::connect(&url).await,
         Err(StoreError::SchemaVersion {
             actual: 999,
-            expected: 4
+            expected: 5
         })
     ));
 

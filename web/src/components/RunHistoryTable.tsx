@@ -92,7 +92,7 @@ function RunFilterForm({
   );
 }
 
-export default function RunHistoryTable({ policyId }: { policyId?: string }) {
+export default function RunHistoryTable({ policyId, refreshKey }: { policyId?: string; refreshKey?: number }) {
   const [params, setParams] = useSearchParams();
   const [sequence, setSequence] = useState(0);
   const policy = policyId ?? params.get('policyId');
@@ -119,7 +119,7 @@ export default function RunHistoryTable({ policyId }: { policyId?: string }) {
   return (
     <div className="console-table">
       <RunFilterForm key={filterKey} filter={filter} policyId={policyId} apply={apply} />
-      <CursorResults key={`${filterKey}/${sequence}`} load={load} refreshable>
+      <CursorResults key={`${filterKey}/${sequence}`} load={load} refreshable refreshKey={refreshKey}>
         {(rows) => <ProTable columns={columns} rowKey="idExact" dataSource={rows} search={false}
           toolBarRender={false} pagination={false} scroll={{ x: 1490 }}
           locale={{ emptyText: <Empty className="console-empty" image={Empty.PRESENTED_IMAGE_SIMPLE}
