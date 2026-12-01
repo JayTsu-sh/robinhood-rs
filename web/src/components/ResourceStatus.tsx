@@ -44,6 +44,15 @@ export function formatObservationTime(time: number | null) {
   return time === null ? '—' : observationTime.format(time * 1000);
 }
 
+/**「最近成功采集」列统一短横线格式：2026-12-01 13:31:18（本地时区，单行展示）。 */
+export function formatCollectionTime(time: number | null | undefined) {
+  if (time === null || time === undefined) return '—';
+  const date = new Date(time * 1000);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} `
+    + `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
 export function useObservationClock() {
   const [now, setNow] = useState(() => Date.now() / 1000);
   useEffect(() => {
@@ -107,4 +116,40 @@ export function CapacityStatus({ capacity, now, hideFresh = false, metric = '容
       <Reason reason={reason} />
     </>
   );
+}
+
+/** 采集状态 pill（池 / OST / MDT 共用）：无边框胶囊，失败浅红、已采集浅绿。 */
+const capacityPillLabels = {
+  collected: ['已采集', 'success'],
+  partial: ['部分缺失', 'warning'],
+  missing: ['未取得容量', 'muted'],
+  error: ['采集失败', 'error'],
+} as const;
+
+export function CapacityState({ capacity, now, metric = '容量' }: {
+  capacity: SampleStatus; now: number; metric?: '容量' | 'inode 用量';
+}) {
+  const { status, attemptedAt, sample, reason } = capacity;
+  const [baseLabel, tone] = capacityPillLabels[status];
+  const label = status === 'missing' && metric !== '容量' ? '未取得 inode' : baseLabel;
+  const stale = sample && (status !== 'collected' || now - sample.observedAt >= 300);
+  return (
+    <div className="rbh-collection-state">
+      {stale && <span className="rbh-status-pill rbh-status-pill-warning">
+        {metric === '容量' ? '容量已过期' : 'inode 已过期'}
+      </span>}
+      {(!stale || status !== 'collected') && (
+        <span className={`rbh-status-pill rbh-status-pill-${tone}`}>{label}</span>
+      )}
+      {status !== 'collected' && attemptedAt != null && (
+        <Reason reason={`最近尝试 ${formatCollectionTime(attemptedAt)}`} />
+      )}
+      <Reason reason={reason} />
+    </div>
+  );
+}
+
+/**「最近成功采集」列：单行时间，无样本显示 —。 */
+export function CollectionTime({ time }: { time: number | null | undefined }) {
+  return <span className="rbh-collection-time">{formatCollectionTime(time)}</span>;
 }

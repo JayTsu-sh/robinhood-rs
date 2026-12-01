@@ -77,8 +77,8 @@ test('detail and form drawers cap their width at min(design, 92vw) on wide and n
     await page.goto('/console/#/policies');
     await page.getByRole('link', { name: '按访问时间降温' }).click();
     await expect(drawerTitle(page, '按访问时间降温')).toBeVisible();
-    // 详情：桌面 1100，窄屏回落到 92vw。
-    await expectDrawerWidth(page, 1100);
+    // 详情：桌面 1000，窄屏回落到 92vw。
+    await expectDrawerWidth(page, 1000);
     await page.getByRole('button', { name: '关闭抽屉' }).click();
     await expect(drawerTitle(page, '按访问时间降温')).toHaveCount(0);
     await page.getByRole('link', { name: '新建策略' }).click();

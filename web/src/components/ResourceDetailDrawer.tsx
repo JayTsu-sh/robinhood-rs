@@ -202,7 +202,7 @@ export default function ResourceDetailDrawer({ id, onClose }: Props) {
   return (
     <RightDrawerDetail
         open
-        width={1100}
+        width={1000}
         title={registration?.name || resource?.id || id}
         icon={<ClusterOutlined />}
         // 副标题用真实挂载路径，避免与标题里的文件系统名重复。

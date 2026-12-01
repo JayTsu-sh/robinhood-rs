@@ -1,7 +1,7 @@
 import { Button, Empty, Table, Typography, type TableColumnsType } from 'antd';
 import { useState, type ReactNode } from 'react';
 import CapacityBar from '@/components/CapacityBar';
-import { CapacityStatus } from '@/components/ResourceStatus';
+import { CapacityState, CollectionTime } from '@/components/ResourceStatus';
 import { Reason } from '@/services/resourceHealth';
 import type { Capacity, FilesystemResource, MdtResource, PoolResource } from '@/services/tiering';
 import './resource-storage.css';
@@ -42,9 +42,9 @@ export default function ResourceStorage({ resource, now }: {
     .sort((a, b) => a.index - b.index);
 
   const poolColumns: TableColumnsType<PoolResource> = [
-    { title: '池名称', dataIndex: 'name', width: 150, render: (name) => <span className="console-mono">{name}</span> },
+    { title: '池名称', dataIndex: 'name', width: 116, render: (name) => <span className="console-mono">{name}</span> },
     {
-      title: 'OST 数量', width: 106, align: 'center',
+      title: 'OST 数量', width: 100, align: 'center',
       render: (_, { name, ostIndices, reason, capacity }) => ostIndices === null
         ? <><Typography.Text type="secondary">未取得成员</Typography.Text>{reason !== capacity?.reason && <Reason reason={reason} />}</>
         : <Button type="link" size="small" aria-label={`${name}：${ostIndices.length} 个 OST`}
@@ -55,7 +55,7 @@ export default function ResourceStorage({ resource, now }: {
     },
     {
       // 池级「容量构成」：已用 + 可用 + 不可用三维；列宽保证条、百分比与内联数据不挤压。
-      title: '容量构成', width: 440,
+      title: '容量构成', width: 400,
       // 与列表 / OST / MDT 共用同一容量条组件与格式化，避免存储池出现第二套口径。
       render: (_, { capacity }) => {
         const sample = capacity?.sample;
@@ -71,23 +71,25 @@ export default function ResourceStorage({ resource, now }: {
       },
     },
     {
-      title: '最近成功采集', width: 228,
-      render: (_, { capacity }) => (
-        <>
-          {!capacity?.sample && <div>—</div>}
-          {capacity && <CapacityStatus capacity={capacity} now={now} sampleTimeFirst />}
-        </>
-      ),
+      // 采集状态与时间拆成两列：状态是 pill（无边框胶囊），时间单独成列、单行展示。
+      title: '采集状态', width: 110,
+      render: (_, { capacity }) => capacity
+        ? <CapacityState capacity={capacity} now={now} />
+        : <Typography.Text type="secondary">未采集</Typography.Text>,
+    },
+    {
+      title: '最近成功采集', width: 190,
+      render: (_, { capacity }) => <CollectionTime time={capacity?.sample?.observedAt ?? null} />,
     },
   ];
 
   const ostColumns: TableColumnsType<OstRow> = [
     {
-      title: '编号', width: 100, dataIndex: 'index',
+      title: '编号', width: 96, dataIndex: 'index',
       render: (index: number) => <span className="console-mono">OST{index.toString(16).padStart(4, '0')}</span>,
     },
     {
-      title: '所属池',
+      title: '所属池', width: 104,
       render: (_, { pools }) => pools.length ? (
         <>
           <span className="console-mono">{pools.join('、')}</span>
@@ -97,7 +99,7 @@ export default function ResourceStorage({ resource, now }: {
     },
     {
       // OST 级「容量使用」只有已用 + 可用两维（严禁出现「不可用」）。
-      title: '容量使用', width: 440,
+      title: '容量使用', width: 400,
       // 原「总容量/已用/可用/使用率」四列合并为一条容量条，仍按使用率排序。
       sorter: (a, b, order) => {
         const left = a.capacity?.sample?.usedRatio;
@@ -116,14 +118,18 @@ export default function ResourceStorage({ resource, now }: {
       },
     },
     {
-      title: '采集状态', width: 230,
+      title: '采集状态', width: 110,
       render: (_, { index, capacity }) => (
         <>
-          {capacity ? <CapacityStatus capacity={capacity} now={now} />
+          {capacity ? <CapacityState capacity={capacity} now={now} />
             : <Typography.Text type="secondary">未取得容量</Typography.Text>}
           {registeredOsts && !registeredOsts.has(index) && <Reason reason="客户端未登记此 OST" />}
         </>
       ),
+    },
+    {
+      title: '最近成功采集', width: 190,
+      render: (_, { capacity }) => <CollectionTime time={capacity?.sample?.observedAt ?? null} />,
     },
   ];
 
@@ -131,7 +137,7 @@ export default function ResourceStorage({ resource, now }: {
     name, inodes: { status: 'missing', attemptedAt: null, sample: null, reason: null },
   })) ?? [];
   const mdtColumns: TableColumnsType<MdtResource> = [
-    { title: '目标名称', dataIndex: 'name', render: (name) => <span className="console-mono">{name}</span> },
+    { title: '目标名称', dataIndex: 'name', width: 200, render: (name) => <span className="console-mono">{name}</span> },
     {
       title: '容量使用', width: 400,
       // 与 OST 容量列同一组件与格式化；inode 用计数值而不是字节单位。
@@ -152,8 +158,12 @@ export default function ResourceStorage({ resource, now }: {
       },
     },
     {
-      title: '采集状态', width: 230,
-      render: (_, { inodes }) => <CapacityStatus capacity={inodes} now={now} metric="inode 用量" />,
+      title: '采集状态', width: 110,
+      render: (_, { inodes }) => <CapacityState capacity={inodes} now={now} metric="inode 用量" />,
+    },
+    {
+      title: '最近成功采集', width: 190,
+      render: (_, { inodes }) => <CollectionTime time={inodes.sample?.observedAt ?? null} />,
     },
   ];
 

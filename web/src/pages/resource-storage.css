@@ -9,19 +9,20 @@
 }
 
 /*
- * 列宽合计作为表格最小宽度：1100 抽屉里表格铺满内容区；
+ * 列宽合计作为表格最小宽度：1000 抽屉（内容区约 936）里表格铺满、1440 不横滚；
  * 窄屏（<1280）表格在 .storage-table-scroll 内横向滚动，容量列不被压缩换行。
+ * 116 + 100 + 400 + 110 + 190 = 916（池）；900（OST）；900（MDT）。
  */
 .storage-pool-table .ant-table {
-  min-width: 924px;
+  min-width: 916px;
 }
 
 .storage-ost-table .ant-table {
-  min-width: 970px;
+  min-width: 900px;
 }
 
 .storage-mdt-table .ant-table {
-  min-width: 890px;
+  min-width: 900px;
 }
 
 .resource-storage .ant-table-thead th.ant-table-column-has-sorters:focus-visible {
@@ -31,6 +32,8 @@
 
 .resource-storage .ant-table-cell {
   overflow-wrap: anywhere;
+  /* 采集状态 pill 与时间列单行垂直居中，行高由内容自然决定。 */
+  vertical-align: middle;
 }
 
 .storage-ost-filter {

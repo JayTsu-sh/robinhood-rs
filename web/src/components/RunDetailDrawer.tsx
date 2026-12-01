@@ -112,7 +112,7 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
   return (
     <RightDrawerDetail
       open
-      width={1100}
+      width={1000}
       title={`运行 #${id}`}
       icon={<PlayCircleOutlined />}
       // 副标题只用真实字段：策略名与开始时间；读不到开始时间就只保留策略名。

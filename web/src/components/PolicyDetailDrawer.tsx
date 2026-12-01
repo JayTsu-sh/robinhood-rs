@@ -165,7 +165,7 @@ export default function PolicyDetailDrawer({ id, revision, onClose }: Props) {
   return (
     <RightDrawerDetail
       open
-      width={1100}
+      width={1000}
       title={row?.definition.metadata.name ?? `策略 #${id}`}
       icon={<PartitionOutlined />}
       status={row && (

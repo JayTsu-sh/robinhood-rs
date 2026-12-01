@@ -6,6 +6,14 @@ import { controlResourceEvents } from './resource-events';
 /** 500ms 稳定窗口：确认没有迟到的重复请求。 */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 500));
 
+/**「最近成功采集」列的短横线格式：2026-12-01 13:31:18（本地时区）。 */
+function collectionTime(time: number) {
+  const date = new Date(time * 1000);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} `
+    + `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
 /** 两段式计数：先等到达期望值，再用稳定窗口确认没有被后续请求改写。 */
 async function expectSettledCount(read: () => number, expected: number) {
   await expect.poll(read).toBe(expected);
@@ -373,7 +381,8 @@ test('updates the open resource on notification and follows an associated policy
   await expect(drawerContent.locator('.ant-card.rbh-card').first()).toHaveCSS('border-top-width', '0px');
   const poolTable = page.getByRole('region', { name: '存储池容量' });
   const pool = (name: string) => poolTable.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }) });
-  await expect(poolTable.getByRole('columnheader')).toHaveText(['池名称', 'OST 数量', '容量构成', '最近成功采集']);
+  await expect(poolTable.getByRole('columnheader'))
+    .toHaveText(['池名称', 'OST 数量', '容量构成', '采集状态', '最近成功采集']);
   // 任务 37：OST / MDT 小节标题与分区卡标题同口径（15px/600 + 1px 分隔线）。
   const storageHeadings = detail.locator('.storage-ost-heading');
   await expect(storageHeadings).toHaveCount(2);
@@ -394,6 +403,13 @@ test('updates the open resource on notification and follows an associated policy
   const poolRatioBox = await poolRatio.boundingBox();
   expect(poolRatioBox).not.toBeNull();
   expect(poolRatioBox!.width).toBeGreaterThanOrEqual(72);
+  // 采集状态与最近成功采集拆成两列：pill 用品牌绿，时间单行短横线格式。
+  const hotPill = pool('hot').locator('.rbh-status-pill-success');
+  await expect(hotPill).toHaveText('已采集');
+  await expect(hotPill).toHaveCSS('color', 'rgb(82, 164, 27)');
+  await expect(hotPill).toHaveCSS('background-color', 'rgb(234, 245, 231)');
+  await expect(pool('hot').locator('.rbh-collection-time'))
+    .toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
   // 轨道浅蓝灰底，两行总高 44-48，不撑高整行。
   await expect(pool('hot').getByRole('progressbar')).toHaveCSS('background-color', 'rgb(233, 238, 246)');
   const poolCellBox = await pool('hot').locator('.rbh-capacity').boundingBox();
@@ -406,8 +422,13 @@ test('updates the open resource on notification and follows an associated policy
   // 池级三维：已用段 + 浅绿可用段 + 灰色不可用段，三段拼满整条。
   await expect(pool('hot').locator('.rbh-capacity-segment-available')).toHaveCount(1);
   await expect(pool('hot').locator('.rbh-capacity-segment-unavailable')).toHaveCount(1);
+  // 蓝系图例：可用 #BBD6F5、不可用 #A6A6A6（已用 #2A68BF 由填充段承担）。
+  await expect(pool('hot').locator('.rbh-capacity-segment-available'))
+    .toHaveCSS('background-color', 'rgb(187, 214, 245)');
   await expect(pool('hot').locator('.rbh-capacity-segment-unavailable'))
-    .toHaveCSS('background-color', 'rgb(199, 208, 219)');
+    .toHaveCSS('background-color', 'rgb(166, 166, 166)');
+  await expect(pool('hot').locator('.rbh-capacity-fill'))
+    .toHaveCSS('background-color', 'rgb(42, 104, 191)');
   // 几何断言：轨道是 flex 横排，已用 50% + 可用 25% + 灰色不可用 25% 横向拼接；
   // 若各段 display:block 纵向堆叠，会被 6px 轨道裁掉，只剩轨道底色（背景色断言测不出）。
   const [trackBox, availableBox, unavailableBox] = await Promise.all([
@@ -447,13 +468,23 @@ test('updates the open resource on notification and follows an associated policy
   await expect(ost('OST000a')).toContainText('cold');
   await expect(ost('OST000a')).toContainText('部分池成员未知');
   await expect(ost('OST000a')).toContainText('容量已过期');
-  await expect(ost('OST000a')).toContainText(new Intl.DateTimeFormat('zh-CN', {
-    dateStyle: 'medium', timeStyle: 'medium', timeZone: await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone),
-  }).format((now - 360) * 1000));
-  await expect(ostTable.getByRole('columnheader')).toHaveText(['编号', '所属池', '容量使用', '采集状态']);
+  await expect(ost('OST000a').locator('.rbh-collection-time')).toHaveText(collectionTime(now - 360));
+  await expect(ostTable.getByRole('columnheader'))
+    .toHaveText(['编号', '所属池', '容量使用', '采集状态', '最近成功采集']);
   for (const name of ['总容量', '已用容量', '可用容量', '使用率']) {
     await expect(ostTable.getByRole('columnheader', { name })).toHaveCount(0);
   }
+  // OST 行同样拆成 pill + 单行时间两列。
+  await expect(ost('OST0000').locator('.rbh-status-pill-success')).toHaveText('已采集');
+  await expect(ost('OST0000').locator('.rbh-collection-time'))
+    .toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  // 1440 宽屏：1000 抽屉内池表 / OST 表都不出现横向滚动。
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (const region of [poolTable, ostTable]) {
+    const scroller = region.locator('.ant-table-wrapper');
+    expect(await scroller.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
   const zeroCell = ost('OST0000').getByRole('cell').nth(2);
   await expect(zeroCell).toContainText('可用 0 B');
   await expect(zeroCell).toContainText('0%');
@@ -611,7 +642,8 @@ test('sorts MDT inode usage and distinguishes missing samples from zero on narro
 
   const mdts = page.getByRole('region', { name: 'MDT inode 用量' });
   const row = (name: string) => mdts.getByRole('row').filter({ hasText: name });
-  await expect(mdts.getByRole('columnheader')).toHaveText(['目标名称', '容量使用', '采集状态']);
+  await expect(mdts.getByRole('columnheader'))
+    .toHaveText(['目标名称', '容量使用', '采集状态', '最近成功采集']);
   await expect(mdts).toContainText('MDT inode 查询超时');
   await expect(row('lab-MDT0002').getByRole('cell').nth(1)).toHaveText('--');
   await expect(row('lab-MDT0002')).toContainText('目标不可用');
@@ -694,7 +726,8 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
   await expect(narrowHeader.locator('.rbh-drawer-detail-subtitle')).toHaveText('挂载于 /mnt/lab');
   expect(await narrowHeader.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   const ostTable = page.getByRole('region', { name: 'OST 容量' });
-  await expect(ostTable.getByRole('columnheader')).toHaveText(['编号', '所属池', '容量使用', '采集状态']);
+  await expect(ostTable.getByRole('columnheader'))
+    .toHaveText(['编号', '所属池', '容量使用', '采集状态', '最近成功采集']);
   for (const name of ['总容量', '已用容量', '可用容量', '使用率']) {
     await expect(ostTable.getByRole('columnheader', { name })).toHaveCount(0);
   }
@@ -797,7 +830,7 @@ test('drawer clicks never replace the navigation that triggered them', async ({ 
     if (path === '/api/filesystems') listReads += 1;
     if (path === '/api/filesystems/management') managementReads += 1;
   });
-  // 1100 抽屉遮住右侧：用更宽的视口让统计卡落在可见区，断言的是点击语义而不是遮罩几何。
+  // 1000 抽屉遮住右侧：用更宽的视口让统计卡落在可见区，断言的是点击语义而不是遮罩几何。
   await page.setViewportSize({ width: 1920, height: 900 });
   await page.goto('/console/#/resources?health=normal');
   await expect(page.getByRole('row').filter({ hasText: 'lab-a' })).toBeVisible();
