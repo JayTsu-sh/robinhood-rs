@@ -14,7 +14,7 @@ import PolicyExecutionActions from '@/components/PolicyExecutionActions';
 import type { StatisticIconKind } from '@/components/Statistic';
 import { getRunStatistics, runDetailsPath, runHistoryPath } from '@/services/executions';
 import { policyDetailsPath, policyEditPath } from '@/services/policies';
-import { draftPath, listPolicyDrafts, type PolicyDraft } from '@/services/policyDrafts';
+import { draftPath, listPolicyDrafts, policyDraftsChangedEvent, type PolicyDraft } from '@/services/policyDrafts';
 import { filesystemDetailsPath, listTieringPolicies, type TieringPolicy } from '@/services/tiering';
 import { useInventory } from '@/services/useInventory';
 import { usePolicyEvents } from '@/services/usePolicyEvents';
@@ -143,7 +143,22 @@ export default function Policies() {
   const [runState, setRunState] = useState('all');
   const [applied, setApplied] = useState({ q: '', runState: 'all' });
   const [page, setPage] = useState(1);
-  const [drafts] = useState(listPolicyDrafts);
+  // 草稿只存在 localStorage：向导保存/删除后派发自定义事件，常驻列表据此重读；
+  // `storage` 事件对同一页面不触发，不能用它做同页同步。
+  const [drafts, setDrafts] = useState(listPolicyDrafts);
+  useEffect(() => {
+    const sync = () => setDrafts(listPolicyDrafts());
+    window.addEventListener(policyDraftsChangedEvent, sync);
+    return () => window.removeEventListener(policyDraftsChangedEvent, sync);
+  }, []);
+
+  // 兜底：路由离开向导（splat 从 new/<id>/edit 变空）时再对齐一次草稿，
+  // 覆盖事件早于列表订阅建立或向导走了其他入口的情况。
+  const wasWizardOpen = useRef(false);
+  useEffect(() => {
+    if (wasWizardOpen.current && !wizardActive) setDrafts(listPolicyDrafts());
+    wasWizardOpen.current = wizardActive;
+  }, [wizardActive]);
 
   // 关闭详情抽屉统一补偿一次列表刷新（详情里的启用/停用会改列表状态）。
   // 打开详情与同页切换到另一条策略（id→id）都不触发列表请求。
@@ -222,9 +237,11 @@ export default function Policies() {
 
   const policyId = params.get('policy');
   const requestedStatus = params.get('enabled');
-  const statusLabel = requestedStatus ? enabledLabels[requestedStatus] : undefined;
+  // 上游口径：文件系统作用域视图不提供「草稿」筛选，
+  // URL 残留的 ?enabled=draft 在这里归一化为「全部」，工具栏标签同步不显示。
   const statusFilter: StatusFilter = requestedStatus === 'enabled' || requestedStatus === 'disabled' ||
-    requestedStatus === 'draft' ? requestedStatus : 'all';
+    (!filesystem && requestedStatus === 'draft') ? requestedStatus : 'all';
+  const statusLabel = statusFilter === 'all' ? undefined : enabledLabels[statusFilter];
 
   // 任务 38：列顺序改为 [名称, 操作, ...其余]，两列都冻结在左侧，横向滚动时保持可见。
   const policyTableColumns = policyColumns(statusFilter, Boolean(filesystem));
@@ -251,8 +268,10 @@ export default function Policies() {
     matchesQuery([row.name, row.id, row.filesystem, row.sourcePool, row.targetPool]) &&
     (applied.runState === 'all' || (row.latestRun?.state ?? 'never') === applied.runState),
   );
-  // 草稿表沿用原规则：运行状态筛选下隐藏；仅「全部」或「草稿」两种启用状态下可见。
-  const visibleDrafts = applied.runState === 'all' && (statusFilter === 'all' || statusFilter === 'draft')
+  // 草稿表沿用原规则：运行状态筛选下隐藏；仅「全部」或「草稿」两种启用状态下可见；
+  // 文件系统关联视图与按 policyId 过滤的视图都不展示无关的本地草稿。
+  const visibleDrafts = !filesystem && !policyId && applied.runState === 'all' &&
+    (statusFilter === 'all' || statusFilter === 'draft')
     ? drafts.filter(({ values }) => matchesQuery([values.name, values.filesystem, values.sourcePool, values.targetPool]))
     : [];
 

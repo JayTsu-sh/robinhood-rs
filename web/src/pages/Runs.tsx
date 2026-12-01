@@ -27,20 +27,30 @@ export default function Runs() {
   const navigate = useNavigate();
   const { state, refresh } = useInventory(getRunStatistics);
   const stats = state.status === 'ready' ? state.data : undefined;
-  const [listRefreshKey, setListRefreshKey] = useState(0);
+  // 两条互斥的刷新路径，避免「关抽屉顺带把用户弹回第 1 页」：
+  // - pageRefreshKey：当前页补偿刷新，只重读当前游标页，保留游标栈与页码；
+  // - queryRefreshKey：显式查询/工具栏刷新，清空游标栈回到第 1 页。
+  const [pageRefreshKey, setPageRefreshKey] = useState(0);
+  const [queryRefreshKey, setQueryRefreshKey] = useState(0);
   const refreshAll = useCallback(() => {
     refresh();
-    setListRefreshKey((value) => value + 1);
+    setQueryRefreshKey((value) => value + 1);
+  }, [refresh]);
+  // 抽屉内的 pause/resume/cancel 会改运行状态：关闭抽屉时统计与列表都必须对齐，
+  // 列表按当前游标页重读（不重置分页），统计条单独重取。
+  const compensate = useCallback(() => {
+    refresh();
+    setPageRefreshKey((value) => value + 1);
   }, [refresh]);
 
-  // 关闭运行详情（点外/关闭按钮/品牌/侧栏导航）唯一补偿一次列表刷新：
+  // 关闭运行详情（点外/关闭按钮/品牌/侧栏导航）唯一补偿一次统计与列表刷新：
   // 列表与详情共用一条 splat 路由，id 从有值变为空时只刷一次；
   // 同页切到另一条运行（id→id）不会重置列表。
   const wasRunOpen = useRef(false);
   useEffect(() => {
-    if (wasRunOpen.current && !id) setListRefreshKey((value) => value + 1);
+    if (wasRunOpen.current && !id) compensate();
     wasRunOpen.current = Boolean(id);
-  }, [id]);
+  }, [compensate, id]);
 
   /**
    * 关闭运行详情：回 `/runs` 并保留列表筛选（如 policyId）。
@@ -66,7 +76,8 @@ export default function Runs() {
         ['派发已结束', stats?.ended ?? '—', 'success'],
         ['含异常操作', stats?.exceptionRuns ?? '—', 'error'],
       ]} />
-      <RunHistoryTable variant="plain" refreshKey={listRefreshKey} refresh={refreshAll} />
+      <RunHistoryTable variant="plain" refreshKey={pageRefreshKey} resetKey={queryRefreshKey}
+        refresh={refreshAll} />
       {id && <RunDetailDrawer id={id} onClose={closeRun} />}
     </InventoryPage>
   );

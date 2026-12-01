@@ -474,3 +474,93 @@ test('the built console reads a recorded run and file evidence from the daemon',
     .toHaveAttribute('href', `#/runs?policyId=${record.policyIdExact}`);
   await expect(page.getByRole('link', { name: `#${record.idExact}`, exact: true })).toBeVisible();
 });
+
+test('closing a run opened from the second page keeps the cursor stack', async ({ page }) => {
+  const second = { ...run, idExact: '701', policyName: '第二页策略' };
+  const listRequests: URLSearchParams[] = [];
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, (route) => route.fulfill({ json: {
+    total: 2, queued: 0, running: 0, paused: 0, ended: 2, exceptionRuns: 0,
+    completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
+  } }));
+  await page.route(/\/api\/runs(?:\?|$)/, (route) => {
+    const filters = new URL(route.request().url()).searchParams;
+    listRequests.push(filters);
+    return route.fulfill({ json: filters.has('beforeId')
+      ? { items: [second], nextCursor: null }
+      : { items: [run], nextCursor: run.idExact } });
+  });
+  await page.route(`**/api/runs/${second.idExact}`, (route) => route.fulfill({
+    json: { ...second, hasPendingOperations: false, operationResults: {
+      matchedCount: 0, pendingCount: 0, completedLogicalBytes: '0', byState: {},
+    } },
+  }));
+  await page.route(`**/api/runs/${second.idExact}/telemetry`, (route) => route.fulfill({
+    json: { controls: [], completions: [] },
+  }));
+
+  await page.goto('/console/#/runs');
+  await expect(page.getByText('第 1 页')).toBeVisible();
+  await page.getByRole('button', { name: '下一页' }).click();
+  await expect(page.getByText('第 2 页')).toBeVisible();
+  await expect(page.getByRole('link', { name: '#701', exact: true })).toBeVisible();
+  const readsBeforeOpen = listRequests.length;
+
+  await page.getByRole('link', { name: '#701', exact: true }).click();
+  const detail = drawerTitle(page, '运行 #701');
+  await expect(detail).toBeVisible();
+  // 打开详情不重取列表。
+  await expect.poll(() => listRequests.length).toBe(readsBeforeOpen);
+
+  await detail.getByRole('button', { name: '关闭抽屉' }).click();
+  await expect(detail).toHaveCount(0);
+  // 关闭只补偿当前页：仍在第 2 页，且这次列表请求带的是第 2 页游标而不是回首页。
+  await expect(page.getByText('第 2 页')).toBeVisible();
+  await expect(page.getByRole('link', { name: '#701', exact: true })).toBeVisible();
+  await expect.poll(() => listRequests.length).toBe(readsBeforeOpen + 1);
+  expect(listRequests.at(-1)?.get('beforeId')).toBe(run.idExact);
+});
+
+test('closing a paused run refreshes statistics and the list row together', async ({ page }) => {
+  let state = 'running';
+  const summary = () => ({
+    total: 1, queued: 0, running: state === 'running' ? 1 : 0, paused: state === 'paused' ? 1 : 0,
+    ended: 0, exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0,
+    completedLogicalBytes: '0',
+  });
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, (route) => route.fulfill({ json: summary() }));
+  await page.route(/\/api\/runs(?:\?|$)/, (route) => route.fulfill({
+    json: { items: [{ ...run, idExact: '501', state }], nextCursor: null },
+  }));
+  await page.route('**/api/runs/501', (route) => route.fulfill({
+    json: { ...run, idExact: '501', state, hasPendingOperations: false },
+  }));
+  await page.route('**/api/runs/501/telemetry', (route) => route.fulfill({
+    json: { controls: [], completions: [] },
+  }));
+  await page.route('**/api/runs/501/control', (route) => {
+    const { action } = route.request().postDataJSON() as { action: string };
+    state = action === 'pause' ? 'paused' : action === 'resume' ? 'running' : 'cancelled';
+    return route.fulfill({ status: 204 });
+  });
+
+  await page.goto('/console/#/runs');
+  const stats = page.locator('.rbh-stat-inline');
+  const stat = (label: string) => stats.locator('.ant-statistic')
+    .filter({ hasText: label }).locator('.ant-statistic-content-value');
+  await expect(stat('派发中')).toHaveText('1');
+  await expect(stat('已暂停')).toHaveText('0');
+
+  await page.getByRole('link', { name: '#501', exact: true }).click();
+  const detail = drawerTitle(page, '运行 #501');
+  await expect(detail).toBeVisible();
+  await page.getByRole('button', { name: '暂停', exact: true }).click();
+  await page.getByRole('dialog', { name: '暂停' }).getByRole('button', { name: '暂停', exact: true }).click();
+  await expect(detail.getByRole('button', { name: '恢复', exact: true })).toBeVisible();
+
+  await detail.getByRole('button', { name: '关闭抽屉' }).click();
+  await expect(detail).toHaveCount(0);
+  // 关闭后统计条与列表行同时对齐，而不是只有表格行变成「已暂停」。
+  await expect(stat('派发中')).toHaveText('0');
+  await expect(stat('已暂停')).toHaveText('1');
+  await expect(page.getByRole('row').filter({ hasText: '#501' })).toContainText('已暂停');
+});

@@ -113,12 +113,14 @@ function RunFilterForm({
   );
 }
 
-export default function RunHistoryTable({ policyId, variant = 'card', refreshKey, refresh }: {
+export default function RunHistoryTable({ policyId, variant = 'card', refreshKey, resetKey, refresh }: {
   policyId?: string;
   /** card：详情页沿用卡片外壳；plain：列表页去卡片，筛选条与刷新同排 */
   variant?: 'card' | 'plain';
-  /** 列表页受控刷新信号：刷新按钮变化时列表回到第 1 页重新读取。 */
+  /** 当前页补偿刷新信号：重读当前游标页，保留游标栈与页码（详情变更、关闭抽屉）。 */
   refreshKey?: number;
+  /** 显式查询/工具栏刷新信号：清空游标栈回到第 1 页；card 变体不接受该信号。 */
+  resetKey?: number;
   /** 列表页刷新入口：由 /runs 注入，渲染在「查询」右侧。 */
   refresh?: () => void;
 }) {
@@ -162,8 +164,9 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
 
   const activeFilter = filter.policyName || filter.runId || filter.state || filter.activationMode || (filter.policyId && !policyId);
   const results = (
-    <CursorResults key={`${filterKey}/${sequence}`} refreshKey={refreshKey} load={load}
-      refreshable={variant === 'card'} resetOnRefresh={variant === 'plain'}>
+    <CursorResults key={`${filterKey}/${sequence}`} load={load}
+      refreshKey={refreshKey} resetKey={variant === 'plain' ? resetKey : undefined}
+      refreshable={variant === 'card'}>
       {(rows) => <ProTable columns={tableColumns} rowKey="idExact" dataSource={rows} search={false}
         options={false} toolBarRender={false} pagination={false} scroll={{ x: 1490 }}
         onChange={(_, tableFilters) => {

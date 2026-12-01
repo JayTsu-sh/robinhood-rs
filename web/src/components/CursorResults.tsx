@@ -5,23 +5,23 @@ import type { CursorPage } from '@/services/executions';
 import { useInventory } from '@/services/useInventory';
 
 export default function CursorResults<T>({
-  load, refreshable = false, refreshKey, resetOnRefresh = false, children,
+  load, refreshable = false, refreshKey, resetKey, children,
 }: {
   load: (cursor: string | undefined, signal: AbortSignal) => Promise<CursorPage<T>>;
   refreshable?: boolean;
-  /** 受控刷新信号：每次变化都重新读取当前页。 */
+  /** 当前页补偿刷新：每次变化都重读当前游标页，保留游标栈与页码。 */
   refreshKey?: number;
-  /** 刷新信号变化时是否回到第 1 页；列表页的页头刷新用它，详情内的明细刷新保持当前页。 */
-  resetOnRefresh?: boolean;
+  /** 显式查询/工具栏刷新：每次变化都清空游标栈并回到第 1 页。 */
+  resetKey?: number;
   children: (rows: T[]) => ReactNode;
 }) {
   const [cursors, setCursors] = useState<string[]>([]);
-  const [epoch, setEpoch] = useState(refreshKey ?? 0);
-  const currentKey = refreshKey ?? 0;
-  // 刷新信号变化即回到第 1 页：在渲染期同步游标，并让 epoch 参与 read 的身份，
+  const [epoch, setEpoch] = useState(resetKey ?? 0);
+  const currentReset = resetKey ?? 0;
+  // 显式刷新回第 1 页：在渲染期同步游标，并让 epoch 参与 read 的身份，
   // 使「回第 1 页」只落成一次首页请求（不先按旧游标发一次再中止）。
-  if (resetOnRefresh && currentKey !== epoch) {
-    setEpoch(currentKey);
+  if (currentReset !== epoch) {
+    setEpoch(currentReset);
     setCursors([]);
   }
   const cursor = cursors.at(-1);
@@ -29,12 +29,12 @@ export default function CursorResults<T>({
     cursor,
     page: await load(cursor, signal),
   }), [cursor, epoch, load]);
-  const coalesced = refreshKey !== undefined;
+  const coalesced = refreshKey !== undefined || resetKey !== undefined;
   const { state, refresh } = useInventory(read, read, {
     keepPrevious: coalesced,
     queueRefresh: coalesced,
-    // 回第 1 页的刷新已由 epoch 驱动 read 变化，再叠加 refreshKey 会多发一次旧游标请求。
-    refreshKey: resetOnRefresh ? 0 : refreshKey,
+    // 回第 1 页已由 epoch 驱动 read 变化，再叠加 resetKey 会多发一次旧游标请求。
+    refreshKey: refreshKey ?? 0,
   });
   const pageMatched = state.status === 'ready' && state.data.cursor === cursor;
   const loading = state.status === 'loading' || (state.status === 'ready' && !pageMatched);
