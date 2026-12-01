@@ -16,7 +16,7 @@ mod scoped_preview;
 mod tiering;
 pub(crate) use directory_scope::{AdmittedLinks, DirectoryScope};
 pub use directory_scope::{DeferralReason, ExclusionReason, ScopeSummary};
-use resources::{ResourceBinding, ResourceKind};
+use resources::ResourceBinding;
 pub use scoped_preview::PreviewFile;
 pub use tiering::PoolMigration;
 pub(crate) use tiering::pool_capacity;
@@ -33,7 +33,6 @@ use sqlx::{MySql, QueryBuilder};
 use crate::PolicyError;
 
 pub(crate) const API_VERSION: &str = "hsm.storage.io/v1alpha3";
-pub(crate) const BUILTIN_PREVIEW: &str = "builtin-preview";
 pub(crate) const DB_EPOCH_MICROS: &str = "TIMESTAMPDIFF(MICROSECOND, '1970-01-01', UTC_TIMESTAMP(6))";
 
 pub struct CompiledPolicy {
@@ -197,26 +196,6 @@ impl Policy {
 
     pub(crate) fn filesystem(&self) -> &FileSystemId {
         &self.spec.target.filesystem
-    }
-
-    pub(crate) fn references(&self) -> [(ResourceKind, &str, &str); 3] {
-        [
-            (
-                ResourceKind::ExecutionProfile,
-                &self.spec.execution.profile_ref,
-                "spec.execution.profileRef",
-            ),
-            (
-                ResourceKind::AuthorizationPolicy,
-                &self.spec.governance.authorization_ref,
-                "spec.governance.authorizationRef",
-            ),
-            (
-                ResourceKind::ApprovalPolicy,
-                &self.spec.governance.approval_policy_ref,
-                "spec.governance.approvalPolicyRef",
-            ),
-        ]
     }
 
     pub(crate) fn has_directory_scope(&self) -> bool {
@@ -518,7 +497,6 @@ struct Spec {
     _objective: Objective,
     rules: Rules,
     execution: Execution,
-    governance: Governance,
 }
 
 #[derive(Deserialize)]
@@ -587,7 +565,6 @@ enum Objective {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Execution {
-    profile_ref: String,
     activation: Option<Activation>,
     admission_window: Option<JsonValue>,
     budget: Budget,
@@ -685,13 +662,6 @@ impl RunBudget {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Governance {
-    authorization_ref: String,
-    approval_policy_ref: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Rules {
     #[serde(rename = "strategy")]
     _strategy: Option<Strategy>,
@@ -763,7 +733,7 @@ impl Rules {
         for (index, rule) in rules {
             let path = format!("spec.rules.entries[{index}]");
             let branch = match rule.decision {
-                Decision::Execute | Decision::RequireApproval => {
+                Decision::Execute => {
                     let kind = rule
                         .action
                         .as_ref()
@@ -780,12 +750,7 @@ impl Rules {
                     if let Some(rule_params) = rule.action.and_then(|action| action.params) {
                         params.extend(rule_params);
                     }
-                    actions.push(Invocation::parse(
-                        kind,
-                        params,
-                        matches!(rule.decision, Decision::RequireApproval),
-                        &path,
-                    )?);
+                    actions.push(Invocation::parse(kind, params, &path)?);
                     actions.len() as i64
                 }
                 Decision::Skip if rule.action.is_some() => {
@@ -871,7 +836,6 @@ struct Rule {
 #[serde(rename_all = "snake_case")]
 enum Decision {
     Execute,
-    RequireApproval,
     Skip,
 }
 
@@ -894,7 +858,7 @@ impl Action {
         if kind == ActionKind::PoolMigrate {
             tiering::validate_parameter_names(&params, path)
         } else {
-            Invocation::parse(kind, params, false, path).map(|_| ())
+            Invocation::parse(kind, params, path).map(|_| ())
         }
     }
 }
@@ -941,14 +905,11 @@ impl ActionKind {
 pub struct Invocation {
     pub kind: ActionKind,
     pub archive_id: u32,
-    pub(crate) requires_human: bool,
     pub(crate) migration: Option<PoolMigration>,
 }
 
 impl Invocation {
-    fn parse(
-        kind: ActionKind, params: serde_json::Map<String, JsonValue>, requires_human: bool, path: &str,
-    ) -> Result<Self, PolicyError> {
+    fn parse(kind: ActionKind, params: serde_json::Map<String, JsonValue>, path: &str) -> Result<Self, PolicyError> {
         let (archive_id, migration) = if kind == ActionKind::PoolMigrate {
             (0, Some(PoolMigration::parse(params, path)?))
         } else {
@@ -964,7 +925,6 @@ impl Invocation {
         Ok(Self {
             kind,
             archive_id,
-            requires_human,
             migration,
         })
     }

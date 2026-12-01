@@ -108,7 +108,6 @@ impl PolicyStore {
         let invocation = Invocation {
             kind: action,
             archive_id: operation.archive_id,
-            requires_human: false,
             migration: None,
         };
         let fid = decode_fid(&operation.fid)?;

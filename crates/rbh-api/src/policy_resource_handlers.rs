@@ -16,15 +16,7 @@ use serde_json::Value;
 use crate::{AppState, PolicyWriters, handlers::ApiError};
 
 pub(crate) fn routes() -> Router<AppState> {
-    [
-        ("/selectors", ResourceKind::Selector),
-        ("/execution-profiles", ResourceKind::ExecutionProfile),
-        ("/authorization-policies", ResourceKind::AuthorizationPolicy),
-        ("/approval-policies", ResourceKind::ApprovalPolicy),
-        ("/system-safety-policies", ResourceKind::SystemSafetyPolicy),
-    ]
-    .into_iter()
-    .fold(
+    [("/selectors", ResourceKind::Selector)].into_iter().fold(
         Router::new()
             .route("/action-contracts", get(list_contracts))
             .route("/action-contracts/{name}", get(get_contract))

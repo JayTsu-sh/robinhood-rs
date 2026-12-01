@@ -77,7 +77,7 @@ async fn connection_requires_a_completed_current_schema() {
         EntryStore::connect(&url).await,
         Err(StoreError::SchemaVersion {
             actual: 999,
-            expected: 1
+            expected: 4
         })
     ));
 
@@ -113,7 +113,6 @@ async fn clear_schema(pool: &Pool<MySql>) {
         "rbh_schema",
         "policy_operations",
         "policy_runs",
-        "policy_breakers",
         "policy_worker_lock",
         "policy_resource_revisions",
         "policy_resource_heads",

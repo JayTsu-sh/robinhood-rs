@@ -29,10 +29,12 @@ use super::{
 use crate::{
     PolicyTickTask,
     policy::{
-        ActionKind, AdmittedLinks, BudgetLimits, CompiledPolicy, DirectoryScope,
-        execution::{Admission, Decision, FidObservation, NativeHsm, SubmissionDeferral, SubmissionGate, lustre_call},
+        AdmittedLinks, CompiledPolicy, DirectoryScope,
+        execution::{
+            FidObservation, NativeHsm, SubmissionDeferral, SubmissionGate, Window, lustre_call, window_check,
+            window_open,
+        },
         heat, invalid, push_expression,
-        resources::safety_matches,
     },
 };
 
@@ -59,7 +61,7 @@ struct PoolJob {
     run: PolicyRun,
     policy: Arc<CompiledPolicy>,
     config: FileSystemConfig,
-    admission: Arc<Admission>,
+    window: Option<Window>,
     candidate: Candidate,
     operation: u64,
     fid: LuFid,
@@ -91,12 +93,6 @@ impl PolicyStore {
                 .map(ControlFlow::Continue);
         };
         let filesystem = &dispatch.policy.filesystem;
-        if let Decision::Defer(reason) = dispatch.admission.authorize(filesystem.as_str(), invocation) {
-            return self
-                .record_deferred(dispatch, candidate, invocation, &reason)
-                .await
-                .map(ControlFlow::Continue);
-        }
         let fid = decode_fid(&candidate.fid)?;
         // Share one wait allowance across this page, starting at the first
         // candidate that needs Lustre reads.
@@ -277,7 +273,7 @@ impl PolicyStore {
             run: dispatch.run.clone(),
             policy: dispatch.policy.clone(),
             config: dispatch.config.clone(),
-            admission: dispatch.admission.clone(),
+            window: dispatch.window.clone(),
             candidate: candidate.clone(),
             operation,
             fid,
@@ -304,7 +300,7 @@ impl PolicyStore {
             run,
             policy,
             config,
-            admission,
+            window,
             candidate,
             operation,
             fid,
@@ -320,7 +316,7 @@ impl PolicyStore {
             run: &run,
             policy: &policy,
             config: &config,
-            admission,
+            window,
             heat: self.read_heat.get(&policy.filesystem),
             preflight_until: Default::default(),
         };
@@ -342,14 +338,14 @@ impl PolicyStore {
             Some(Err(MigrationError::Deferred(
                 "permit_store_requires_synchronous_commit",
             )))
-        } else if !dispatch.admission.window_open(Utc::now()) {
+        } else if !window_open(dispatch.window.as_ref(), Utc::now()) {
             Some(Err(MigrationError::Deferred("admission_window_closed")))
         } else if Instant::now() < deadline {
             let expected = file_version(&generation);
             let mount = dispatch.config.mount_path.clone();
-            let window_open = dispatch.admission.window_check();
+            let window_is_open = window_check(dispatch.window.clone());
             let (swap_gate, _owner) = SubmissionGate::owned(move || {
-                if window_open() {
+                if window_is_open() {
                     ControlFlow::Continue(())
                 } else {
                     ControlFlow::Break(SubmissionDeferral::WindowClosed)
@@ -769,18 +765,7 @@ fn file_version(generation: &Generation) -> FileVersion {
 }
 
 fn migration_deadline(dispatch: &Dispatch<'_>) -> Option<Instant> {
-    let scopes = dispatch
-        .admission
-        .safety
-        .iter()
-        .filter(|scope| safety_matches(scope, dispatch.policy.filesystem.as_str(), ActionKind::PoolMigrate));
-    let cap = dispatch
-        .policy
-        .budget
-        .duration_ms
-        .into_iter()
-        .chain(scopes.filter_map(|scope| BudgetLimits::from_safety(scope).duration_ms))
-        .min()?;
+    let cap = dispatch.policy.budget.duration_ms?;
     let remaining = cap.checked_sub(elapsed_ms(dispatch.run))?;
     Instant::now().checked_add(Duration::from_millis(remaining))
 }

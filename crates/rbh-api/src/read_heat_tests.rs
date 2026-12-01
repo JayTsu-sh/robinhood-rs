@@ -25,7 +25,7 @@ use rbh_policy::{
 use serde_json::{Value, json};
 
 use crate::handlers::scoped_api_tests::{
-    archive_policy, integration_enabled, policy_test_server, resource_document, state_without_database_connection,
+    archive_policy, integration_enabled, policy_test_server, state_without_database_connection,
 };
 
 async fn catalog_file(entries: &EntryStore, filesystem: &FileSystemId, fid: LuFid, pool: &str) {
@@ -183,56 +183,6 @@ async fn policy_periodic_read_heat_warms_only_eligible_cold_files() {
     state.policy_store = store.clone();
     let server = policy_test_server(state);
     let action = "lustre.pool_migrate";
-    for (kind, path, spec) in [
-        (
-            "ExecutionProfile",
-            "execution-profiles",
-            json!({
-                "concurrency": {"global": 1},
-                "retry": {"maxAttempts": 1, "backoff": "fixed", "initialDelay": "1s", "maxDelay": "1s", "retryableErrors": ["transient_io"]},
-                "workerLease": {"ttl": "1m", "renewEvery": "10s", "onLeaseLost": "stop_and_reconcile"},
-                "circuitBreaker": {"scopes": [{
-                    "domain": {"key": "policy"}, "errorClasses": ["backend_unavailable"], "evaluation": "any",
-                    "conditions": [{"type": "consecutive_failures", "threshold": 3}],
-                    "onOpen": "suspend_submissions", "resetMode": "manual"
-                }]}
-            }),
-        ),
-        (
-            "AuthorizationPolicy",
-            "authorization-policies",
-            json!({
-                "defaultDecision": "deny",
-                "statements": [{
-                    "id": "tiering", "actions": [action], "decision": "allow",
-                    "subjects": {"serviceAccounts": ["tiering-daemon"]},
-                    "scope": {"filesystems": [filesystem], "objectTypes": ["file"]}
-                }]
-            }),
-        ),
-        (
-            "ApprovalPolicy",
-            "approval-policies",
-            json!({
-                "defaultDecision": "deny",
-                "requirements": [{"id": "tiering", "actions": [action], "mode": "not_required"}],
-                "floorDefaults": {"minApprovers": 1, "approverRoles": ["approver"]}
-            }),
-        ),
-        (
-            "SystemSafetyPolicy",
-            "system-safety-policies",
-            json!({
-                "scope": {"filesystems": [filesystem]}, "allowedActions": [action]
-            }),
-        ),
-    ] {
-        server
-            .post(&format!("/api/{path}"))
-            .json(&resource_document(kind, filesystem.as_str(), spec))
-            .await
-            .assert_status(StatusCode::CREATED);
-    }
 
     let lab = executor.join(".rbh-tiering-lab/hot");
     let dir = tokio::task::spawn_blocking(move || {
@@ -292,8 +242,6 @@ async fn policy_periodic_read_heat_warms_only_eligible_cold_files() {
     cooling["spec"]["mode"] = "one_shot".into();
     cooling["spec"]["execution"]["activation"]["mode"] = "enforced".into();
     cooling["spec"]["execution"]["budget"]["run"]["maxDuration"] = "1m".into();
-    cooling["spec"]["execution"]["profileRef"] = json!(filesystem);
-    cooling["spec"]["governance"] = json!({"authorizationRef": filesystem, "approvalPolicyRef": filesystem});
     cooling["spec"]["rules"]["entries"][0]["action"] = json!({
         "type": action, "params": {"sourcePool": "hot", "targetPool": "cold", "maxFileBytes": "1MiB"}
     });
@@ -309,7 +257,6 @@ async fn policy_periodic_read_heat_warms_only_eligible_cold_files() {
     warming["spec"]["enabled"] = true.into();
     warming["spec"]["trigger"] = cooling["spec"]["trigger"].clone();
     warming["spec"]["execution"] = cooling["spec"]["execution"].clone();
-    warming["spec"]["governance"] = cooling["spec"]["governance"].clone();
     warming["spec"]["rules"]["entries"][1]["action"]["params"]["minResidence"] = "1h".into();
     let mut bypass = warming.clone();
     let rules = bypass["spec"]["rules"]["entries"].as_array_mut().unwrap();

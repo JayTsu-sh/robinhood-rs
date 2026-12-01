@@ -257,9 +257,9 @@ impl PolicyStore {
                         "spec.target.directoryScope requires live FID-to-path access on the executor mount. Check Lustre user_fid2path or the daemon's CAP_DAC_READ_SEARCH. {error:?}"
                     )))?;
             }
-            Some(runtime.principal.clone())
+            true
         } else {
-            None
+            false
         };
         let next_run = input.first_run(Utc::now())?;
         let mut tx = self.lock_configuration().await?;
@@ -287,7 +287,7 @@ impl PolicyStore {
         if let Some(migration) = policy.pool_migration() {
             migration.validate_pools(&config.mount_path).await?;
         }
-        if let Some(principal) = activation {
+        if activation {
             if policy.uses_read_heat && !self.read_heat.contains_key(&policy.filesystem) {
                 return Err(policy::invalid(
                     "enforced read heat conditions require a configured Lustre read_heat profile",
@@ -298,7 +298,6 @@ impl PolicyStore {
                     "enforced activation requires an execute rule".into(),
                 ));
             }
-            Self::compile_admission(&mut tx, &policy, &bindings, principal).await?;
         }
         let next_run = next_run.filter(|_| policy.enabled);
         let heat_filesystem =
