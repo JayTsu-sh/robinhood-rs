@@ -38,6 +38,18 @@ export function filesystemDisplayNames(
     ...(registrations?.map((item) => item.id) ?? []),
   ]);
   const mountById = new Map(filesystems.map((item) => [item.id, item.mount?.source]));
+  // Compare visible and accessible labels without rewriting the registered display names.
+  const labelKey = (value: string) => value.trim().replace(/\s+/g, ' ');
+  const duplicateKeys = (values: Iterable<string>) => {
+    const seen = new Set<string>();
+    const duplicates = new Set<string>();
+    for (const value of values) {
+      const key = labelKey(value);
+      if (seen.has(key)) duplicates.add(key);
+      seen.add(key);
+    }
+    return duplicates;
+  };
   const entries = [...ids].map((id) => {
     const registration = byId.get(id);
     const source = mountById.get(id) || registration?.source;
@@ -45,12 +57,9 @@ export function filesystemDisplayNames(
     const cluster = registration?.cluster?.name;
     return { id, base, cluster };
   });
-  const baseCounts = new Map<string, number>();
-  for (const { base } of entries) {
-    baseCounts.set(base, (baseCounts.get(base) ?? 0) + 1);
-  }
+  const duplicateBases = duplicateKeys(entries.map(({ base }) => base));
   const qualified = entries.map((entry) => {
-    if ((baseCounts.get(entry.base) ?? 0) <= 1) return { ...entry, label: entry.base };
+    if (!duplicateBases.has(labelKey(entry.base))) return { ...entry, label: entry.base };
     return {
       ...entry,
       label: entry.cluster ? `${entry.cluster} / ${entry.base}` : `${entry.base} (#${entry.id})`,
@@ -58,14 +67,10 @@ export function filesystemDisplayNames(
   });
   const labels = new Map<string, string>(qualified.map(({ id, label }) => [id, label]));
   for (;;) {
-    const counts = new Map<string, number>();
-    for (const label of labels.values()) {
-      counts.set(label, (counts.get(label) ?? 0) + 1);
-    }
-    const duplicates = [...labels.entries()].filter(([, label]) => (counts.get(label) ?? 0) > 1);
-    if (!duplicates.length) break;
-    for (const [id, label] of duplicates) {
-      labels.set(id, `${label} [ID:${id}]`);
+    const duplicates = duplicateKeys(labels.values());
+    if (!duplicates.size) break;
+    for (const [id, label] of labels) {
+      if (duplicates.has(labelKey(label))) labels.set(id, `${label} [ID:${id}]`);
     }
   }
   return Object.fromEntries(labels);

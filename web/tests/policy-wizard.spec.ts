@@ -443,7 +443,7 @@ test('non-editable policy overview preserves directory scope and trigger fallbac
   await expect(page.getByText('2h', { exact: true })).toBeVisible();
 });
 
-test('wizard uses filesystem names, hides pool timestamps, restricts time comparisons, shows dry-run label, and defaults to enabled', async ({ page }) => {
+test('wizard disambiguates whitespace-equivalent filesystem names, hides pool timestamps, restricts time comparisons, shows dry-run label, and defaults to enabled', async ({ page }) => {
   const sample = {
     observedAt: 1_764_576_000,
     totalBytes: 1024,
@@ -452,8 +452,13 @@ test('wizard uses filesystem names, hides pool timestamps, restricts time compar
     usedRatio: 0.75,
   };
   const capacity: Capacity = { status: 'collected', attemptedAt: sample.observedAt, sample, reason: null };
+  const registrations = [
+    { id: 'lab-a', name: 'project  data', cluster: { id: 'c-east', name: '生产  集群' } },
+    { id: 'lab-b', name: 'project data', cluster: { id: 'c-dev', name: '测试集群' } },
+    { id: 'lab-c', name: 'project   data', cluster: { id: 'c-west', name: '生产 集群' } },
+  ];
   await page.route('**/api/filesystems', (route) => route.fulfill({
-    json: ['lab-a', 'lab-b'].map((id) => ({
+    json: registrations.map(({ id }) => ({
       id, mountPath: `/mnt/${id}`, mountStatus: 'mounted', collectionStatus: 'collected',
       observedAt: sample.observedAt, mount: { source: '10.0.0.1@tcp:/lustre', readOnly: false },
       capacity, tieringAvailable: true, reason: null,
@@ -464,18 +469,10 @@ test('wizard uses filesystem names, hides pool timestamps, restricts time compar
     json: {
       canCreateMount: false,
       availableMounts: [],
-      resources: [
-        {
-          id: 'lab-a', name: 'lustre', cluster: { id: 'c-prod', name: '生产集群' },
-          owner: 'deployment', path: '/mnt/lab-a',
-          source: '10.0.0.1@tcp:/lustre', options: [], autoMount: false, desiredMounted: true, mounted: true,
-        },
-        {
-          id: 'lab-b', name: 'lustre', cluster: { id: 'c-dev', name: '测试集群' },
-          owner: 'deployment', path: '/mnt/lab-b',
-          source: '10.0.0.2@tcp:/lustre', options: [], autoMount: false, desiredMounted: true, mounted: true,
-        },
-      ],
+      resources: registrations.map((registration) => ({
+        ...registration, owner: 'deployment', path: `/mnt/${registration.id}`,
+        source: '10.0.0.1@tcp:/lustre', options: [], autoMount: false, desiredMounted: true, mounted: true,
+      })),
     },
   }));
   await mockPolicyOverview(page);
@@ -497,8 +494,20 @@ test('wizard uses filesystem names, hides pool timestamps, restricts time compar
 
   await page.goto('/console/#/policies/new');
   await page.getByLabel('策略名称').fill('fs-name-policy');
-  await selectFilesystem(page, 'lab-a');
-  await expect(page.locator('.ant-select-selection-item').filter({ hasText: '生产集群 / lustre' })).toBeVisible();
+  const selectedLabel = '生产 集群 / project data [ID:lab-c]';
+  await page.getByRole('combobox', { name: 'Lustre 文件系统' }).click();
+  for (const [id, label] of [
+    ['lab-a', '生产 集群 / project data [ID:lab-a]'],
+    ['lab-b', '测试集群 / project data'],
+    ['lab-c', selectedLabel],
+  ]) {
+    const option = page.getByTestId(`filesystem-option-${id}`);
+    await expect(option).toBeVisible();
+    await expect(option).toHaveText(label, { useInnerText: true });
+    await expect(option).toHaveAccessibleName(label);
+  }
+  await page.getByRole('option', { name: selectedLabel, exact: true }).click();
+  await expect(page.getByText(selectedLabel, { exact: true }).and(page.locator('.ant-select-selection-item'))).toBeVisible();
 
   // 源池下拉项仅展示可用容量，不展示观测/创建时间。
   const sourceControl = page.getByLabel('源池').and(page.getByRole('combobox'));
@@ -530,13 +539,16 @@ test('wizard uses filesystem names, hides pool timestamps, restricts time compar
   await expect(page.getByText('仅评估', { exact: true })).toBeVisible();
   await expect(page.getByText('仅预览')).toHaveCount(0);
   await expect(page.getByText('新策略保存为启用状态')).toBeVisible();
+  await expect(drawerTitle(page, '新建策略').getByText(selectedLabel, { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '保存策略' }).click();
   await expect(page).toHaveURL(/#\/policies\/88$/);
   expect(submitted).toMatchObject({
-    spec: { enabled: true, target: { filesystem: 'lab-a' } },
+    spec: { enabled: true, target: { filesystem: 'lab-c' } },
   });
   const detail = drawerTitle(page, 'fs-name-policy');
-  await expect(detail.getByRole('link', { name: '生产集群 / lustre', exact: true })).toBeVisible();
+  const filesystemLink = detail.getByRole('link', { name: selectedLabel, exact: true });
+  await expect(filesystemLink).toBeVisible();
+  await expect(filesystemLink).toHaveAttribute('href', '#/resources/detail?filesystem=lab-c');
   await expect(detail.getByRole('button', { name: '导出策略 JSON' })).toHaveCount(0);
   await expect(detail.getByText('策略原文', { exact: true })).toHaveCount(0);
   await expect(detail.getByRole('button', { name: '启用', exact: true })).toHaveCount(0);
