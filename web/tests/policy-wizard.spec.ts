@@ -543,7 +543,7 @@ test('wizard uses filesystem names, hides pool timestamps, restricts time compar
   await expect(detail.getByRole('button', { name: '立即运行' })).toHaveCount(0);
 });
 
-test('editing an unrelated field preserves unchanged legacy time equality clauses', async ({ page }) => {
+test('legacy time comparisons follow their original rules and conditions across edits and reordering', async ({ page }) => {
   await mockWizardResources(page);
   await mockPolicyOverview(page);
   const legacyDefinition = {
@@ -566,7 +566,12 @@ test('editing an unrelated field preserves unchanged legacy time equality clause
       rules: {
         defaults: { action: { type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold', maxFileBytes: '10GiB' } } },
         exclude: [],
-        entries: [{ name: '规则 1', priority: 1, match: true, decision: 'execute' }],
+        entries: [
+          { name: '保留最近文件', priority: 2, decision: 'skip',
+            match: { all: [{ field: 'object.last_modified', op: 'ne', value: '3d' }] } },
+          { name: '迁移旧文件', priority: 1, decision: 'execute',
+            match: { all: [{ field: 'object.last_modified', op: 'ne', value: '7d' }] } },
+        ],
       },
       execution: {
         activation: { mode: 'preview' },
@@ -589,25 +594,44 @@ test('editing an unrelated field preserves unchanged legacy time equality clause
   });
 
   await page.goto('/console/#/policies/77/edit');
-  await page.getByLabel('描述').fill('仅修改描述');
-  await page.getByRole('button', { name: '下一步' }).click();
-  // 把第一条历史条件从 1d 改为 2d：即使与第二条原 2d 相同，也应作为修改后的条件被拦截。
+  await page.getByLabel('描述').fill('调整规则顺序');
+  const next = () => page.getByRole('button', { name: '下一步' }).click();
+  const comparisons = page.getByRole('combobox', { name: '比较', exact: true });
+  await next();
   await page.getByLabel('数值').first().fill('2');
-  await page.getByRole('button', { name: '下一步' }).click();
+  await next();
+  await expect(comparisons.first()).toHaveAttribute('aria-invalid', 'true');
+  await expect(comparisons.nth(1)).not.toHaveAttribute('aria-invalid', 'true');
   await expect(page.getByText('时间条件不支持等于或不等于')).toBeVisible();
-  // 恢复原值 1d 后，无关字段（描述）的编辑可直接保存。
-  await page.getByLabel('数值').first().fill('1');
-  for (let i = 0; i < 4; i += 1) {
-    await page.getByRole('button', { name: '下一步' }).click();
-  }
+  // Deleting an earlier row must preserve the remaining condition's identity.
+  await page.getByRole('button', { name: '删除条件 1' }).click();
+  await next();
+  await page.getByRole('button', { name: '上移规则 2' }).click();
+  await page.getByLabel('规则名称 1').fill('优先迁移');
+  // Swapping thresholds preserves the multiset, but changes both rules.
+  await page.getByLabel('数值').nth(0).fill('3');
+  await page.getByLabel('数值').nth(1).fill('7');
+  await next();
+  await expect(comparisons.nth(0)).toHaveAttribute('aria-invalid', 'true');
+  await expect(comparisons.nth(1)).toHaveAttribute('aria-invalid', 'true');
+  await page.getByLabel('数值').nth(0).fill('7');
+  await page.getByLabel('数值').nth(1).fill('3');
+  await next();
+  await next();
+  await next();
   await page.getByRole('button', { name: '保存策略' }).click();
   await expect(page).toHaveURL(/#\/policies\/77$/);
-  expect(savedDefinition).toMatchObject({
-    metadata: { description: '仅修改描述' },
-    spec: { target: { where: { any: [
-      { field: 'object.last_access', op: 'eq', value: '1d' },
-      { field: 'object.last_access', op: 'eq', value: '2d' },
-    ] } } },
+  const [retain, migrate] = legacyDefinition.spec.rules.entries;
+  expect(savedDefinition).toEqual({
+    ...legacyDefinition,
+    metadata: { ...legacyDefinition.metadata, description: '调整规则顺序' },
+    spec: {
+      ...legacyDefinition.spec,
+      target: { ...legacyDefinition.spec.target, where: { any: [legacyDefinition.spec.target.where.any[1]] } },
+      rules: { ...legacyDefinition.spec.rules, entries: [
+        { ...migrate, name: '优先迁移', priority: 2 }, { ...retain, priority: 1 },
+      ] },
+    },
   });
 });
 
