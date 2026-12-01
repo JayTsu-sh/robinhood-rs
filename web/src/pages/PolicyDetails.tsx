@@ -88,8 +88,16 @@ function Details({ row, historical, refresh }: { row: PolicyRevision; historical
           children: (
             <Flex vertical gap={12}>
               {!historical && <PolicyRunStatistics id={id} />}
-              <Card>
-                <Descriptions column={{ xs: 1, md: 2 }} items={[
+              <Card
+                size="small"
+                title="基本信息"
+                extra={!historical ? (
+                  <Button type="link" size="small" style={{ padding: 0 }} onClick={() => openTab('history')}>
+                    查看执行历史
+                  </Button>
+                ) : undefined}
+              >
+                <Descriptions size="small" column={{ xs: 1, sm: 2, lg: 3 }} items={[
                   { key: 'name', label: '策略名称', children: metadata.name },
                   { key: 'id', label: '策略 ID', children: id },
                   { key: 'description', label: '描述', children: metadata.description || '—' },
@@ -99,16 +107,13 @@ function Details({ row, historical, refresh }: { row: PolicyRevision; historical
                     key: 'next', label: '下次调度', children: executionTime(row.nextRun),
                   }] : []),
                   ...(!historical ? [{
-                    key: 'run', label: '当前或最近运行',
-                    children: <Flex vertical gap={8} align="start">
-                      <LatestRunLink run={row.latestRun} />
-                      <Button type="link" style={{ padding: 0 }} onClick={() => openTab('history')}>查看执行历史</Button>
-                    </Flex>,
+                    key: 'run', label: '当前或最近运行', span: { xs: 1, sm: 2, lg: 3 },
+                    children: <LatestRunLink run={row.latestRun} />,
                   }] : []),
                 ]} />
               </Card>
-              {decoded && <PolicyConfiguration values={decoded.values} settings={decoded.settings} omitBasics />}
-              <PolicyBindings bindings={row.resourceBindings} />
+              {decoded && <PolicyConfiguration values={decoded.values} settings={decoded.settings} omitBasics layout="grid" />}
+              <PolicyBindings bindings={row.resourceBindings} columns={{ xs: 1, sm: 2, lg: 3 }} />
               <PolicyJson id={id} revision={revision} />
             </Flex>
           ),

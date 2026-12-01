@@ -1,4 +1,4 @@
-import { Card, Descriptions, Empty, Flex, Typography } from 'antd';
+import { Card, Col, Descriptions, Empty, Flex, Row, Typography } from 'antd';
 import {
   candidateOrders, comparisons, conditionFields, namespaceComparisons, quantityText, steps,
   type ConditionGroup, type PolicySettings, type WizardValues,
@@ -13,8 +13,27 @@ function conditions(group: ConditionGroup, empty: string) {
   }).join(group.join === 'all' ? ' AND ' : ' OR ');
 }
 
-export function PolicyConfiguration({ values, settings, confirmed = 5, omitBasics = false }: {
-  values: WizardValues; settings: PolicySettings; confirmed?: number; omitBasics?: boolean;
+type SectionId = (typeof steps)[number]['id'];
+
+function gridSpan(id: SectionId) {
+  return id === 'filter' || id === 'trigger' ? 12 : 24;
+}
+
+function sectionColumns(id: SectionId, grid: boolean) {
+  if (!grid) return 1;
+  if (id === 'execution') return { xs: 1, sm: 2, lg: 3 };
+  if (id === 'filter') return { xs: 1, md: 2 };
+  return 1;
+}
+
+function itemSpan(id: SectionId, label: string, grid: boolean) {
+  if (!grid) return 1;
+  if (id === 'filter' && (label === '纳入条件' || label === '排除条件')) return 2;
+  return 1;
+}
+
+export function PolicyConfiguration({ values, settings, confirmed = 5, omitBasics = false, layout = 'vertical' }: {
+  values: WizardValues; settings: PolicySettings; confirmed?: number; omitBasics?: boolean; layout?: 'vertical' | 'grid';
 }) {
   const { name, description, filesystem, sourcePool, targetPool } = values;
   const sections = [
@@ -56,24 +75,43 @@ export function PolicyConfiguration({ values, settings, confirmed = 5, omitBasic
   ].map((items, index) => ({ step: steps[index], items })).slice(0, confirmed).slice(omitBasics ? 1 : 0);
 
   if (!sections.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚无已确认配置" />;
+  const grid = layout === 'grid';
+  const renderCard = ({ step, items }: (typeof sections)[number]) => (
+    <Card key={step.id} size="small" title={step.title} style={grid ? { height: '100%' } : undefined}>
+      <Descriptions size="small" column={sectionColumns(step.id, grid)} items={items.map(([label, value]) => ({
+        key: label,
+        label,
+        span: itemSpan(step.id, String(label), grid),
+        children: <span className="console-mono">{value}</span>,
+      }))} />
+    </Card>
+  );
+
+  if (!grid) {
+    return <Flex vertical gap={12}>{sections.map(renderCard)}</Flex>;
+  }
+  const ordered = [
+    ...sections.filter(({ step }) => step.id === 'filter' || step.id === 'trigger'),
+    ...sections.filter(({ step }) => step.id !== 'filter' && step.id !== 'trigger'),
+  ];
   return (
-    <Flex vertical gap={12}>
-      {sections.map(({ step, items }) => (
-        <Card key={step.id} size="small" title={step.title}>
-          <Descriptions size="small" column={1} items={items.map(([label, value]) => ({
-            key: label, label, children: <span className="console-mono">{value}</span>,
-          }))} />
-        </Card>
+    <Row gutter={[12, 12]}>
+      {ordered.map((section) => (
+        <Col key={section.step.id} xs={24} lg={gridSpan(section.step.id)}>
+          {renderCard(section)}
+        </Col>
       ))}
-    </Flex>
+    </Row>
   );
 }
 
-export function PolicyBindings({ bindings }: { bindings: PolicyRevision['resourceBindings'] }) {
+export function PolicyBindings({ bindings, columns = 1 }: {
+  bindings: PolicyRevision['resourceBindings']; columns?: number | Partial<Record<'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'xxl', number>>;
+}) {
   return (
     <Card size="small" title="资源修订">
       {bindings?.length ? (
-        <Descriptions size="small" column={1} items={bindings.map(({ kind, name, revision }) => ({
+        <Descriptions size="small" column={columns} items={bindings.map(({ kind, name, revision }) => ({
           key: `${kind}/${name}`, label: kind, children: <span className="console-mono">{name} · 修订 {revision}</span>,
         }))} />
       ) : <Typography.Text type="secondary">此修订未记录资源绑定</Typography.Text>}
