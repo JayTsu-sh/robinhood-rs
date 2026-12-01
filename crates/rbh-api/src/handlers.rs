@@ -1,16 +1,23 @@
 //! HTTP request handlers for the robinhood-rs REST API.
 
+use std::convert::Infallible;
+
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header::IF_MATCH};
-use axum::response::{IntoResponse, Response};
+use axum::response::{
+    IntoResponse, Response, Sse,
+    sse::{Event, KeepAlive},
+};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
+use futures_util::{StreamExt, future, stream};
 use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast::error::RecvError;
 
 use rbh_entry_store::model::{EntryKind, EntryRow, FileSystemId, ObjectId, ScopedEntryRow};
 use rbh_entry_store::store::{AggregateKey, AggregateSort, QueryParam};
 use rbh_policy::{
-    PolicyError, policy,
+    PolicyError, PolicyUpdate, policy,
     store::{PolicyRevision, PolicyWrite, SavedPolicy},
 };
 use rbh_predicate::{Predicate, SortKey, SqlParam, to_sql};
@@ -38,6 +45,7 @@ pub fn api_routes() -> Router<AppState> {
             post(crate::classifier_handlers::run_classifier),
         )
         .route("/policies", post(create_policy).get(list_policies))
+        .route("/policies/events", get(policy_events))
         .route(
             "/policies/{id}",
             get(get_policy)
@@ -111,6 +119,26 @@ async fn metrics_endpoint(State(state): State<AppState>) -> axum::response::Resp
 // ---------------------------------------------------------------------------
 // Policies
 // ---------------------------------------------------------------------------
+
+#[tracing::instrument(skip_all)]
+async fn policy_events(State(state): State<AppState>) -> impl IntoResponse {
+    let updates = stream::unfold(state.policy_store.subscribe_updates(), |mut rx| async move {
+        let event = match rx.recv().await {
+            Ok(PolicyUpdate::Policy(id)) => Event::default().event("policy").data(id.to_string()),
+            Ok(PolicyUpdate::Run(id)) => Event::default().event("run").data(id.to_string()),
+            Ok(PolicyUpdate::Resync) | Err(RecvError::Lagged(_)) => Event::default().event("resync").data("*"),
+            Err(RecvError::Closed) => return None,
+        };
+        Some((event, rx))
+    });
+    let events = stream::once(future::ready(Event::default().comment("connected")))
+        .chain(updates)
+        .map(Ok::<_, Infallible>);
+    (
+        [("x-accel-buffering", "no")],
+        Sse::new(events).keep_alive(KeepAlive::default()),
+    )
+}
 
 #[tracing::instrument(skip_all)]
 async fn create_policy(
@@ -2224,5 +2252,55 @@ pub(crate) mod scoped_api_tests {
         response.assert_status_bad_request();
         let body: serde_json::Value = response.json();
         assert!(body["error"].as_str().unwrap().contains("Lustre HSM"));
+    }
+
+    #[tokio::test]
+    async fn policy_events_stream_emits_connected_and_updates() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::{TcpListener, TcpStream};
+        use tokio::time::{Duration, timeout};
+
+        let state = state_without_database_connection();
+        let store = state.policy_store.clone();
+        let router = Router::new().nest("/api", api_routes()).with_state(state);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let mut socket = TcpStream::connect(addr).await.unwrap();
+        socket
+            .write_all(b"GET /api/policies/events HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        let mut reader = BufReader::new(socket);
+        let mut read_until = async |expected: &str| {
+            let mut line = String::new();
+            loop {
+                line.clear();
+                let n = timeout(Duration::from_secs(5), reader.read_line(&mut line))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_ne!(n, 0, "stream closed before {expected}");
+                if line.trim_end() == expected {
+                    return;
+                }
+            }
+        };
+        read_until("HTTP/1.1 200 OK").await;
+        read_until("content-type: text/event-stream").await;
+        read_until(": connected").await;
+
+        store.notify_update(PolicyUpdate::Policy(42));
+        read_until("event: policy").await;
+        read_until("data: 42").await;
+
+        store.notify_update(PolicyUpdate::Run(42));
+        read_until("event: run").await;
+        read_until("data: 42").await;
+
+        server.abort();
     }
 }

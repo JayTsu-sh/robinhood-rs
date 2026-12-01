@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { FilesystemResource } from '../src/services/tiering';
-import { controlResourceEvents } from './resource-events';
+import { controlPolicyEvents, controlResourceEvents } from './resource-events';
 
 test('sidebar groups Lustre resources above data tiering without collapsing', async ({ page }) => {
   await page.goto('/console/');
@@ -119,6 +119,7 @@ test('the daemon serves the compiled console and its real read APIs', { tag: '@d
 });
 
 test('policies show saved values and distinguish empty, filtered, and failed requests', async ({ page }) => {
+  const sendPolicyEvent = await controlPolicyEvents(page);
   await page.route('**/api/filesystems', (route) => route.fulfill({ json: [] }));
   await page.route('**/api/filesystems/management', (route) => route.fulfill({ json: {
     canCreateMount: false, resources: [], availableMounts: [],
@@ -189,11 +190,12 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await page.getByRole('searchbox', { name: '搜索策略' }).fill('无匹配');
   await expect(page.getByText('没有符合筛选条件的策略')).toBeVisible();
   await page.getByRole('button', { name: '重置筛选' }).click();
+  await expect(page.getByRole('button', { name: '刷新', exact: true })).toHaveCount(0);
   revision = 8;
-  await page.getByRole('button', { name: '刷新' }).click();
+  await sendPolicyEvent('policy', '42');
   await expect(row).toContainText('8');
   status = 503;
-  await page.getByRole('button', { name: '刷新' }).click();
+  await sendPolicyEvent('policy', '42');
   await expect(page.getByRole('alert')).toContainText('数据库不可用');
   status = 200;
   active = false;

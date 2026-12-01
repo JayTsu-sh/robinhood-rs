@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{MySql, MySqlExecutor, QueryBuilder, Transaction, types::Json};
 
-use super::{ACTIVE_RUN_STATES, PolicyStore};
+use super::{ACTIVE_RUN_STATES, PolicyStore, PolicyUpdate};
 use crate::{
     PolicyError,
     policy::{
@@ -230,6 +230,7 @@ impl PolicyStore {
             .await?
             .last_insert_id();
         tx.commit().await?;
+        self.notify_update(PolicyUpdate::Run(id));
         Ok(run)
     }
 
@@ -238,15 +239,15 @@ impl PolicyStore {
     pub async fn control_run(&self, id: u64, control: RunControl, actor: &str) -> Result<(), PolicyError> {
         let mut tx = self.pool.begin().await?;
         Self::lock_run_worker(&mut tx).await?;
-        let row: Option<(String, bool, bool)> = sqlx::query_as(
-            "SELECT CAST(r.state AS CHAR), r.started_at IS NOT NULL,
+        let row: Option<(u64, String, bool, bool)> = sqlx::query_as(
+            "SELECT r.policy_id, CAST(r.state AS CHAR), r.started_at IS NOT NULL,
                     COALESCE(p.enabled AND p.name IS NOT NULL AND p.revision = r.revision, FALSE)
              FROM policy_runs r JOIN policies p ON p.id = r.policy_id WHERE r.id = ?",
         )
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
-        let (state, started, current) = row.ok_or(PolicyError::NotFound(id))?;
+        let (policy_id, state, started, current) = row.ok_or(PolicyError::NotFound(id))?;
         let (next, reason) = match (control, state.as_str(), current) {
             (RunControl::Pause, "queued" | "running", true) => ("paused", "paused_by_operator"),
             (RunControl::Resume, "paused", true) => (if started { "running" } else { "queued" }, "resumed_by_operator"),
@@ -276,6 +277,7 @@ impl PolicyStore {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        self.notify_update(PolicyUpdate::Run(policy_id));
         tracing::info!(
             run_id = id,
             actor,
@@ -342,13 +344,17 @@ impl PolicyStore {
         Self::lock_run_worker(&mut worker).await?;
 
         self.reconcile_operations(entries).await?;
-        sqlx::query(
+        let stale_cancelled = sqlx::query(
             "UPDATE policy_runs r JOIN policies p ON p.id = r.policy_id SET
              r.state = 'cancelled', r.reason = 'policy_revision_inactive', r.updated_at = UTC_TIMESTAMP(6)
              WHERE r.state = 'paused' AND (p.name IS NULL OR NOT p.enabled OR p.revision <> r.revision)",
         )
         .execute(&self.pool)
-        .await?;
+        .await?
+        .rows_affected();
+        if stale_cancelled > 0 {
+            self.notify_update(PolicyUpdate::Resync);
+        }
         self.enqueue_due_policies().await?;
         let run: Option<PolicyRun> = sqlx::query_as(&format!(
             "SELECT {RUN_FIELDS} FROM policy_runs WHERE state IN ('queued', 'running') ORDER BY updated_at, id LIMIT 1"
@@ -375,6 +381,7 @@ impl PolicyStore {
         ))
         .fetch_all(&mut *tx)
         .await?;
+        let mut enqueued = Vec::with_capacity(due.len());
         for (id, revision, definition) in due {
             let policy = policy::parse(&definition)?;
             let next = policy.next_run(Utc::now())?;
@@ -395,8 +402,12 @@ impl PolicyStore {
                 .bind(revision)
                 .execute(&mut *tx)
                 .await?;
+            enqueued.push(id);
         }
         tx.commit().await?;
+        for id in enqueued {
+            self.notify_update(PolicyUpdate::Run(id));
+        }
         Ok(())
     }
 
@@ -485,6 +496,7 @@ impl PolicyStore {
             .execute(&mut *tx)
             .await?;
             tx.commit().await?;
+            self.notify_update(PolicyUpdate::Run(run.policy_id));
             if !active || !policy.enforced {
                 return Ok(());
             }
@@ -568,6 +580,7 @@ impl PolicyStore {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        self.notify_update(PolicyUpdate::Run(run.policy_id));
         Ok(())
     }
 
@@ -805,6 +818,7 @@ impl PolicyStore {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        self.notify_update(PolicyUpdate::Run(run.policy_id));
         Ok(())
     }
 

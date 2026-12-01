@@ -14,10 +14,11 @@ import { readPolicyDraft } from '@/services/policyDrafts';
 import { getPolicy, getPolicyDefinition, policyDetailsPath, policyEditPath, type PolicyRevision } from '@/services/policies';
 import { filesystemDetailsPath } from '@/services/tiering';
 import { requestError, useInventory } from '@/services/useInventory';
+import { usePolicyEvents } from '@/services/usePolicyEvents';
 
-function PolicyRunStatistics({ id }: { id: string }) {
+function PolicyRunStatistics({ id, refreshKey }: { id: string; refreshKey: number }) {
   const load = useCallback((signal: AbortSignal) => getRunStatistics(signal, id), [id]);
-  const { state } = useInventory(load);
+  const { state } = useInventory(load, load, { keepPrevious: true, refreshKey });
   const stats = state.status === 'ready' ? state.data : undefined;
   return <InventoryStatistics items={[
     ['历史执行', stats?.total ?? '—'],
@@ -27,7 +28,9 @@ function PolicyRunStatistics({ id }: { id: string }) {
   ]} />;
 }
 
-function Details({ row, historical, refresh }: { row: PolicyRevision; historical: boolean; refresh: () => void }) {
+function Details({ row, historical, refresh, refreshKey }: {
+  row: PolicyRevision; historical: boolean; refresh: () => void; refreshKey: number;
+}) {
   const { definition, idExact: id, revisionExact: revision } = row;
   const previous = BigInt(revision) - 1n;
   const { metadata, spec } = definition;
@@ -87,7 +90,7 @@ function Details({ row, historical, refresh }: { row: PolicyRevision; historical
           key: 'overview', label: '策略概览',
           children: (
             <Flex vertical gap={12}>
-              {!historical && <PolicyRunStatistics id={id} />}
+              {!historical && <PolicyRunStatistics id={id} refreshKey={refreshKey} />}
               <Card
                 size="small"
                 title="基本信息"
@@ -122,7 +125,7 @@ function Details({ row, historical, refresh }: { row: PolicyRevision; historical
           key: 'history', label: '执行历史',
           children: <Flex vertical gap={12}>
             <Link to={runHistoryPath(id)}>在执行记录中查看</Link>
-            <RunHistoryTable policyId={id} />
+            <RunHistoryTable policyId={id} refreshKey={refreshKey} />
           </Flex>,
         },
       ]} />
@@ -131,15 +134,24 @@ function Details({ row, historical, refresh }: { row: PolicyRevision; historical
 }
 
 function PolicyRevisionPage({ id, revision }: { id: string; revision?: string }) {
+  const historical = revision !== undefined;
   const load = useCallback((signal: AbortSignal) => getPolicy(id, signal, revision, true), [id, revision]);
-  const { state, refresh } = useInventory(load);
+  const { state, refresh } = useInventory(load, load, { keepPrevious: true, queueRefresh: true });
+  const [refreshKey, setRefreshKey] = useState(0);
+  const refreshAll = useCallback(() => {
+    refresh();
+    setRefreshKey((value) => value + 1);
+  }, [refresh]);
+  usePolicyEvents(refreshAll, id, !historical);
   const title = state.status === 'ready' ? state.data.definition.metadata.name : '策略详情';
   return (
-    <InventoryPage title={title} status={state.status} error={state.status === 'error' ? state.message : undefined}
-      refresh={refresh}
+    <InventoryPage title={title} status={state.status}
+      error={state.status === 'error' ? state.message : undefined}
+      refreshError={state.status === 'ready' ? state.refreshError : undefined}
+      retry={refreshAll}
       action={<Link to="/policies">返回策略列表</Link>}>
       {state.status === 'ready' && <Details key={state.data.revisionExact} row={state.data}
-        historical={revision !== undefined} refresh={refresh} />}
+        historical={historical} refresh={refreshAll} refreshKey={refreshKey} />}
     </InventoryPage>
   );
 }

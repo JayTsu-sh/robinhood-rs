@@ -12,6 +12,7 @@ import { draftPath, listPolicyDrafts, type PolicyDraft } from '@/services/policy
 import { getRunStatistics } from '@/services/executions';
 import { filesystemDetailsPath, listTieringPolicies, type TieringPolicy } from '@/services/tiering';
 import { useInventory } from '@/services/useInventory';
+import { usePolicyEvents } from '@/services/usePolicyEvents';
 
 const columns: ProColumns<TieringPolicy>[] = [
   {
@@ -59,15 +60,22 @@ export default function Policies() {
   const configuredOnly = !filesystem;
   const loadPolicies = useCallback((signal: AbortSignal) =>
     listTieringPolicies(signal, { includeLatestRun: true, configuredOnly }), [configuredOnly]);
-  const { state, refresh } = useInventory(loadPolicies);
-  const { state: statState, refresh: refreshStats } = useInventory(getRunStatistics);
+  const { state, refresh } = useInventory(loadPolicies, loadPolicies, { keepPrevious: true, queueRefresh: true });
+  const { state: statState, refresh: refreshStats } = useInventory(getRunStatistics, getRunStatistics, {
+    keepPrevious: true, queueRefresh: true,
+  });
+  const refreshAll = useCallback(() => {
+    refresh();
+    refreshStats();
+  }, [refresh, refreshStats]);
+  usePolicyEvents(refreshAll);
   const stats = statState.status === 'ready' ? statState.data : undefined;
   const actions: ProColumns<TieringPolicy> = {
     title: '操作',
     width: 175,
     render: (_, row) => <Flex gap={12} align="center" wrap>
       {row.editable && <Link to={policyEditPath(row.id)}>编辑</Link>}
-      <PolicyExecutionActions key={row.revision} {...row} showDelete onRefresh={() => { refresh(); refreshStats(); }} />
+      <PolicyExecutionActions key={row.revision} {...row} showDelete onRefresh={refreshAll} />
     </Flex>,
   };
   const [search, setSearch] = useState('');
@@ -95,7 +103,8 @@ export default function Policies() {
       title="分层策略"
       status={state.status}
       error={state.status === 'error' ? state.message : undefined}
-      refresh={() => { refresh(); refreshStats(); }}
+      refreshError={state.status === 'ready' ? state.refreshError : undefined}
+      retry={refreshAll}
       action={<Link to="/policies/new" className="ant-btn ant-btn-primary">新建策略</Link>}
     >
       <InventoryStatistics items={[

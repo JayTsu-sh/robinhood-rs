@@ -35,6 +35,14 @@ type PoolJobHandle = tokio::task::JoinHandle<Result<(), PolicyError>>;
 /// new native HSM submissions are deferred.
 pub const DEFAULT_NATIVE_HSM_OUTSTANDING_LIMIT: u64 = 64;
 
+/// Broadcast notification emitted after a policy or policy-run state transition commits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PolicyUpdate {
+    Policy(u64),
+    Run(u64),
+    Resync,
+}
+
 /// MariaDB-backed action policy store.
 #[derive(Clone)]
 pub struct PolicyStore {
@@ -50,6 +58,7 @@ pub struct PolicyStore {
     native_submissions: Arc<tokio::sync::Mutex<BTreeMap<u64, policy_execution::NativeSubmissionJob>>>,
     pool_preflights: policy_execution::Preflights<policy_execution::PoolPreflight>,
     native_preflights: policy_execution::Preflights<policy_execution::NativePreflight>,
+    updates: tokio::sync::broadcast::Sender<PolicyUpdate>,
 }
 
 #[derive(Debug, serde::Serialize, sqlx::FromRow)]
@@ -126,7 +135,16 @@ impl PolicyStore {
             native_submissions: Arc::default(),
             pool_preflights: policy_execution::Preflights::default(),
             native_preflights: policy_execution::Preflights::default(),
+            updates: tokio::sync::broadcast::channel(128).0,
         }
+    }
+
+    pub fn subscribe_updates(&self) -> tokio::sync::broadcast::Receiver<PolicyUpdate> {
+        self.updates.subscribe()
+    }
+
+    pub fn notify_update(&self, update: PolicyUpdate) {
+        let _ = self.updates.send(update);
     }
 
     pub fn with_execution_runtime(mut self, runtime: policy::execution::Runtime) -> Self {
@@ -345,6 +363,7 @@ impl PolicyStore {
         };
         record_policy_revision(&mut tx, id, bindings).await?;
         tx.commit().await?;
+        self.notify_update(PolicyUpdate::Policy(id));
         Ok(SavedPolicy::new(id, revision))
     }
 
@@ -387,6 +406,7 @@ impl PolicyStore {
         )
         .await?;
         tx.commit().await?;
+        self.notify_update(PolicyUpdate::Policy(id));
         Ok(Some(SavedPolicy::new(id, revision + 1)))
     }
 
@@ -473,6 +493,7 @@ impl PolicyStore {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        self.notify_update(PolicyUpdate::Policy(id));
         Ok(())
     }
 

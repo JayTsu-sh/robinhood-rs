@@ -219,6 +219,7 @@ test('step 5, preview, and policy details omit governance bindings while keeping
   expect(savedSpec?.execution).not.toHaveProperty('profileRef');
 
   await expect(page.getByRole('tab', { name: '策略配置' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '刷新', exact: true })).toHaveCount(0);
   await expect(page.getByText('基本与目标')).toHaveCount(0);
   for (const label of ['起始目录', '排除子目录', '启动方式']) {
     await expect(page.getByText(label, { exact: true })).toHaveCount(1);
