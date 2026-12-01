@@ -22,6 +22,7 @@ export function useInventory<T>(
   const [refreshing, setRefreshing] = useState(false);
   const inFlight = useRef(true);
   const queued = useRef(false);
+  const appliedRefreshKey = useRef(refreshKey);
   const startRefresh = useCallback(() => {
     inFlight.current = true;
     setState((previous) => keepPrevious && previous.status === 'ready'
@@ -38,6 +39,16 @@ export function useInventory<T>(
     }
     startRefresh();
   }, [queueRefresh, startRefresh]);
+
+  useEffect(() => {
+    queued.current = false;
+  }, [load, reload]);
+
+  useEffect(() => {
+    if (appliedRefreshKey.current === refreshKey) return;
+    appliedRefreshKey.current = refreshKey;
+    refresh();
+  }, [refresh, refreshKey]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -64,7 +75,7 @@ export function useInventory<T>(
       }
     });
     return () => controller.abort();
-  }, [attempt, keepPrevious, load, reload, refreshKey, startRefresh]);
+  }, [attempt, keepPrevious, load, reload, startRefresh]);
 
   return { state, refresh, refreshing };
 }

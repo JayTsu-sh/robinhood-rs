@@ -2,7 +2,7 @@ use sqlx::{MySql, Pool};
 
 use crate::error::{Result, StoreError};
 
-const SCHEMA_VERSION: u32 = 4;
+const SCHEMA_VERSION: u32 = 5;
 
 const REQUIRED_TABLES: &[&str] = &[
     "changelog_cursor",
@@ -31,6 +31,16 @@ const REQUIRED_TABLES: &[&str] = &[
     "stripe_items",
 ];
 
+fn check_version(actual: u32) -> Result<()> {
+    if actual != SCHEMA_VERSION {
+        return Err(StoreError::SchemaVersion {
+            actual,
+            expected: SCHEMA_VERSION,
+        });
+    }
+    Ok(())
+}
+
 pub(crate) async fn validate(pool: &Pool<MySql>) -> Result<()> {
     let version = sqlx::query_scalar::<_, u32>("SELECT version FROM rbh_schema WHERE id = 1")
         .fetch_optional(pool)
@@ -43,12 +53,7 @@ pub(crate) async fn validate(pool: &Pool<MySql>) -> Result<()> {
         }
         Err(error) => return Err(error.into()),
     };
-    if actual != SCHEMA_VERSION {
-        return Err(StoreError::SchemaVersion {
-            actual,
-            expected: SCHEMA_VERSION,
-        });
-    }
+    check_version(actual)?;
 
     let tables = sqlx::query_scalar::<_, String>(
         "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND ENGINE = 'InnoDB'",
@@ -74,4 +79,24 @@ pub(crate) async fn validate(pool: &Pool<MySql>) -> Result<()> {
         return Err(StoreError::SchemaLockMissing("policy_worker_lock"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_previous_v4_schema_and_matches_schema_sql() {
+        assert!(matches!(
+            check_version(4),
+            Err(StoreError::SchemaVersion { actual: 4, expected: 5 })
+        ));
+        assert!(check_version(SCHEMA_VERSION).is_ok());
+        assert!(
+            include_str!("../schema.sql").contains(&format!(
+                "INSERT INTO rbh_schema (id, version) VALUES (1, {SCHEMA_VERSION});"
+            )),
+            "schema.sql must record SCHEMA_VERSION"
+        );
+    }
 }

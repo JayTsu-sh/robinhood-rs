@@ -6,7 +6,6 @@ export function usePolicyEvents(onUpdate: () => void, policyId?: string, enabled
     let source: EventSource;
     let batchTimer: number | undefined;
     let reconnectTimer: number | undefined;
-    let opened = false;
 
     function schedule() {
       if (batchTimer !== undefined) return;
@@ -19,10 +18,7 @@ export function usePolicyEvents(onUpdate: () => void, policyId?: string, enabled
     function connect() {
       const connection = new EventSource('/api/policies/events');
       source = connection;
-      connection.addEventListener('open', () => {
-        if (opened) schedule();
-        opened = true;
-      });
+      connection.addEventListener('open', () => schedule());
       connection.addEventListener('resync', () => schedule());
       connection.addEventListener('policy', ({ data }: MessageEvent<string>) => {
         if (policyId === undefined || policyId === data) schedule();

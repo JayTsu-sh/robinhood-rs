@@ -18,7 +18,7 @@ import { usePolicyEvents } from '@/services/usePolicyEvents';
 
 function PolicyRunStatistics({ id, refreshKey }: { id: string; refreshKey: number }) {
   const load = useCallback((signal: AbortSignal) => getRunStatistics(signal, id), [id]);
-  const { state } = useInventory(load, load, { keepPrevious: true, refreshKey });
+  const { state } = useInventory(load, load, { keepPrevious: true, queueRefresh: true, refreshKey });
   const stats = state.status === 'ready' ? state.data : undefined;
   return <InventoryStatistics items={[
     ['历史执行', stats?.total ?? '—'],
@@ -106,6 +106,11 @@ function Details({ row, historical, refresh, refreshKey }: {
                   { key: 'description', label: '描述', children: metadata.description || '—' },
                   { key: 'filesystem', label: '文件系统', children: <Link to={filesystemDetailsPath(spec.target.filesystem)}>{spec.target.filesystem}</Link> },
                   { key: 'pools', label: '源池 → 目标池', children: pair && `${pair.sourcePool} → ${pair.targetPool}` },
+                  ...(!decoded ? [
+                    { key: 'root', label: '起始目录', children: spec.target.directoryScope?.root ?? '未限定目录' },
+                    { key: 'excluded', label: '排除子目录', children: spec.target.directoryScope?.excludedSubtrees?.join('、') || '无' },
+                    { key: 'interval', label: '启动方式', children: spec.trigger.type === 'manual' ? '仅手动触发' : spec.trigger.interval ?? '—' },
+                  ] : []),
                   ...(!historical ? [{
                     key: 'next', label: '下次调度', children: executionTime(row.nextRun),
                   }] : []),

@@ -239,6 +239,62 @@ test('step 5, preview, and policy details omit governance bindings while keeping
   expect(governanceRequests).toEqual([]);
 });
 
+test('non-editable policy overview preserves directory scope and trigger fallback', async ({ page }) => {
+  const nonEditableDefinition = {
+    apiVersion: 'hsm.storage.io/v1alpha3',
+    kind: 'Policy',
+    metadata: { name: 'custom-readonly', description: '超出向导范围' },
+    spec: {
+      enabled: false,
+      target: {
+        filesystem: 'lab-a',
+        objectType: 'file',
+        directoryScope: { root: '/projects/archive', excludedSubtrees: ['/projects/archive/tmp'] },
+      },
+      trigger: { type: 'periodic', interval: '2h' },
+      objective: { type: 'exhaust' },
+      rules: {
+        entries: [{
+          name: 'native-archive',
+          decision: 'execute',
+          match: { field: 'object.size', op: 'gte', value: 1024 },
+          action: { type: 'lustre.hsm.archive', params: { archiveId: 1 } },
+        }],
+      },
+      execution: { activation: { mode: 'preview' } },
+    },
+  };
+  await page.route(/\/api\/policies\/99(?:\?|$)/, (route) => route.fulfill({
+    json: {
+      id: 99,
+      revision: 1,
+      idExact: '99',
+      revisionExact: '1',
+      definition: nonEditableDefinition,
+      resourceBindings: [],
+    },
+  }));
+  await page.route('**/api/policies/99/revisions/1/definition', (route) => route.fulfill({
+    contentType: 'application/json',
+    body: JSON.stringify(nonEditableDefinition),
+  }));
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, (route) => route.fulfill({
+    json: {
+      total: 0, queued: 0, running: 0, paused: 0, ended: 0, exceptionRuns: 0,
+      completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
+    },
+  }));
+
+  await page.goto('/console/#/policies/99');
+  await expect(page.getByText(/此策略超出向导的可编辑范围/)).toBeVisible();
+  await expect(page.getByText('起始目录', { exact: true })).toBeVisible();
+  await expect(page.getByText('/projects/archive', { exact: true })).toBeVisible();
+  await expect(page.getByText('排除子目录', { exact: true })).toBeVisible();
+  await expect(page.getByText('/projects/archive/tmp', { exact: true })).toBeVisible();
+  await expect(page.getByText('启动方式', { exact: true })).toBeVisible();
+  await expect(page.getByText('2h', { exact: true })).toBeVisible();
+});
+
 test('the compiled wizard previews and saves a real disabled revision, with exact read-only export and edit conflicts', { tag: '@daemon' }, async ({ page, request, baseURL }) => {
   const token = process.env.RBH_CONSOLE_WIZARD_TEST_TOKEN;
   const filesystem = process.env.RBH_CONSOLE_WIZARD_TEST_FS;
@@ -365,6 +421,9 @@ test('the compiled wizard previews and saves a real disabled revision, with exac
   // This navigation deliberately leaves the reloaded, unmodified editor.
   await page.goto(`/console/#/policies/${readOnly.id}/revisions/1`);
   await expect(page.getByText(/此策略超出向导的可编辑范围/)).toBeVisible();
+  await expect(page.getByText('起始目录', { exact: true })).toBeVisible();
+  await expect(page.getByText('排除子目录', { exact: true })).toBeVisible();
+  await expect(page.getByText('启动方式', { exact: true })).toBeVisible();
   await expect(page.locator('pre')).toContainText('9007199254740993');
   const downloadEvent = page.waitForEvent('download');
   await page.getByRole('button', { name: '导出策略 JSON' }).click();

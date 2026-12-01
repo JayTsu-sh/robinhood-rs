@@ -191,9 +191,14 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await expect(page.getByText('没有符合筛选条件的策略')).toBeVisible();
   await page.getByRole('button', { name: '重置筛选' }).click();
   await expect(page.getByRole('button', { name: '刷新', exact: true })).toHaveCount(0);
+  // A transition committed between the initial REST snapshot and the initial SSE open
+  // must be picked up when the EventSource opens.
   revision = 8;
-  await sendPolicyEvent('policy', '42');
+  await sendPolicyEvent('open');
   await expect(row).toContainText('8');
+  revision = 9;
+  await sendPolicyEvent('policy', '42');
+  await expect(row).toContainText('9');
   status = 503;
   await sendPolicyEvent('policy', '42');
   await expect(page.getByRole('alert')).toContainText('数据库不可用');
@@ -204,7 +209,7 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await page.route('**/api/policies/42', (route) => {
     const request = route.request();
     expect(request.method()).toBe('DELETE');
-    expect(request.headers()['if-match']).toBe('"8"');
+    expect(request.headers()['if-match']).toBe('"9"');
     if (!request.headers().authorization) return route.fulfill({ status: 401, json: { error: '需要令牌' } });
     expect(request.headers().authorization).toBe('Bearer test-writer');
     if (pendingOperation) return route.fulfill({ status: 409, json: { activeRunIdExact: '501' } });
@@ -360,4 +365,96 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   await row.getByRole('button', { name: '文件系统异常' }).click();
   await expect(page.getByRole('tooltip').getByText('采集任务失败', { exact: true })).toBeVisible();
   await expect(metrics.locator('.lustre-metric-value')).toHaveText(['0 个集群', '1 个集群', '1 个文件系统']);
+});
+
+test('policy overview statistics and run history coalesce repeated SSE notifications without starving delayed requests', async ({ page }) => {
+  const sendPolicyEvent = await controlPolicyEvents(page);
+  let totalRuns = 1;
+  let latestRunId = 101;
+  let summaryRequests = 0;
+  let historyRequests = 0;
+  const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  const definition = {
+    apiVersion: 'hsm.storage.io/v1alpha3',
+    kind: 'Policy',
+    metadata: { name: 'sse-coalesce', description: '高并发刷新测试' },
+    spec: {
+      enabled: true,
+      target: { filesystem: 'lab-a', objectType: 'file', directoryScope: { root: '/data', excludedSubtrees: ['/data/tmp'] } },
+      trigger: { type: 'periodic', interval: '1m' },
+      objective: { type: 'exhaust' },
+      rules: {
+        defaults: { action: { type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold' } } },
+        entries: [{ name: 'rule-1', decision: 'execute', match: { field: 'object.size', op: 'gte', value: 1024 } }],
+      },
+      execution: { activation: { mode: 'preview' }, budget: { run: { maxOperations: 10, maxSubmitAttempts: 10 } } },
+    },
+  };
+
+  await page.route(/\/api\/policies\/42(?:\?|$)/, (route) => route.fulfill({
+    json: {
+      id: 42,
+      revision: 1,
+      idExact: '42',
+      revisionExact: '1',
+      definition,
+      resourceBindings: [],
+      latestRun: { id: String(latestRunId), revision: '1', state: 'previewed', startedAt: '2026-12-01T08:00:00Z' },
+    },
+  }));
+  await page.route('**/api/policies/42/revisions/1/definition', (route) => route.fulfill({
+    contentType: 'application/json',
+    body: JSON.stringify(definition),
+  }));
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, async (route) => {
+    summaryRequests += 1;
+    await delay(250);
+    return route.fulfill({
+      json: {
+        total: totalRuns, queued: 0, running: 0, paused: 0, ended: totalRuns, exceptionRuns: 0,
+        completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
+      },
+    });
+  });
+  await page.route(/\/api\/runs(?:\?|$)/, async (route) => {
+    historyRequests += 1;
+    await delay(250);
+    return route.fulfill({
+      json: {
+        items: [{
+          idExact: String(latestRunId), policyIdExact: '42', revisionExact: '1', policyName: 'sse-coalesce',
+          state: 'previewed', reason: null, candidateCount: 0, estimatedBytesExact: '0', triggerSource: 'scheduled',
+          createdAt: '2026-12-01T08:00:00Z', startedAt: '2026-12-01T08:00:00Z', finishedAt: '2026-12-01T08:00:01Z',
+          activationMode: 'preview', policyMode: 'continuous',
+        }],
+        nextCursor: null,
+      },
+    });
+  });
+
+  await page.goto('/console/#/policies/42');
+  await expect(page.getByRole('heading', { name: 'sse-coalesce', exact: true })).toBeVisible();
+  await expect(page.getByText('历史执行')).toBeVisible();
+
+  // Fire repeated run notifications faster than the 250ms API latency; in-flight requests must complete and converge.
+  for (let i = 2; i <= 5; i += 1) {
+    totalRuns = i;
+    latestRunId = 100 + i;
+    await sendPolicyEvent('run', '42');
+    await delay(80);
+  }
+  await expect(page.locator('.ant-statistic-content-value').first()).toHaveText('5', { timeout: 5_000 });
+  expect(summaryRequests).toBeLessThanOrEqual(4);
+
+  await page.getByRole('tab', { name: '执行历史' }).click();
+  await expect(page.getByRole('link', { name: '#105' })).toBeVisible({ timeout: 5_000 });
+  for (let i = 6; i <= 8; i += 1) {
+    totalRuns = i;
+    latestRunId = 100 + i;
+    await sendPolicyEvent('run', '42');
+    await delay(80);
+  }
+  await expect(page.getByRole('link', { name: '#108' })).toBeVisible({ timeout: 5_000 });
+  expect(historyRequests).toBeLessThanOrEqual(4);
 });

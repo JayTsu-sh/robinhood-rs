@@ -15,7 +15,12 @@ export default function CursorResults<T>({
   const [cursors, setCursors] = useState<string[]>([]);
   const cursor = cursors.at(-1);
   const read = useCallback((signal: AbortSignal) => load(cursor, signal), [cursor, load]);
-  const { state, refresh } = useInventory(read, read, { refreshKey });
+  const coalesced = refreshKey !== undefined;
+  const { state, refresh } = useInventory(read, read, {
+    keepPrevious: coalesced,
+    queueRefresh: coalesced,
+    refreshKey,
+  });
   const next = state.status === 'ready' ? state.data.nextCursor : null;
   const loading = state.status === 'loading';
 

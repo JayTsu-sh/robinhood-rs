@@ -21,6 +21,8 @@ async function installMockEventSource(page: Page) {
           reconnecting.add(this.url);
           this.close();
           this.dispatchEvent(new Event('error'));
+        } else if (type === 'open') {
+          this.dispatchEvent(new Event('open'));
         } else {
           this.dispatchEvent(new MessageEvent(type, { data }));
         }
@@ -55,7 +57,7 @@ export async function controlResourceEvents(page: Page) {
 
 export async function controlPolicyEvents(page: Page) {
   await installMockEventSource(page);
-  return (type: 'policy' | 'run' | 'disconnect' | 'resync', data = '') => page.evaluate((detail) => {
+  return (type: 'open' | 'policy' | 'run' | 'disconnect' | 'resync', data = '') => page.evaluate((detail) => {
     window.dispatchEvent(new CustomEvent('test-policy-event', { detail }));
   }, { type, data });
 }
