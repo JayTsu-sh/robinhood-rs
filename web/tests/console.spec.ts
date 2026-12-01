@@ -178,10 +178,14 @@ test('policies show saved values and distinguish empty, filtered, and failed req
     }),
   );
   await page.goto('/console/#/policies');
-  // 任务 34：分层卡与当前修订列删除，操作列保持末列。
+  // 任务 38：操作列前移到名称列右侧第二列，与名称列一起 fixed left 冻结。
   await expect(page.getByRole('columnheader')).toHaveText([
-    '策略名称', '策略 ID', '文件系统', '源池 → 目标池', '启用状态', '当前或最近运行', '操作',
+    '策略名称', '操作', '策略 ID', '文件系统', '源池 → 目标池', '启用状态', '当前或最近运行',
   ]);
+  const policyFixedHeaders = page.locator('.ant-table-thead .ant-table-cell-fix-left');
+  await expect(policyFixedHeaders).toHaveCount(2);
+  await expect(policyFixedHeaders.nth(0)).toHaveText('策略名称');
+  await expect(policyFixedHeaders.nth(1)).toHaveText('操作');
   await expect(page.getByRole('combobox', { name: '全部状态' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '重置筛选' })).toHaveCount(0);
   const header = page.locator('.ant-page-header');
@@ -258,8 +262,22 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await expect(policyTitleLine.locator('.rbh-drawer-detail-title')).toHaveText('按访问时间降温');
   await expect(policyTitleLine.locator('.rbh-drawer-detail-status')).toContainText('已停用');
   await expect(policyHeader.locator('.rbh-drawer-detail-subtitle')).toHaveText('策略 #42 · 修订 7');
-  await expect(policyDetail.locator('.rbh-policy-detail-banner').locator('.ant-tag')).toHaveCount(0);
-  await expect(policyDetail.locator('.rbh-policy-detail-banner').getByText('修订 7', { exact: true })).toHaveCount(0);
+  // 任务 38：详情头部只有关闭按钮，没有任何操作按钮或链接；顶部 banner 区块已删除。
+  await expect(policyHeader.getByRole('button')).toHaveCount(1);
+  await expect(policyHeader.getByRole('button', { name: '关闭抽屉' })).toBeVisible();
+  await expect(policyHeader.getByRole('link')).toHaveCount(0);
+  await expect(policyDetail.locator('.rbh-policy-detail-banner')).toHaveCount(0);
+  await expect(policyDetail.locator('.rbh-drawer-detail-actions').getByRole('button')).toHaveCount(1);
+  // 编辑/修订/运行/导出都在「策略概览」内容顶部：几何上位于页签栏之下。
+  const policyActions = policyDetail.locator('.rbh-policy-detail-actions');
+  await expect(policyActions.getByRole('button', { name: '导出策略 JSON' })).toBeVisible();
+  const [actionsBox, tabsBox] = await Promise.all([
+    policyActions.boundingBox(),
+    policyDetail.getByRole('tablist').boundingBox(),
+  ]);
+  expect(actionsBox).not.toBeNull();
+  expect(tabsBox).not.toBeNull();
+  expect(actionsBox!.y).toBeGreaterThan(tabsBox!.y);
   await policyDetail.getByRole('button', { name: '关闭抽屉' }).click();
   await expect(policyDetail).toHaveCount(0);
   await expect(row).toBeVisible();
@@ -466,6 +484,11 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
     '文件系统', '操作', '集群名称', '挂载路径', '挂载状态', '健康状态',
     '容量使用', '存储池数',
   ]);
+  // 任务 38：名称（文件系统）与操作两列一起冻结在左侧。
+  const resourceFixedHeaders = page.locator('.ant-table-thead .ant-table-cell-fix-left');
+  await expect(resourceFixedHeaders).toHaveCount(2);
+  await expect(resourceFixedHeaders.nth(0)).toHaveText('文件系统');
+  await expect(resourceFixedHeaders.nth(1)).toHaveText('操作');
   const metrics = page.locator('.lustre-metrics');
   // 集群统计暂隐藏（showClusterStats=false）：只渲染文件系统归属一项。
   await expect(metrics.locator('.lustre-metric-label')).toHaveText(['未归属文件系统']);

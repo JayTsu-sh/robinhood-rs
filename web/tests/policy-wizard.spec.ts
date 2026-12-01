@@ -313,6 +313,8 @@ test('the compiled wizard previews and saves a real disabled revision, with exac
   await page.reload();
   await page.getByRole('tab', { name: '策略配置' }).click();
   await expect(page.locator('pre')).toContainText('迁移候选');
+  // 任务 38：编辑入口在「策略概览」内容里（头部不放操作），先切回概览。
+  await page.getByRole('tab', { name: '策略概览' }).click();
   await page.getByRole('link', { name: '编辑策略' }).click();
   await page.getByLabel('描述').fill('浏览器尚未保存的修改');
   for (let i = 0; i < 5; i += 1) await next();

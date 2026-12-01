@@ -1,7 +1,7 @@
 import { PlayCircleOutlined, RedoOutlined } from '@ant-design/icons';
 import { Link, useSearchParams } from '@umijs/max';
 import { Alert, Button, Card, Checkbox, Descriptions, Flex, Spin, Tooltip } from 'antd';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ExecutionStatus, executionElapsed, executionMode, executionTime, executionTrigger, isActiveRun, logicalBytes,
   operationStateOptions,
@@ -17,10 +17,12 @@ import { policyDetailsPath } from '@/services/policies';
 import { useInventory } from '@/services/useInventory';
 import '@/pages/run-details.css';
 
-function RunOverview({ run, refreshKey }: { run: RunDetail; refreshKey: number }) {
+function RunOverview({ run, refreshKey, controls }: { run: RunDetail; refreshKey: number; controls?: ReactNode }) {
   const mode = run.policyMode === 'one_shot' ? '一次性' : run.policyMode === 'continuous' ? '持续运行' : run.policyMode;
   return (
     <Flex gap={12} vertical>
+      {/* 任务 38：暂停/恢复/取消执行属于运行操作，放在「执行总览」内容顶部，头部只留关闭。 */}
+      {controls}
       <Card className="rbh-card" title="运行信息">
         <Descriptions column={{ xs: 1, md: 2 }} items={[
           { key: 'reason', label: '调度原因', children: <span className="console-mono">{run.reason ?? '—'}</span> },
@@ -138,12 +140,12 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
                 </Link>
                 <Link to={runHistoryPath(run.policyIdExact)}>该策略的执行记录</Link>
               </>}
+              {/* 自动刷新与刷新是跨页签工具，留在摘要行；暂停/恢复/取消随「执行总览」页签展示。 */}
               {updating && <Checkbox checked={autoRefresh} onChange={(event) => setAutoRefresh(event.target.checked)}>自动刷新</Checkbox>}
               <Tooltip title="刷新运行">
                 <Button type="text" aria-label="刷新运行" icon={<RedoOutlined aria-hidden />}
                   loading={refreshing} onClick={refreshRun} />
               </Tooltip>
-              {run && <RunControls run={run} refresh={refreshRun} />}
             </div>
             {run?.hasPendingOperations && <Alert type="warning" showIcon message="仍有文件操作待核对"
               description="刷新可读取后端最新的核对结果。" />}
@@ -152,7 +154,10 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
       )}
       tabs={[
         { key: 'overview', label: '执行总览', children: run
-          ? <div className="rbh-details rbh-run-details"><RunOverview run={run} refreshKey={refreshKey} /></div> : fallback },
+          ? <div className="rbh-details rbh-run-details">
+            <RunOverview run={run} refreshKey={refreshKey}
+              controls={isActiveRun(run.state) ? <RunControls run={run} refresh={refreshRun} /> : undefined} />
+          </div> : fallback },
         { key: 'operations', label: '逐文件明细', children: run
           ? <div className="rbh-details rbh-run-details"><RunOperations id={id} refreshKey={refreshKey} /></div> : fallback },
         { key: 'exceptions', label: '异常明细', children: run

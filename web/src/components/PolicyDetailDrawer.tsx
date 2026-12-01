@@ -1,7 +1,7 @@
 import { PartitionOutlined } from '@ant-design/icons';
 import { Link, useSearchParams } from '@umijs/max';
 import { Alert, Button, Card, Descriptions, Flex, Spin, Tag } from 'antd';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { executionTime, LatestRunLink, logicalBytes } from '@/components/ExecutionStatus';
 import InventoryStatistics from '@/components/InventoryStatistics';
 import { PolicyBindings, PolicyConfiguration } from '@/components/PolicyConfiguration';
@@ -29,13 +29,15 @@ function PolicyRunStatistics({ id }: { id: string }) {
 }
 
 /** 概览页签：统计条 + 策略信息（字段与整页详情保持一一对应）。 */
-function Overview({ row, historical, onOpenHistory }: {
-  row: PolicyRevision; historical: boolean; onOpenHistory: () => void;
+function Overview({ row, historical, actions, onOpenHistory }: {
+  row: PolicyRevision; historical: boolean; actions?: ReactNode; onOpenHistory: () => void;
 }) {
   const { metadata, spec } = row.definition;
   const pair = policyPoolPair(row.definition);
   return (
     <Flex vertical gap={16}>
+      {/* 任务 38：详情头部不放操作；编辑/修订/运行/导出集中在「策略概览」内容顶部。 */}
+      {actions}
       {!historical && <PolicyRunStatistics id={row.idExact} />}
       <Card className="rbh-card" title="策略信息">
         <Descriptions column={{ xs: 1, md: 2 }} items={[
@@ -135,36 +137,29 @@ export default function PolicyDetailDrawer({ id, revision, onClose }: Props) {
       action={<Button onClick={refresh}>重试</Button>} />
     : <div className="console-loading" role="status"><Spin /> <span>正在读取</span></div>;
 
-  const banner = row && (
-    <div className="rbh-details rbh-policy-detail-banner">
-      <Card className="rbh-card">
-        <Flex vertical gap={8}>
-          {/* 「修订 N」与启用状态不再重复：修订号在副标题里，状态标签在标题行。 */}
-          {(historical || (!historical && !decoded && readPolicyDraft(row.idExact))) && (
-            <div className="rbh-detail-meta">
-              {historical && <Link to={`${policyDetailsPath(row.idExact)}${listQuery}`}>查看当前修订</Link>}
-              {!historical && !decoded && readPolicyDraft(row.idExact) && (
-                <Link to={`${policyEditPath(row.idExact)}${listQuery}`}>查看本地草稿</Link>
-              )}
-            </div>
-          )}
-          <Flex gap={12} align="center" wrap className="rbh-policy-detail-actions">
-            {!historical && decoded && <Link to={`${policyEditPath(row.idExact)}${listQuery}`}>编辑策略</Link>}
-            {previous > 0n && (
-              <Link to={`${policyDetailsPath(row.idExact, previous.toString())}${listQuery}`}>查看上一修订</Link>
-            )}
-            {!historical && pair && (
-              <PolicyExecutionActions id={row.idExact} revision={row.revisionExact}
-                name={row.definition.metadata.name} enabled={row.definition.spec.enabled !== false}
-                showToggle latestRun={row.latestRun} onRefresh={refresh} />
-            )}
-            <Button loading={downloading} onClick={exportDefinition}>导出策略 JSON</Button>
-          </Flex>
-          {exportError && <Alert showIcon type="error" message="导出失败" description={exportError} />}
-          {!decoded && <Alert showIcon type="info" message="此策略超出向导的可编辑范围，可查看和导出完整定义。" />}
-        </Flex>
-      </Card>
-    </div>
+  // 任务 38：详情头部只保留标题/状态/副标题/关闭按钮，不放任何操作；
+  // 编辑、修订切换、执行操作与导出统一放在「策略概览」页签内容顶部（页签栏之下）。
+  const actions = row && (
+    <Flex vertical gap={8} className="rbh-policy-detail-actions">
+      <Flex gap={12} align="center" wrap>
+        {historical && <Link to={`${policyDetailsPath(row.idExact)}${listQuery}`}>查看当前修订</Link>}
+        {!historical && !decoded && readPolicyDraft(row.idExact) && (
+          <Link to={`${policyEditPath(row.idExact)}${listQuery}`}>查看本地草稿</Link>
+        )}
+        {!historical && decoded && <Link to={`${policyEditPath(row.idExact)}${listQuery}`}>编辑策略</Link>}
+        {previous > 0n && (
+          <Link to={`${policyDetailsPath(row.idExact, previous.toString())}${listQuery}`}>查看上一修订</Link>
+        )}
+        {!historical && pair && (
+          <PolicyExecutionActions id={row.idExact} revision={row.revisionExact}
+            name={row.definition.metadata.name} enabled={row.definition.spec.enabled !== false}
+            showToggle latestRun={row.latestRun} onRefresh={refresh} />
+        )}
+        <Button loading={downloading} onClick={exportDefinition}>导出策略 JSON</Button>
+      </Flex>
+      {exportError && <Alert showIcon type="error" message="导出失败" description={exportError} />}
+      {!decoded && <Alert showIcon type="info" message="此策略超出向导的可编辑范围，可查看和导出完整定义。" />}
+    </Flex>
   );
 
   return (
@@ -183,10 +178,9 @@ export default function PolicyDetailDrawer({ id, revision, onClose }: Props) {
       activeKey={tab}
       onTabChange={openTab}
       destroyInactiveTabs
-      banner={banner || undefined}
       tabs={[
         { key: 'overview', label: '策略概览', children: row
-          ? <div className="rbh-details"><Overview row={row} historical={historical}
+          ? <div className="rbh-details"><Overview row={row} historical={historical} actions={actions}
             onOpenHistory={() => openTab('history')} /></div> : fallback },
         { key: 'history', label: '执行历史', children: row
           ? <div className="rbh-details"><Flex vertical gap={16}>

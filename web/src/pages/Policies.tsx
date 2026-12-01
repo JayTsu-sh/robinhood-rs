@@ -45,6 +45,7 @@ function policyColumns(status: StatusFilter, filesystemScoped: boolean): ProColu
       title: '策略名称',
       dataIndex: 'name',
       width: 220,
+      fixed: 'left',
       render: (_, row) => <PolicyLink id={row.id} name={row.name} />,
     },
     { title: '策略 ID', dataIndex: 'id', width: 105 },
@@ -162,9 +163,11 @@ export default function Policies() {
 
   // 操作列：编辑、立即运行（或查看当前运行）内联，运行记录收进「更多」下拉。
   // 「立即运行」保持 Button 语义与禁用条件，触发 PolicyExecutionActions 的确认弹窗。
+  // 任务 38：操作列前移到名称列右侧（第二列），并与名称列一起 fixed left 冻结。
   const actions: ProColumns<TieringPolicy> = {
     title: '操作',
     width: 175,
+    fixed: 'left',
     render: (_, row) => {
       const active = row.latestRun?.revision === row.revision && isActiveRun(row.latestRun?.state);
       return (
@@ -208,6 +211,9 @@ export default function Policies() {
   const statusLabel = requestedStatus ? enabledLabels[requestedStatus] : undefined;
   const statusFilter: StatusFilter = requestedStatus === 'enabled' || requestedStatus === 'disabled' ||
     requestedStatus === 'draft' ? requestedStatus : 'all';
+
+  // 任务 38：列顺序改为 [名称, 操作, ...其余]，两列都冻结在左侧，横向滚动时保持可见。
+  const policyTableColumns = policyColumns(statusFilter, Boolean(filesystem));
 
   function dropParam(key: string) {
     const next = new URLSearchParams(params);
@@ -333,7 +339,7 @@ export default function Policies() {
         {/* 页面专属 class：窄屏工具栏规则收窄到本页表卡，不外溢到共享表卡。 */}
         <div className="rbh-table-panel rbh-policies-panel">
           <ProTable
-            columns={[...policyColumns(statusFilter, Boolean(filesystem)), actions]}
+            columns={[policyTableColumns[0], actions, ...policyTableColumns.slice(1)]}
             dataSource={rows}
             rowKey="id"
             search={false}

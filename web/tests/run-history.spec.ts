@@ -140,6 +140,10 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await expect(detailHeader.getByRole('heading', { name: `运行 #${run.idExact}`, exact: true })).toHaveCount(1);
   await expect(detailHeader.locator('.rbh-drawer-detail-title')).toHaveText(`运行 #${run.idExact}`);
   await expect(detailHeader.locator('.rbh-drawer-detail-subtitle')).toHaveText('执行时的策略');
+  // 任务 38：详情头部只有关闭按钮，没有任何操作按钮或链接；运行控制在「执行总览」内容里。
+  await expect(detailHeader.getByRole('button')).toHaveCount(1);
+  await expect(detailHeader.getByRole('button', { name: '关闭抽屉' })).toBeVisible();
+  await expect(detailHeader.getByRole('link')).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`#/runs/${run.idExact}\\?policyName=`));
   // 列表与详情路由复用同一实例：打开详情不重取列表。
   await expectSettledCount(() => listQueries, listReadsBeforeOpen);
@@ -150,6 +154,15 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await expect(detail.getByText('9,007,199,254,740,993 B')).toBeVisible();
   await detail.getByRole('tab', { name: '逐文件明细' }).click();
   await expect(page).toHaveURL(new RegExp(`#/runs/${run.idExact}\\?policyName=.*tab=operations`));
+  // 任务 38：逐文件明细表操作列前移到第二列，与 FID 列一起冻结。
+  const operationTable = detail.locator('.console-table .ant-table');
+  await expect(operationTable.getByRole('columnheader')).toHaveText([
+    'FID / 文件系统', '操作', '动作', '操作状态', '派发时路径', '原因', '文件逻辑大小',
+  ]);
+  const operationFixedHeaders = operationTable.locator('.ant-table-thead .ant-table-cell-fix-left');
+  await expect(operationFixedHeaders).toHaveCount(2);
+  await expect(operationFixedHeaders.nth(0)).toContainText('FID / 文件系统');
+  await expect(operationFixedHeaders.nth(1)).toHaveText('操作');
   await detail.getByLabel('文件 FID').fill(file.fid);
   await detail.getByRole('button', { name: '查询', exact: true }).click();
   await expect(detail.getByRole('row').filter({ hasText: file.fid })).toContainText('结果未知');

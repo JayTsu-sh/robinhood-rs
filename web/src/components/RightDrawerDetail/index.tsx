@@ -21,8 +21,6 @@ export type RightDrawerDetailProps = {
   subTitle?: ReactNode;
   /** 标题行右侧的状态标签（如「已启用/已停用」），与标题同一水平线垂直居中。 */
   status?: ReactNode;
-  /** 标题行右侧、关闭按钮之前的操作区。 */
-  extra?: ReactNode;
   /** 标题与页签之间的通栏区域（读取失败提示、详情摘要等）。 */
   banner?: ReactNode;
   tabs: RightDrawerDetailTab[];
@@ -78,10 +76,11 @@ export function targetsCurrentHash(nodes: EventTarget[]): boolean {
  * 与原实现的差异：
  * - 去掉 intl、权限与 less 依赖，标题/页签文案由调用方直接传入；
  * - `mask={false}` 时 `maskClosable` 不生效，因此显式监听文档点击实现「点击抽屉外关闭」；
- * - 宽度可配（默认 1100，最多 92vw）。
+ * - 宽度可配（默认 1100，最多 92vw）；
+ * - 头部只承载标题/状态/副标题与关闭按钮，操作入口由调用方放进页签内容。
  */
 export default function RightDrawerDetail({
-  open, onClose, title, icon, subTitle, status, extra, banner, tabs, activeKey, onTabChange,
+  open, onClose, title, icon, subTitle, status, banner, tabs, activeKey, onTabChange,
   width = 1100, destroyInactiveTabs = false, drawerProps,
 }: RightDrawerDetailProps) {
   const titleId = useId();
@@ -156,8 +155,8 @@ export default function RightDrawerDetail({
             </div>
             {subTitle && <Typography.Text type="secondary" className="rbh-drawer-detail-subtitle">{subTitle}</Typography.Text>}
           </div>
+          {/* 头部只有关闭按钮：详情自己的操作入口放在页签内容里，不放标题行。 */}
           <Flex gap={8} align="center" wrap justify="flex-end" className="rbh-drawer-detail-actions">
-            {extra}
             <Button type="text" aria-label="关闭抽屉" icon={<CloseOutlined aria-hidden />} onClick={onClose} />
           </Flex>
         </div>
