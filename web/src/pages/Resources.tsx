@@ -284,17 +284,11 @@ export default function Resources() {
   const clusterNames = [...new Set(management?.resources.flatMap(({ cluster }) => cluster ? [cluster.name] : []))]
     .sort((a, b) => a.localeCompare(b, 'zh-CN'));
   // 计数只显示裸数值；单位由下方标签表达，避免「1 个集群」这类重复后缀。
-  const clusterStats = [
+  const metrics = [
     { label: '正常集群', value: healthCounts.normal, color: 'green', filter: 'normal' as const },
     { label: '异常集群', value: healthCounts.abnormal, color: 'amber', filter: 'abnormal' as const },
-  ];
-  const filesystemStats = [
     { label: '未归属文件系统', value: unassigned, color: 'blue', filter: 'unassigned' as const },
   ];
-  // 集群统计暂隐藏，待集群列表需求确认后恢复；定义与数据保留，便于后续集群列表复用。
-  const showClusterStats = false;
-  type Metric = (typeof clusterStats)[number] | (typeof filesystemStats)[number];
-  const metrics: Metric[] = showClusterStats ? [...clusterStats, ...filesystemStats] : filesystemStats;
 
   function refreshResources() {
     refresh();
@@ -326,7 +320,7 @@ export default function Resources() {
   return (
     <div className="lustre-resources">
       <InventoryPage
-        title="Lustre 文件系统"
+        title="Lustre 集群"
         status={status}
         error={state.status === 'error' ? state.message : undefined}
         refreshError={state.status === 'ready' ? state.refreshError : undefined}
@@ -364,6 +358,7 @@ export default function Resources() {
             );
           })}
         </div>
+        <h2 className="lustre-table-title">Lustre 文件系统</h2>
         <div className="rbh-table-panel">
           <ProTable
             columns={resourceColumns(now, healthFilter, refreshResources, selectRemoval)}
@@ -373,7 +368,7 @@ export default function Resources() {
             options={false}
             headerTitle={management?.canCreateMount || healthFilter ? (
               <Flex align="center" gap={12} wrap className="lustre-table-heading">
-                {/* LISA 列表：表格上方不放小节标题，工具栏左组只保留创建入口与筛选清除。 */}
+                {/* 小节标题在统计条下方、表格面板之上；工具栏左组只保留创建入口与筛选清除。 */}
                 {management?.canCreateMount && (
                   <ResourceManagement key="add" clusterNames={clusterNames}
                     onRefresh={refreshResources} presentation="drawer" />
