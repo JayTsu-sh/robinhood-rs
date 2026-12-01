@@ -783,7 +783,7 @@ impl PolicyStore {
                 .await;
         }
         // A stale batch without submissions must not consume a one-shot that
-        // was rescheduled when its bound safety revision changed.
+        // was rescheduled when its policy revision changed.
         let mut tx = self.pool.begin().await?;
         let (state, reason) = if !current_revision(&mut tx, run).await? {
             ("cancelled", Some("policy_revision_inactive"))
