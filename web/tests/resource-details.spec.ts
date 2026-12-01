@@ -244,7 +244,6 @@ test('updates the open resource on notification and follows an associated policy
   let removed = false;
   let detailRequests = 0;
   let listRequests = 0;
-  let tier = 'hot';
   const longPool = 'pool-' + 'very-long-name-'.repeat(10) + 'end';
   const longFailure = 'OST 查询失败：' + 'abc'.repeat(80) + 'end';
   const resource = (): FilesystemResource => ({
@@ -292,15 +291,9 @@ test('updates the open resource on notification and follows an associated policy
   await page.route('**/api/filesystems/management', (route) => route.fulfill({ json: {
     canCreateMount: false, availableMounts: [], resources: [{
       id: 'lab-a', name: 'lab-a', path: '/mnt/lab', source: '10.1.2.3@tcp:/lustre', owner: 'deployment',
-      options: [], autoMount: false, desiredMounted: false, mounted: true, tiers: { hot: tier },
+      options: [], autoMount: false, desiredMounted: false, mounted: true, tiers: { hot: 'hot' },
     }],
   } }));
-  await page.route('**/api/filesystems/management/lab-a', (route) => {
-    expect(route.request().method()).toBe('POST');
-    expect(route.request().postDataJSON()).toEqual({ action: 'set_tier', pool: 'hot', tier: 'warm' });
-    tier = 'warm';
-    return route.fulfill({ status: 204 });
-  });
   await page.route('**/api/filesystems', (route) => {
     listRequests += 1;
     return route.fulfill({ json: [resource(), {
@@ -432,17 +425,9 @@ test('updates the open resource on notification and follows an associated policy
   await page.reload();
   await expect(page.getByRole('row').filter({ hasText: '数据降温 lab-a' })).toBeVisible();
   await expect(page.getByRole('row').filter({ hasText: '数据降温 lab-b' })).toHaveCount(0);
-  await expect(page.getByText('可用于分层', { exact: true })).toBeVisible();
-  const tierRow = (name: string) => page.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }) });
-  await expect(tierRow('hot')).toContainText('热层');
-  await page.getByRole('button', { name: '编辑 Pool 层级' }).click();
-  const editor = page.getByRole('dialog', { name: '编辑 Pool 层级' });
-  await editor.getByRole('combobox', { name: /Pool$/ }).press('ArrowDown');
-  await page.getByRole('option', { name: 'hot', exact: true }).click();
-  await editor.getByRole('combobox', { name: '应用侧层级' }).press('ArrowDown');
-  await page.getByRole('option', { name: '温层' }).click();
-  await editor.getByRole('button', { name: '确认' }).click();
-  await expect(tierRow('hot')).toContainText('温层');
+  await expect(page.getByText('文件系统 lab-a', { exact: true })).toBeVisible();
+  await expect(page.getByText('文件系统分层配置')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '编辑 Pool 层级' })).toHaveCount(0);
 
   await page.getByRole('link', { name: 'Lustre 集群' }).click();
   const row = (id: string) => page.getByRole('row').filter({
