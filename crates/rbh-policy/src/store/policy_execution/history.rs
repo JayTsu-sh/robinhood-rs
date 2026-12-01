@@ -30,7 +30,6 @@ const POLICY_WITH_LATEST_RUN: &str =
         (SELECT id FROM policy_runs WHERE policy_id = p.id AND state = 'running' ORDER BY id DESC LIMIT 1),
         (SELECT id FROM policy_runs WHERE policy_id = p.id AND state = 'queued' ORDER BY id DESC LIMIT 1),
         (SELECT id FROM policy_runs WHERE policy_id = p.id AND state = 'paused' AND revision = p.revision ORDER BY id DESC LIMIT 1),
-        (SELECT id FROM policy_runs WHERE policy_id = p.id AND state = 'awaiting_approval' AND revision = p.revision ORDER BY id DESC LIMIT 1),
         (SELECT id FROM policy_runs WHERE policy_id = p.id ORDER BY id DESC LIMIT 1)
      ) WHERE p.name IS NOT NULL";
 
@@ -87,7 +86,6 @@ pub enum RunState {
     Queued,
     Running,
     Paused,
-    AwaitingApproval,
     Previewed,
     Finished,
     Deferred,

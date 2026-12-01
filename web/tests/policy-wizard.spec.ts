@@ -110,6 +110,41 @@ test('the wizard retries a failed preview and displays exact bytes and directory
   await expect(result).toContainText('builtin-preview');
 });
 
+test('enforced mode step 5 and preview omit operator approval controls and field', async ({ page }) => {
+  await mockWizardResources(page);
+  let previewPayload: Record<string, unknown> | undefined;
+  await page.route('**/api/policies/preview', (route) => {
+    previewPayload = route.request().postDataJSON() as Record<string, unknown>;
+    return route.fulfill({
+      json: {
+        revision: null,
+        candidateCount: 0,
+        estimatedBytes: 0,
+        estimatedBytesExact: '0',
+        resourceBindings: [],
+      },
+    });
+  });
+
+  await page.goto('/console/#/policies/new');
+  await page.getByLabel('策略名称').fill('enforced-no-approval');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  await select(page, '源池', 'hot');
+  await select(page, '目标池', 'cold');
+  for (let step = 0; step < 4; step += 1) {
+    await page.getByRole('button', { name: '下一步' }).click();
+  }
+  await select(page, '执行模式', '实际执行');
+  await expect(page.getByText('正式执行前需要操作员批准')).toHaveCount(0);
+  await page.getByRole('button', { name: '下一步' }).click();
+  await expect(page.getByText('逐次运行审批')).toHaveCount(0);
+  await page.getByRole('button', { name: '计算预览' }).click();
+  await expect(page.getByRole('region', { name: '预览结果' })).toBeVisible();
+  const execution = (previewPayload?.spec as { execution?: Record<string, unknown> } | undefined)?.execution;
+  expect(execution).toBeDefined();
+  expect(execution).not.toHaveProperty('requireOperatorApproval');
+});
+
 test('the compiled wizard previews and saves a real disabled revision, with exact read-only export and edit conflicts', { tag: '@daemon' }, async ({ page, request, baseURL }) => {
   const token = process.env.RBH_CONSOLE_WIZARD_TEST_TOKEN;
   const filesystem = process.env.RBH_CONSOLE_WIZARD_TEST_FS;

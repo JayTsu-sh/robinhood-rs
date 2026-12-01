@@ -53,7 +53,6 @@ export function PolicyConfiguration({ values, settings, confirmed = 5 }: {
       ...(values.pauseErrorRate ? [['错误率暂停', `${values.pauseErrorRate}% 且失败至少 ${values.pauseMinFailures} 次`]] : []),
       ['授权策略', values.authorization], ['审批策略', values.approval],
       ['执行模式', settings.mode === 'enforced' ? '实际执行' : '仅预览'],
-      ...(settings.mode === 'enforced' ? [['逐次运行审批', values.requireOperatorApproval ? '需要' : '无需额外审批']] : []),
     ],
   ].slice(0, confirmed);
 

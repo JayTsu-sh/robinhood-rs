@@ -1621,6 +1621,27 @@ pub(crate) mod scoped_api_tests {
     }
 
     #[tokio::test]
+    async fn policy_rejects_removed_require_operator_approval_field() {
+        let server = policy_test_server(state_without_database_connection());
+        let mut document = archive_policy("lustre", "archive-preview");
+        document["spec"]["execution"]["requireOperatorApproval"] = true.into();
+        for request in [
+            server.post("/api/policies"),
+            server.put("/api/policies/123"),
+            server.post("/api/policies/preview"),
+        ] {
+            let response = request.json(&document).await;
+            response.assert_status_bad_request();
+            let body: serde_json::Value = response.json();
+            let message = body["error"].as_str().unwrap();
+            assert!(
+                message.contains("unknown field `requireOperatorApproval`"),
+                "unexpected error: {message}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn policy_preview_uses_scoped_candidates_and_preserves_the_latest_revision() {
         if !integration_enabled() {
             return;

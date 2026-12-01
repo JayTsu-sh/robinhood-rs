@@ -54,6 +54,20 @@ async fn insert_run(entries: &EntryStore, policy: u64, revision: u64, state: &st
 }
 
 #[tokio::test]
+async fn run_control_rejects_approve_action_and_awaiting_approval_filter() {
+    let server = policy_test_server(state_without_database_connection());
+    server
+        .post("/api/runs/123/control")
+        .json(&json!({"action": "approve"}))
+        .await
+        .assert_status_unprocessable_entity();
+    server
+        .get("/api/runs?state=awaiting_approval")
+        .await
+        .assert_status_bad_request();
+}
+
+#[tokio::test]
 #[ignore = "requires isolated MariaDB"]
 async fn operator_controls_are_persisted_and_history_keeps_file_evidence() {
     let (entries, server, policy, _) = history_fixture("controls").await;
@@ -73,21 +87,18 @@ async fn operator_controls_are_persisted_and_history_keeps_file_evidence() {
         let current = server.get(&format!("/api/runs/{run}")).await.json::<Value>();
         assert_eq!(current["state"], expected);
         assert_eq!(current["finishedAt"].is_string(), expected == "cancelled");
+        assert!(current.get("approvedBy").is_none());
     }
     server
         .post(&control)
         .json(&json!({"action": "resume"}))
         .await
         .assert_status_bad_request();
-    let pending = insert_run(&entries, policy, 2, "awaiting_approval", Some("requester")).await;
     server
-        .post(&format!("/api/runs/{pending}/control"))
+        .post(&control)
         .json(&json!({"action": "approve"}))
         .await
-        .assert_status(StatusCode::NO_CONTENT);
-    let approved = server.get(&format!("/api/runs/{pending}")).await.json::<Value>();
-    assert_eq!(approved["state"], "running");
-    assert_eq!(approved["approvedBy"], "config-operator");
+        .assert_status_unprocessable_entity();
 
     let fid = fid_codec::encode(&LuFid::new(0x200000401, 115, 0));
     sqlx::query(
@@ -101,7 +112,8 @@ async fn operator_controls_are_persisted_and_history_keeps_file_evidence() {
     let summary = server.get(&format!("/api/runs/summary?policyId={policy}")).await;
     summary.assert_status_ok();
     let summary = summary.json::<Value>();
-    assert_eq!(summary["total"], 2);
+    assert_eq!(summary["total"], 1);
+    assert!(summary.get("awaitingApproval").is_none());
     assert_eq!(summary["completedLogicalBytes"], "256");
     let telemetry = server.get(&format!("/api/runs/{run}/telemetry")).await;
     telemetry.assert_status_ok();

@@ -5,7 +5,7 @@ import { writeError, writerTransportAllowed } from '@/services/policies';
 import { requestError } from '@/services/useInventory';
 import { isActiveRun } from './ExecutionStatus';
 
-const labels = { pause: '暂停', resume: '恢复', cancel: '取消执行', approve: '批准本次运行' };
+const labels = { pause: '暂停', resume: '恢复', cancel: '取消执行' };
 
 export default function RunControls({ run, refresh }: { run: RunDetail; refresh: () => void }) {
   const [action, setAction] = useState<RunControl>();
@@ -50,7 +50,7 @@ export default function RunControls({ run, refresh }: { run: RunDetail; refresh:
     }
   }
 
-  const control = run.state === 'awaiting_approval' ? 'approve' : run.state === 'paused' ? 'resume' : 'pause';
+  const control = run.state === 'paused' ? 'resume' : 'pause';
   return (
     <>
       {isActiveRun(run.state) && <Flex gap={8}>
@@ -63,7 +63,7 @@ export default function RunControls({ run, refresh }: { run: RunDetail; refresh:
         okButtonProps={{ disabled: requiresToken && !token.trim(), danger: action === 'cancel' }} destroyOnHidden>
         <Flex vertical gap={12}>
           <Typography.Text strong>运行 #{run.idExact}</Typography.Text>
-          <Typography.Text>{action === 'approve' ? '批准当前策略修订的本次执行，后端仍会检查授权、时间窗口和文件资格。' : action === 'resume'
+          <Typography.Text>{action === 'resume'
             ? '继续派发此运行的待处理操作。'
             : '停止派发新的操作。已提交的操作继续核对。'}</Typography.Text>
           {requiresToken && <label>

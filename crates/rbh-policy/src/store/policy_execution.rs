@@ -36,7 +36,7 @@ use crate::{
 
 const BATCH_SIZE: usize = 64;
 const RUN_FIELDS: &str =
-    "id, policy_id, revision, state, reason, candidate_count, estimated_bytes, requested_by, approved_by, created_at, started_at,
+    "id, policy_id, revision, state, reason, candidate_count, estimated_bytes, requested_by, created_at, started_at,
      heat_deferred_by_reason, directory_scope, paused_millis,
      CASE WHEN state IN ('previewed','finished','deferred','cancelled') THEN updated_at END AS finished_at";
 const OPERATION_FIELDS: &str =
@@ -55,7 +55,6 @@ pub struct PolicyRun {
     pub candidate_count: Option<u64>,
     pub estimated_bytes: Option<u64>,
     pub requested_by: Option<String>,
-    pub approved_by: Option<String>,
     pub created_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
@@ -73,7 +72,6 @@ pub enum RunControl {
     Pause,
     Resume,
     Cancel,
-    Approve,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -274,21 +272,17 @@ impl PolicyStore {
         let (next, reason) = match (control, state.as_str(), current) {
             (RunControl::Pause, "queued" | "running", true) => ("paused", "paused_by_operator"),
             (RunControl::Resume, "paused", true) => (if started { "running" } else { "queued" }, "resumed_by_operator"),
-            (RunControl::Cancel, "queued" | "running" | "paused" | "awaiting_approval", _) => {
-                ("cancelled", "cancelled_by_operator")
-            }
-            (RunControl::Approve, "awaiting_approval", true) => ("running", "approved_by_operator"),
+            (RunControl::Cancel, "queued" | "running" | "paused", _) => ("cancelled", "cancelled_by_operator"),
             (RunControl::Pause, "paused", true) | (RunControl::Cancel, "cancelled", _) => return Ok(()),
             _ => return Err(invalid(format!("cannot {control:?} run in state {state}"))),
         };
         sqlx::query(
             "UPDATE policy_runs SET paused_millis = paused_millis +
-             CASE WHEN state IN ('paused','awaiting_approval') AND started_at IS NOT NULL AND ? = 'running'
+             CASE WHEN state = 'paused' AND started_at IS NOT NULL AND ? = 'running'
                THEN GREATEST(TIMESTAMPDIFF(MICROSECOND, updated_at, UTC_TIMESTAMP(6)) DIV 1000, 0) ELSE 0 END,
-             approved_by = COALESCE(?, approved_by), state = ?, reason = ?, updated_at = UTC_TIMESTAMP(6) WHERE id = ?",
+             state = ?, reason = ?, updated_at = UTC_TIMESTAMP(6) WHERE id = ?",
         )
         .bind(next)
-        .bind(matches!(control, RunControl::Approve).then_some(actor))
         .bind(next)
         .bind(reason)
         .bind(id)
@@ -302,7 +296,6 @@ impl PolicyStore {
             RunControl::Pause => "pause",
             RunControl::Resume => "resume",
             RunControl::Cancel => "cancel",
-            RunControl::Approve => "approve",
         })
         .bind(actor)
         .execute(&mut *tx)
@@ -401,7 +394,7 @@ impl PolicyStore {
         sqlx::query(
             "UPDATE policy_runs r JOIN policies p ON p.id = r.policy_id SET
              r.state = 'cancelled', r.reason = 'policy_revision_inactive', r.updated_at = UTC_TIMESTAMP(6)
-             WHERE r.state IN ('paused','awaiting_approval') AND (p.name IS NULL OR NOT p.enabled OR p.revision <> r.revision)",
+             WHERE r.state = 'paused' AND (p.name IS NULL OR NOT p.enabled OR p.revision <> r.revision)",
         )
         .execute(&self.pool)
         .await?;
@@ -519,12 +512,8 @@ impl PolicyStore {
         if let Some(preview) = preview {
             let mut tx = self.pool.begin().await?;
             let active = current_revision(&mut tx, &run).await?;
-            let needs_approval =
-                active && policy.enforced && policy.require_operator_approval && run.approved_by.is_none();
             let (state, reason) = if !active {
                 ("cancelled", Some("policy_revision_inactive"))
-            } else if needs_approval {
-                ("awaiting_approval", Some("operator_approval_required"))
             } else if policy.enforced {
                 ("running", None)
             } else {
@@ -545,7 +534,7 @@ impl PolicyStore {
             .execute(&mut *tx)
             .await?;
             tx.commit().await?;
-            if !active || !policy.enforced || needs_approval {
+            if !active || !policy.enforced {
                 return Ok(());
             }
         }

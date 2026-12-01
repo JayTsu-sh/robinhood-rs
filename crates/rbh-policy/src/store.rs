@@ -95,7 +95,7 @@ const POLICY_REVISION_FIELDS: &str = "r.policy_id AS id, r.revision, r.definitio
     CAST(r.policy_id AS CHAR) AS id_exact, CAST(r.revision AS CHAR) AS revision_exact";
 
 const POLICY_HEAD_REVISION: &str = "SELECT revision FROM policies WHERE id = ? AND name IS NOT NULL";
-const ACTIVE_RUN_STATES: &str = "'queued','running','paused','awaiting_approval'";
+const ACTIVE_RUN_STATES: &str = "'queued','running','paused'";
 
 fn check_policy_revision(id: u64, expected: Option<u64>, current: Option<u64>) -> Result<u64, PolicyError> {
     let current = current.ok_or(PolicyError::NotFound(id))?;

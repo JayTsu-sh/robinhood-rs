@@ -88,7 +88,6 @@ export interface WizardValues {
   maxConcurrency?: string;
   pauseErrorRate?: string;
   pauseMinFailures?: string;
-  requireOperatorApproval?: boolean;
   profile: string;
   authorization: string;
   approval: string;
@@ -128,7 +127,6 @@ export interface PolicyDefinition {
     execution: {
       profileRef: string;
       candidateOrder?: keyof typeof candidateOrders;
-      requireOperatorApproval?: boolean;
       failurePause?: { percent: number; minFailures: number };
       activation?: { mode: ActivationMode };
       admissionWindow?: { timezone: string; weekly: { days: string[]; start: string; end: string }[] };
@@ -219,7 +217,6 @@ export function policyDocument(values: WizardValues, settings: PolicySettings) {
       execution: {
         profileRef: values.profile,
         ...(values.candidateOrder && { candidateOrder: values.candidateOrder }),
-        ...(values.requireOperatorApproval !== undefined && { requireOperatorApproval: values.requireOperatorApproval }),
         ...(values.pauseErrorRate && { failurePause: {
           percent: Number(values.pauseErrorRate), minFailures: Number(values.pauseMinFailures),
         } }),
@@ -322,7 +319,6 @@ export function readEditablePolicy(document: PolicyDefinition) {
       maxConcurrency: params.maxConcurrency === undefined ? undefined : String(params.maxConcurrency),
       profile: spec.execution.profileRef,
       candidateOrder: spec.execution.candidateOrder,
-      requireOperatorApproval: spec.execution.requireOperatorApproval,
       pauseErrorRate: spec.execution.failurePause && String(spec.execution.failurePause.percent),
       pauseMinFailures: spec.execution.failurePause && String(spec.execution.failurePause.minFailures),
       authorization: spec.governance.authorizationRef, approval: spec.governance.approvalPolicyRef,

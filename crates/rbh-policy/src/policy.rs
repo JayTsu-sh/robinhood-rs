@@ -57,7 +57,6 @@ pub struct CompiledPolicy {
     pub(crate) budget: BudgetLimits,
     pub(crate) pool_watermarks: Option<(u8, u8)>,
     pub(crate) candidate_order: CandidateOrder,
-    pub(crate) require_operator_approval: bool,
     pub(crate) failure_pause: Option<FailurePause>,
     pub(crate) uses_namespace_filters: bool,
 }
@@ -325,7 +324,6 @@ impl Policy {
             budget: spec.execution.budget.run.limits(),
             pool_watermarks,
             candidate_order: spec.execution.candidate_order.unwrap_or_default(),
-            require_operator_approval: spec.execution.require_operator_approval.unwrap_or(false),
             failure_pause: spec.execution.failure_pause,
             uses_namespace_filters: conditions.uses_namespace_filters,
             params,
@@ -594,7 +592,6 @@ struct Execution {
     admission_window: Option<JsonValue>,
     budget: Budget,
     candidate_order: Option<CandidateOrder>,
-    require_operator_approval: Option<bool>,
     failure_pause: Option<FailurePause>,
 }
 

@@ -118,12 +118,4 @@ test('authenticates pause, resume, cancel and approval against MariaDB', { tag: 
   await control(page, '取消执行');
   await assertState(queued, 'cancelled');
   await expect(page.getByText('操作员取消（qa-operator）', { exact: false })).toBeVisible();
-
-  const pending = await findRun('awaiting_approval');
-  await open(pending);
-  await control(page, '批准本次运行');
-  await assertState(pending, 'running');
-  await expect(page.getByText('操作员批准（qa-operator）', { exact: false })).toBeVisible();
-  const run = (await (await request.get('/api/runs/' + pending)).json());
-  expect(run.approvedBy).toBe('qa-operator');
 });

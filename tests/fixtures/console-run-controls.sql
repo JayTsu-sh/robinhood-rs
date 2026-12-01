@@ -18,6 +18,4 @@ INSERT INTO policies (name,definition,revision,enabled) VALUES ('qa-run-controls
 SET @policy = LAST_INSERT_ID();
 INSERT INTO policy_revisions (policy_id,revision,definition) VALUES (@policy,1,@controls);
 INSERT INTO policy_runs (policy_id,revision,state,requested_by) VALUES (@policy,1,'queued','qa-fixture');
-INSERT INTO policy_runs (policy_id,revision,state,requested_by,candidate_count,estimated_bytes,started_at) VALUES
-(@policy,1,'awaiting_approval','qa-fixture',1,100,UTC_TIMESTAMP(6));
 COMMIT;

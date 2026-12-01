@@ -332,9 +332,6 @@ function ExecutionFields({ resources, settings, setMode }: {
           <Select id="execution-mode" value={settings.mode} onChange={setMode}
             options={options({ preview: '仅评估（Dry-run）', enforced: '实际执行' })} virtual={false} />
         </Form.Item>
-        {settings.mode === 'enforced' && <Form.Item name="requireOperatorApproval" valuePropName="checked">
-          <Checkbox>正式执行前需要操作员批准</Checkbox>
-        </Form.Item>}
         <Row gutter={16}>
           {([['profile', '执行配置'], ['authorization', '授权策略'], ['approval', '审批策略']] as const).map(([key, label]) => (
             <Col key={key} xs={24} lg={8}>
