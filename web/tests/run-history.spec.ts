@@ -200,7 +200,11 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
     total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
     exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
   } }));
-  await page.route(/\/api\/runs(?:\?|$)/, (route) => route.fulfill({ json: { items: [run, second], nextCursor: null } }));
+  const listRequests: URLSearchParams[] = [];
+  await page.route(/\/api\/runs(?:\?|$)/, (route) => {
+    listRequests.push(new URL(route.request().url()).searchParams);
+    return route.fulfill({ json: { items: [run, second], nextCursor: null } });
+  });
   await page.route(`**/api/runs/${run.idExact}`, (route) => {
     detailReads += 1;
     return route.fulfill({ json: { ...run, hasPendingOperations: false, operationResults: {
@@ -234,6 +238,36 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
   await expect(stats.locator('.rbh-stat-icon-warning')).toHaveCSS('color', 'rgb(242, 175, 0)');
   await expect(stats.locator('.rbh-stat-icon-success')).toHaveCSS('color', 'rgb(134, 156, 77)');
   await expect(stats.locator('.rbh-stat-icon-error')).toHaveCSS('color', 'rgb(206, 17, 38)');
+
+  // 筛选两态改列头：原来的「调度状态 / 执行模式」两个下拉不再渲染；
+  // 刷新入口在「查询」右侧，全页唯一。
+  await expect(page.getByRole('combobox', { name: '调度状态' })).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: '执行模式' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '刷新', exact: true })).toHaveCount(1);
+  const [queryBox, refreshBox] = await Promise.all([
+    page.getByRole('button', { name: '查询', exact: true }).boundingBox(),
+    page.getByRole('button', { name: '刷新', exact: true }).boundingBox(),
+  ]);
+  expect(queryBox).not.toBeNull();
+  expect(refreshBox).not.toBeNull();
+  expect(queryBox!.x).toBeLessThan(refreshBox!.x);
+
+  // 列头「调度状态」筛选写回 URL 并交给服务端过滤（本地 onFilter 不删行）。
+  const filterByHeader = async (column: string, option: string) => {
+    await page.getByRole('columnheader', { name: column }).locator('.ant-table-filter-trigger').click();
+    const dropdown = page.locator('.ant-table-filter-dropdown:visible');
+    await dropdown.getByText(option, { exact: true }).click();
+    await dropdown.getByRole('button', { name: '确定' }).click();
+  };
+  await filterByHeader('调度状态', '派发已结束');
+  await expect(page).toHaveURL(/runState=finished/);
+  await expect.poll(() => listRequests.at(-1)?.get('state')).toBe('finished');
+  // 列头「触发 / 模式」同理：activationMode 写回 URL，与已有 state 并存。
+  await filterByHeader('触发 / 模式', '正式执行');
+  await expect(page).toHaveURL(/activationMode=enforced/);
+  await expect(page).toHaveURL(/runState=finished/);
+  await expect.poll(() => listRequests.at(-1)?.get('activationMode')).toBe('enforced');
+  await expect.poll(() => listRequests.at(-1)?.get('state')).toBe('finished');
 
   // 点非链接单元格（调度状态列）→ 整行打开 850 抽屉，URL 带 id 并保留列表筛选。
   await first.getByRole('cell').nth(3).click();

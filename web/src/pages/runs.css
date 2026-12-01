@@ -5,13 +5,13 @@
  * 这里只保留本页独有规则。
  */
 
-/* ---------------- 工具条：筛选条与刷新按钮同排（左筛选、右刷新） ---------------- */
+/* ---------------- 工具条：筛选字段与「查询/刷新/重置」同排 ---------------- */
 .rbh-runs-toolbar {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
   gap: 12px 16px;
-  padding-bottom: 10px;
+  padding-bottom: 16px;
 }
 
 /* 卡片内的筛选表单在这里改为「字段 + 查询/重置」同一行，窄屏自然换行。 */

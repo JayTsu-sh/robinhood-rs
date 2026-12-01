@@ -15,7 +15,7 @@ const drawerKeys = ['tab', 'fid', 'path', 'reason', 'operationState', 'exception
  * 执行记录列表（`/runs`）与运行详情抽屉（`/runs/:id`）共用的页面。
  *
  * 交互合并点：
- * - 页头「刷新」是唯一刷新入口，一次同时刷新统计与列表，列表回到第 1 页；
+ * - 刷新入口在筛选行「查询」右侧（全页唯一），一次同时刷新统计与列表并回到第 1 页；
  * - 运行详情不再整页覆盖列表，而是由 `:id` 自动打开的 850 抽屉承载，
  *   关闭抽屉回到 `/runs` 并保留列表筛选（如 policyId）。
  */
@@ -25,7 +25,7 @@ export default function Runs() {
   const { '*': splat } = useParams();
   const id = splat || undefined;
   const navigate = useNavigate();
-  const { state, refresh, refreshing } = useInventory(getRunStatistics);
+  const { state, refresh } = useInventory(getRunStatistics);
   const stats = state.status === 'ready' ? state.data : undefined;
   const [listRefreshKey, setListRefreshKey] = useState(0);
   const refreshAll = useCallback(() => {
@@ -59,7 +59,7 @@ export default function Runs() {
   }
 
   return (
-    <InventoryPage title="执行记录" status="ready" refresh={refreshAll} refreshing={refreshing}>
+    <InventoryPage title="执行记录" status="ready">
       <InventoryStatistics variant="inline" items={[
         ['派发中', stats?.running ?? '—', 'warning'],
         ['已暂停', stats?.paused ?? '—'],
@@ -67,7 +67,7 @@ export default function Runs() {
         ['派发已结束', stats?.ended ?? '—', 'success'],
         ['含异常操作', stats?.exceptionRuns ?? '—', 'error'],
       ]} />
-      <RunHistoryTable variant="plain" refreshKey={listRefreshKey} />
+      <RunHistoryTable variant="plain" refreshKey={listRefreshKey} refresh={refreshAll} />
       {id && <RunDetailDrawer id={id} onClose={closeRun} />}
     </InventoryPage>
   );
