@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import type { ResourceRegistration } from '../src/services/resourceManagement';
 import type { Capacity, FilesystemResource } from '../src/services/tiering';
 import { drawerTitle } from './page-title';
 import { controlResourceEvents } from './resource-events';
@@ -6,12 +7,24 @@ import { controlResourceEvents } from './resource-events';
 /** 500ms 稳定窗口：确认没有迟到的重复请求。 */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 500));
 
-/**「最近成功采集」列的短横线格式：2026-12-01 13:31:18（本地时区）。 */
+/**
+ * 独立 oracle：「最近成功采集」列按 sv-SE 的 YYYY-MM-DD HH:mm:ss 格式换算，
+ * 不复用实现里的 formatCollectionTime，避免测试与实现同构而失去校验意义。
+ */
 function collectionTime(time: number) {
-  const date = new Date(time * 1000);
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} `
-    + `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  return new Date(time * 1000).toLocaleString('sv-SE');
+}
+
+/** 解析 tokens.css 的颜色变量，让 pill 断言跟着设计令牌走而不是复制字面量。 */
+async function tokenColor(page: Page, token: string) {
+  return page.evaluate((name) => {
+    const probe = document.createElement('span');
+    probe.style.color = `var(${name})`;
+    document.body.appendChild(probe);
+    const value = getComputedStyle(probe).color;
+    probe.remove();
+    return value;
+  }, token);
 }
 
 /** 两段式计数：先等到达期望值，再用稳定窗口确认没有被后续请求改写。 */
@@ -28,8 +41,8 @@ test('creates a Lustre mount even when a background read fails during editing', 
   const path = '/mnt/new-fs';
   const record = {
     id: 'new-fs', name: 'labfs', cluster: { id: 'cluster-a', name: '测试集群' }, path, source: '192.0.2.1@tcp:/labfs', owner: 'daemon',
-    options: [], autoMount: true, desiredMounted: true, tiers: {},
-  };
+    options: [], autoMount: true, desiredMounted: true,
+  } satisfies ResourceRegistration;
   await page.route('**/api/filesystems/management', (route) => {
     if (route.request().method() === 'POST') {
       expect(route.request().postDataJSON()).toEqual({
@@ -99,9 +112,9 @@ test('shows a restored mount and shares managed removal between the list and det
     await managementReady.promise;
     await route.fulfill({ json: {
       canCreateMount: true, availableMounts: [], resources: registered ? [{
-        id, name, path, source, owner: 'daemon', options: [], autoMount: true, desiredMounted: true, mounted: true, tiers: {},
+        id, name, path, source, owner: 'daemon', options: [], autoMount: true, desiredMounted: true, mounted: true,
         cluster: { id: 'restored', name: '所属集群' },
-      }] : [],
+      } satisfies ResourceRegistration] : [],
     } });
   });
   await page.route('**/api/filesystems/management/restored-fs', (route) => {
@@ -208,9 +221,9 @@ test('filters whole clusters, retains the filter on return, and retries the fail
     availableMounts: [{ path: '/mnt/discovered', source: '192.0.2.3@tcp:/external' }],
     resources: resources().map((resource) => ({
       ...resource, owner: 'daemon', source: '192.0.2.1@tcp:/labfs',
-      options: [], autoMount: true, desiredMounted: true, tiers: {},
+      options: [], autoMount: true, desiredMounted: true,
       lastMountError: resource.mounted ? undefined : '连接超时',
-    })),
+    } satisfies ResourceRegistration)),
   } }));
   await page.route('**/api/filesystems/management/first', (route) => {
     expect(route.request().postDataJSON()).toEqual({ action: 'mount' });
@@ -317,12 +330,17 @@ test('updates the open resource on notification and follows an associated policy
           status: 'error', attemptedAt: now, sample: null, reason: longFailure,
         },
       },
+      {
+        // 短池名 + 长 reason：行高断言只受采集状态列影响，不被长名称换行干扰。
+        name: 'long-reason', ostIndices: [], eligible: true, reason: null,
+        capacity: { status: 'error', attemptedAt: now, sample: null, reason: longFailure },
+      },
     ],
     ostIndices: [0, 6, 7, 10, 11],
     osts: [
       { index: 0, capacity: emptyCapacity },
       { index: 5, capacity: { status: 'missing', attemptedAt: now, sample: null, reason: '未找到 OST 目标' } },
-      { index: 6, capacity: { status: 'error', attemptedAt: now, sample: null, reason: '目标不可用' } },
+      { index: 6, capacity: { status: 'error', attemptedAt: now, sample: null, reason: '目标不可用：' + longFailure } },
       { index: 7, capacity },
       { index: 10, capacity: { status: 'error', attemptedAt: now, sample: staleSample, reason: 'OST 查询失败' } },
       { index: 11, capacity: { ...capacity, sample: { ...sample, totalBytes: 4096, availableBytes: 3584, usedRatio: 0.125 } } },
@@ -339,8 +357,8 @@ test('updates the open resource on notification and follows an associated policy
   await page.route('**/api/filesystems/management', (route) => route.fulfill({ json: {
     canCreateMount: false, availableMounts: [], resources: [{
       id: 'lab-a', name: 'lab-a', path: '/mnt/lab', source: '10.1.2.3@tcp:/lustre', owner: 'deployment',
-      options: [], autoMount: false, desiredMounted: false, mounted: true, tiers: { hot: 'hot' },
-    }],
+      options: [], autoMount: false, desiredMounted: false, mounted: true,
+    } satisfies ResourceRegistration],
   } }));
   await page.route('**/api/filesystems', (route) => {
     listRequests += 1;
@@ -402,12 +420,20 @@ test('updates the open resource on notification and follows an associated policy
   await expect(poolRatio).toHaveCSS('font-size', '14px');
   const poolRatioBox = await poolRatio.boundingBox();
   expect(poolRatioBox).not.toBeNull();
-  expect(poolRatioBox!.width).toBeGreaterThanOrEqual(72);
-  // 采集状态与最近成功采集拆成两列：pill 用品牌绿，时间单行短横线格式。
+  // 百分比节点宽度按设备像素取整，允许 0.1px 的亚像素误差。
+  expect(poolRatioBox!.width).toBeGreaterThanOrEqual(71.9);
+  // 采集状态与最近成功采集拆成两列：pill 颜色由 tokens.css 变量驱动，测试按 token 语义断言。
+  const pillTokens = await page.evaluate(() => {
+    const style = getComputedStyle(document.documentElement);
+    return ['--rbh-pill-success-bg', '--rbh-pill-success-text', '--rbh-pill-danger-bg', '--rbh-pill-danger-text',
+      '--rbh-pill-warning-bg', '--rbh-pill-warning-text', '--rbh-pill-muted-bg', '--rbh-pill-muted-text']
+      .map((name) => style.getPropertyValue(name).trim());
+  });
+  expect(pillTokens.every(Boolean)).toBe(true);
   const hotPill = pool('hot').locator('.rbh-status-pill-success');
   await expect(hotPill).toHaveText('已采集');
-  await expect(hotPill).toHaveCSS('color', 'rgb(82, 164, 27)');
-  await expect(hotPill).toHaveCSS('background-color', 'rgb(234, 245, 231)');
+  await expect(hotPill).toHaveCSS('color', await tokenColor(page, '--rbh-pill-success-text'));
+  await expect(hotPill).toHaveCSS('background-color', await tokenColor(page, '--rbh-pill-success-bg'));
   await expect(pool('hot').locator('.rbh-collection-time'))
     .toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
   // 轨道浅蓝灰底，两行总高 44-48，不撑高整行。
@@ -456,19 +482,50 @@ test('updates the open resource on notification and follows an associated policy
   expect(poolCapacityBox!.width).toBeGreaterThanOrEqual(400);
   await expect(pool('empty')).toContainText('可用 0 B');
   await expect(pool('incomplete')).toContainText('部分缺失');
-  await expect(pool('incomplete')).toContainText('最近尝试');
+  // 尝试时间不再平铺：悬浮采集状态 pill 才展示完整原因与时间。
+  await pool('incomplete').locator('.rbh-collection-state').hover();
+  // 按文案过滤：上一条 Tooltip 的离场动画期间仍算 visible，不能按“可见”泛匹配。
+  const incompleteTip = page.locator('.ant-tooltip:visible').filter({ hasText: '仅取得 1/2 个 OST 的容量' }).last();
+  await expect(incompleteTip).toContainText('最近尝试');
+  await page.mouse.move(0, 0);
+  await expect(page.locator('.ant-tooltip:visible')).toHaveCount(0);
   await expect(pool('cold')).toContainText('未取得容量');
   await expect(pool('aged')).toContainText('容量已过期');
   await expect(pool(longPool)).toContainText(longFailure);
   await expect(pool(longPool)).toContainText('未取得成员');
+  // Major 2：110px 采集状态列 = pill + 单行省略 reason；长 reason 不把失败行撑高。
+  const failedPool = pool('long-reason');
+  await expect(failedPool.locator('.rbh-status-pill-error')).toHaveText('采集失败');
+  const failedPoolBox = await failedPool.boundingBox();
+  expect(failedPoolBox).not.toBeNull();
+  expect(failedPoolBox!.height).toBeLessThanOrEqual(72);
+  const failedPoolReason = failedPool.locator('.rbh-collection-reason');
+  await expect(failedPoolReason).toHaveCSS('white-space', 'nowrap');
+  await expect(failedPoolReason).toHaveCSS('text-overflow', 'ellipsis');
+  expect(await failedPoolReason.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  await failedPoolReason.hover();
+  const failedPoolTip = page.locator('.ant-tooltip:visible').filter({ hasText: longFailure }).last();
+  await expect(failedPoolTip).toBeVisible();
+  await expect(failedPoolTip).toContainText('最近尝试');
+  await page.mouse.move(0, 0);
+  await expect(page.locator('.ant-tooltip:visible')).toHaveCount(0);
 
   const ostTable = page.getByRole('region', { name: 'OST 容量' });
   const ost = (name: string) => ostTable.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }) });
   await expect(ost('OST000a')).toContainText('hot');
   await expect(ost('OST000a')).toContainText('cold');
   await expect(ost('OST000a')).toContainText('部分池成员未知');
-  await expect(ost('OST000a')).toContainText('容量已过期');
+  // 失败/过期行只保留一枚状态 pill；过期与尝试时间在 Tooltip 里完整可见。
+  await expect(ost('OST000a').locator('.rbh-status-pill-error')).toHaveText('采集失败');
   await expect(ost('OST000a').locator('.rbh-collection-time')).toHaveText(collectionTime(now - 360));
+  await expect(ost('OST000a').locator('.rbh-collection-time'))
+    .toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  await ost('OST000a').locator('.rbh-collection-state').hover();
+  const staleOstTip = page.locator('.ant-tooltip:visible').filter({ hasText: 'OST 查询失败' }).last();
+  await expect(staleOstTip).toContainText('最近尝试');
+  await expect(staleOstTip).toContainText('容量已过期');
+  await page.mouse.move(0, 0);
+  await expect(page.locator('.ant-tooltip:visible')).toHaveCount(0);
   await expect(ostTable.getByRole('columnheader'))
     .toHaveText(['编号', '所属池', '容量使用', '采集状态', '最近成功采集']);
   for (const name of ['总容量', '已用容量', '可用容量', '使用率']) {
@@ -502,6 +559,18 @@ test('updates the open resource on notification and follows an associated policy
   await expect(ost('OST0005')).toContainText('客户端未登记此 OST');
   await expect(ost('OST0006').getByRole('cell').nth(2)).toHaveText('--');
   await expect(ost('OST0006')).toContainText('目标不可用');
+  // OST 失败行同样限高：reason 单行省略 + Tooltip 全文。
+  const failedOst = ost('OST0006');
+  const failedOstBox = await failedOst.boundingBox();
+  expect(failedOstBox).not.toBeNull();
+  expect(failedOstBox!.height).toBeLessThanOrEqual(72);
+  const failedOstReason = failedOst.locator('.rbh-collection-reason');
+  await expect(failedOstReason).toHaveCSS('white-space', 'nowrap');
+  expect(await failedOstReason.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  await failedOstReason.hover();
+  await expect(page.locator('.ant-tooltip:visible').filter({ hasText: longFailure }).last()).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expect(page.locator('.ant-tooltip:visible')).toHaveCount(0);
   await expect(ost('OST000b').getByRole('cell').nth(1)).toHaveText('池成员未知');
   await expect(page.getByText('lab-MDT0000')).toBeVisible();
 
@@ -539,7 +608,7 @@ test('updates the open resource on notification and follows an associated policy
     page.waitForResponse('**/api/filesystems/management'),
     send('snapshot', 'lab-a'),
   ]);
-  await expect(pool('cold')).toContainText('容量已过期');
+  await expect(pool('cold').locator('.rbh-status-pill-error')).toHaveText('采集失败');
   await expect(pool('cold')).toContainText('OST 查询失败');
   await expect(pool('cold')).toContainText('50%');
   await expect(ost('OST000b').getByRole('cell').nth(1)).toHaveText('未加入存储池');
@@ -556,6 +625,8 @@ test('updates the open resource on notification and follows an associated policy
   await expect(page.getByText('10.1.2.3@tcp:/lustre')).toBeVisible();
   await expect(page.getByRole('button', { name: '复制挂载来源' })).toBeVisible();
   await expect(page.getByText('读写挂载')).toBeVisible();
+  // 远端口径（PR#55 挂载信息 polish）：详情抽屉不再展示挂载所有权与 daemon 自动恢复行；
+  // 这是产品决定，不是本地回退，勿恢复这两行。
   await expect(page.getByText('挂载所有权')).toHaveCount(0);
   await expect(page.getByText('daemon 重启后恢复挂载')).toHaveCount(0);
   await page.getByRole('tab', { name: '概览', exact: true }).click();

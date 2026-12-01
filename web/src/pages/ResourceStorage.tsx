@@ -1,5 +1,5 @@
 import { Button, Empty, Table, Typography, type TableColumnsType } from 'antd';
-import { useState, type ReactNode } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import CapacityBar from '@/components/CapacityBar';
 import { CapacityState, CollectionTime } from '@/components/ResourceStatus';
 import { Reason } from '@/services/resourceHealth';
@@ -10,6 +10,19 @@ interface OstRow {
   index: number;
   capacity?: Capacity;
   pools: string[];
+}
+
+/**
+ * 列宽唯一来源：表格最小宽度由这里求和后经 CSS 变量传入，
+ * resource-storage.css 不再重复手写 916 / 900。
+ */
+const poolWidths = { name: 116, ostCount: 100, capacity: 400, state: 110, collectedAt: 190 } as const;
+const ostWidths = { index: 96, pools: 132, capacity: 400, state: 110, collectedAt: 190 } as const;
+const mdtWidths = { name: 200, capacity: 400, state: 110, collectedAt: 190 } as const;
+
+function tableStyle(widths: Record<string, number>): CSSProperties {
+  const minWidth = Object.values(widths).reduce((total, width) => total + width, 0);
+  return { '--storage-table-min-width': `${minWidth}px` } as unknown as CSSProperties;
 }
 
 function StorageTableScroll({ label, children }: { label: string; children: ReactNode }) {
@@ -42,9 +55,9 @@ export default function ResourceStorage({ resource, now }: {
     .sort((a, b) => a.index - b.index);
 
   const poolColumns: TableColumnsType<PoolResource> = [
-    { title: '池名称', dataIndex: 'name', width: 116, render: (name) => <span className="console-mono">{name}</span> },
+    { title: '池名称', dataIndex: 'name', width: poolWidths.name, render: (name) => <span className="console-mono">{name}</span> },
     {
-      title: 'OST 数量', width: 100, align: 'center',
+      title: 'OST 数量', width: poolWidths.ostCount, align: 'center',
       render: (_, { name, ostIndices, reason, capacity }) => ostIndices === null
         ? <><Typography.Text type="secondary">未取得成员</Typography.Text>{reason !== capacity?.reason && <Reason reason={reason} />}</>
         : <Button type="link" size="small" aria-label={`${name}：${ostIndices.length} 个 OST`}
@@ -55,7 +68,7 @@ export default function ResourceStorage({ resource, now }: {
     },
     {
       // 池级「容量构成」：已用 + 可用 + 不可用三维；列宽保证条、百分比与内联数据不挤压。
-      title: '容量构成', width: 400,
+      title: '容量构成', width: poolWidths.capacity,
       // 与列表 / OST / MDT 共用同一容量条组件与格式化，避免存储池出现第二套口径。
       render: (_, { capacity }) => {
         const sample = capacity?.sample;
@@ -72,24 +85,24 @@ export default function ResourceStorage({ resource, now }: {
     },
     {
       // 采集状态与时间拆成两列：状态是 pill（无边框胶囊），时间单独成列、单行展示。
-      title: '采集状态', width: 110,
+      title: '采集状态', width: poolWidths.state,
       render: (_, { capacity }) => capacity
         ? <CapacityState capacity={capacity} now={now} />
         : <Typography.Text type="secondary">未采集</Typography.Text>,
     },
     {
-      title: '最近成功采集', width: 190,
+      title: '最近成功采集', width: poolWidths.collectedAt,
       render: (_, { capacity }) => <CollectionTime time={capacity?.sample?.observedAt ?? null} />,
     },
   ];
 
   const ostColumns: TableColumnsType<OstRow> = [
     {
-      title: '编号', width: 96, dataIndex: 'index',
+      title: '编号', width: ostWidths.index, dataIndex: 'index',
       render: (index: number) => <span className="console-mono">OST{index.toString(16).padStart(4, '0')}</span>,
     },
     {
-      title: '所属池', width: 104,
+      title: '所属池', width: ostWidths.pools,
       render: (_, { pools }) => pools.length ? (
         <>
           <span className="console-mono">{pools.join('、')}</span>
@@ -99,7 +112,7 @@ export default function ResourceStorage({ resource, now }: {
     },
     {
       // OST 级「容量使用」只有已用 + 可用两维（严禁出现「不可用」）。
-      title: '容量使用', width: 400,
+      title: '容量使用', width: ostWidths.capacity,
       // 原「总容量/已用/可用/使用率」四列合并为一条容量条，仍按使用率排序。
       sorter: (a, b, order) => {
         const left = a.capacity?.sample?.usedRatio;
@@ -118,7 +131,7 @@ export default function ResourceStorage({ resource, now }: {
       },
     },
     {
-      title: '采集状态', width: 110,
+      title: '采集状态', width: ostWidths.state,
       render: (_, { index, capacity }) => (
         <>
           {capacity ? <CapacityState capacity={capacity} now={now} />
@@ -128,7 +141,7 @@ export default function ResourceStorage({ resource, now }: {
       ),
     },
     {
-      title: '最近成功采集', width: 190,
+      title: '最近成功采集', width: ostWidths.collectedAt,
       render: (_, { capacity }) => <CollectionTime time={capacity?.sample?.observedAt ?? null} />,
     },
   ];
@@ -137,9 +150,9 @@ export default function ResourceStorage({ resource, now }: {
     name, inodes: { status: 'missing', attemptedAt: null, sample: null, reason: null },
   })) ?? [];
   const mdtColumns: TableColumnsType<MdtResource> = [
-    { title: '目标名称', dataIndex: 'name', width: 200, render: (name) => <span className="console-mono">{name}</span> },
+    { title: '目标名称', dataIndex: 'name', width: mdtWidths.name, render: (name) => <span className="console-mono">{name}</span> },
     {
-      title: '容量使用', width: 400,
+      title: '容量使用', width: mdtWidths.capacity,
       // 与 OST 容量列同一组件与格式化；inode 用计数值而不是字节单位。
       sorter: (a, b, order) => {
         const left = a.inodes.sample?.usedRatio;
@@ -158,11 +171,11 @@ export default function ResourceStorage({ resource, now }: {
       },
     },
     {
-      title: '采集状态', width: 110,
+      title: '采集状态', width: mdtWidths.state,
       render: (_, { inodes }) => <CapacityState capacity={inodes} now={now} metric="inode 用量" />,
     },
     {
-      title: '最近成功采集', width: 190,
+      title: '最近成功采集', width: mdtWidths.collectedAt,
       render: (_, { inodes }) => <CollectionTime time={inodes.sample?.observedAt ?? null} />,
     },
   ];
@@ -174,7 +187,7 @@ export default function ResourceStorage({ resource, now }: {
           <><div>未取得 OST 池信息</div><Reason reason={resource.reason} /></>
         } /> : (
           <StorageTableScroll label="存储池表格">
-            <Table className="storage-pool-table"
+            <Table className="storage-pool-table" style={tableStyle(poolWidths)}
               columns={poolColumns} dataSource={pools} rowKey="name" size="small" tableLayout="fixed"
               pagination={pools.length > 10 ? { defaultPageSize: 10 } : false}
               locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚未发现 OST 池" /> }} />
@@ -190,7 +203,7 @@ export default function ResourceStorage({ resource, now }: {
           </div>}
         </div>
         <StorageTableScroll label="OST 表格">
-          <Table className="storage-ost-table" columns={ostColumns} dataSource={targets} rowKey="index"
+          <Table className="storage-ost-table" style={tableStyle(ostWidths)} columns={ostColumns} dataSource={targets} rowKey="index"
             size="small" tableLayout="fixed" sortDirections={['descend', 'ascend']}
             pagination={targets.length > 10 ? { defaultPageSize: 10 } : false}
             locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={
@@ -204,7 +217,7 @@ export default function ResourceStorage({ resource, now }: {
         </div>
         <Reason reason={mdtReason ?? null} />
         <StorageTableScroll label="MDT 表格">
-          <Table className="storage-mdt-table" columns={mdtColumns} dataSource={mdtRows} rowKey="name"
+          <Table className="storage-mdt-table" style={tableStyle(mdtWidths)} columns={mdtColumns} dataSource={mdtRows} rowKey="name"
             size="small" tableLayout="fixed" sortDirections={['descend', 'ascend']}
             pagination={mdtRows.length > 10 ? { defaultPageSize: 10 } : false}
             locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}

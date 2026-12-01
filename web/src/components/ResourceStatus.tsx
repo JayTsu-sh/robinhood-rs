@@ -1,4 +1,4 @@
-import { Tag } from 'antd';
+import { Tag, Tooltip } from 'antd';
 import { useEffect, useState } from 'react';
 import { Reason } from '@/services/resourceHealth';
 import type { Capacity, FilesystemResource } from '@/services/tiering';
@@ -16,6 +16,21 @@ const collectionLabels = {
   unavailable: ['default', '不可采集'],
   error: ['error', '采集失败'],
 } as const;
+
+/** 陈旧阈值（秒）：资源快照与容量/inode 样本共用，避免各组件各写 300。 */
+export const STALE_AFTER_SECONDS = 300;
+
+type CapacityMetric = '容量' | 'inode 用量';
+
+/** 过期文案唯一来源：整机快照 / 容量 / inode 三种口径不再各写一套。 */
+export function staleLabel(scope: '快照' | CapacityMetric) {
+  return scope === '快照' ? '快照已过期' : scope === '容量' ? '容量已过期' : 'inode 已过期';
+}
+
+/** 样本是否过期：非 collected 一律视为陈旧；collected 超过阈值才算过期。 */
+export function sampleStale(status: Capacity['status'], sample: { observedAt: number } | null, now: number) {
+  return sample !== null && (status !== 'collected' || now - sample.observedAt >= STALE_AFTER_SECONDS);
+}
 
 const observationTime = new Intl.DateTimeFormat('zh-CN', {
   dateStyle: 'medium',
@@ -71,8 +86,8 @@ export function CollectionStatus({ status, observedAt, now }: {
   status: FilesystemResource['collectionStatus']; observedAt: number | null; now: number;
 }) {
   const [color, label] = collectionLabels[status];
-  const stale = observedAt !== null && now - observedAt >= 300;
-  return <><Tag color={color}>{label}</Tag>{stale && <Tag color="warning">快照已过期</Tag>}</>;
+  const stale = observedAt !== null && now - observedAt >= STALE_AFTER_SECONDS;
+  return <><Tag color={color}>{label}</Tag>{stale && <Tag color="warning">{staleLabel('快照')}</Tag>}</>;
 }
 
 export function Availability({ resource, compact = false }: { resource: FilesystemResource; compact?: boolean }) {
@@ -101,13 +116,13 @@ export function CapacityStatus({ capacity, now, hideFresh = false, metric = '容
   } as const;
   const { status, attemptedAt, sample, reason } = capacity;
   const [color, label] = labels[status];
-  const stale = sample && (status !== 'collected' || now - sample.observedAt >= 300);
+  const stale = sampleStale(status, sample, now);
   if (hideFresh && sample && !stale) return null;
   const timestamp = sample && <Reason reason={formatObservationTime(sample.observedAt)} />;
   return (
     <>
       {sampleTimeFirst && timestamp}
-      {stale && <Tag color="warning">{metric}已过期</Tag>}
+      {stale && <Tag color="warning">{staleLabel(metric)}</Tag>}
       {(!stale || status !== 'collected') && <Tag color={color}>{label}</Tag>}
       {!sampleTimeFirst && timestamp}
       {status !== 'collected' && attemptedAt != null && (
@@ -126,27 +141,44 @@ const capacityPillLabels = {
   error: ['采集失败', 'error'],
 } as const;
 
+/** 尝试时间在单元格里只保留 HH:mm:ss，完整时间戳收进 Tooltip。 */
+function formatClockTime(time: number) {
+  const date = new Date(time * 1000);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+/**
+ * 采集状态单元格：110px 列只放一枚 pill + 单行省略的 reason。
+ * 完整 reason / 最近尝试时间 / 过期说明全部收进 Tooltip，避免失败行被长文本撑高。
+ */
 export function CapacityState({ capacity, now, metric = '容量' }: {
-  capacity: SampleStatus; now: number; metric?: '容量' | 'inode 用量';
+  capacity: SampleStatus; now: number; metric?: CapacityMetric;
 }) {
   const { status, attemptedAt, sample, reason } = capacity;
   const [baseLabel, tone] = capacityPillLabels[status];
   const label = status === 'missing' && metric !== '容量' ? '未取得 inode' : baseLabel;
-  const stale = sample && (status !== 'collected' || now - sample.observedAt >= 300);
-  return (
-    <div className="rbh-collection-state">
-      {stale && <span className="rbh-status-pill rbh-status-pill-warning">
-        {metric === '容量' ? '容量已过期' : 'inode 已过期'}
-      </span>}
-      {(!stale || status !== 'collected') && (
-        <span className={`rbh-status-pill rbh-status-pill-${tone}`}>{label}</span>
-      )}
-      {status !== 'collected' && attemptedAt != null && (
-        <Reason reason={`最近尝试 ${formatCollectionTime(attemptedAt)}`} />
-      )}
-      <Reason reason={reason} />
+  const stale = sampleStale(status, sample, now);
+  // 已采集但样本过期时 pill 直接显示过期；其余状态保留采集状态，过期说明放进 Tooltip。
+  const pill = status === 'collected' && stale
+    ? { label: staleLabel(metric), tone: 'warning' as const }
+    : { label, tone };
+  const attempt = attemptedAt === null ? null : formatCollectionTime(attemptedAt);
+  const hint = reason ?? (status !== 'collected' && attemptedAt !== null
+    ? `最近尝试 ${formatClockTime(attemptedAt)}` : null);
+  const details = [
+    reason,
+    attempt === null ? null : `最近尝试 ${attempt}`,
+    stale ? staleLabel(metric) : null,
+  ].filter((line): line is string => line !== null);
+  const state = (
+    <div className="rbh-collection-state" tabIndex={details.length ? 0 : undefined}>
+      <span className={`rbh-status-pill rbh-status-pill-${pill.tone}`}>{pill.label}</span>
+      {hint && <span className="rbh-collection-reason">{hint}</span>}
     </div>
   );
+  if (!details.length) return state;
+  return <Tooltip title={<>{details.map((line) => <div key={line}>{line}</div>)}</>}>{state}</Tooltip>;
 }
 
 /**「最近成功采集」列：单行时间，无样本显示 —。 */

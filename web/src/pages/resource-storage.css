@@ -1,3 +1,4 @@
+/* 存储池 / OST / MDT 表格与采集状态列：样式只服务本页。 */
 .storage-table-scroll {
   max-width: 100%;
   overflow-x: auto;
@@ -9,20 +10,14 @@
 }
 
 /*
- * 列宽合计作为表格最小宽度：1000 抽屉（内容区约 936）里表格铺满、1440 不横滚；
- * 窄屏（<1280）表格在 .storage-table-scroll 内横向滚动，容量列不被压缩换行。
- * 116 + 100 + 400 + 110 + 190 = 916（池）；900（OST）；900（MDT）。
+ * 列宽合计由 ResourceStorage.tsx 的列宽常量计算，经 --storage-table-min-width 传入：
+ * 1000 抽屉（内容区约 936）里表格铺满、1440 不横滚；窄屏（<1280）在
+ * .storage-table-scroll 内横向滚动，容量列不被压缩换行。CSS 不再重复手写 916/900。
  */
-.storage-pool-table .ant-table {
-  min-width: 916px;
-}
-
-.storage-ost-table .ant-table {
-  min-width: 900px;
-}
-
+.storage-pool-table .ant-table,
+.storage-ost-table .ant-table,
 .storage-mdt-table .ant-table {
-  min-width: 900px;
+  min-width: var(--storage-table-min-width);
 }
 
 .resource-storage .ant-table-thead th.ant-table-column-has-sorters:focus-visible {
@@ -34,6 +29,72 @@
   overflow-wrap: anywhere;
   /* 采集状态 pill 与时间列单行垂直居中，行高由内容自然决定。 */
   vertical-align: middle;
+}
+
+/* 采集状态 pill 与最近成功采集时间：无边框胶囊，状态与时间分列展示。 */
+.resource-storage .rbh-status-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 22px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.resource-storage .rbh-status-pill-success {
+  background: var(--rbh-pill-success-bg);
+  color: var(--rbh-pill-success-text);
+}
+
+.resource-storage .rbh-status-pill-error {
+  background: var(--rbh-pill-danger-bg);
+  color: var(--rbh-pill-danger-text);
+}
+
+.resource-storage .rbh-status-pill-warning {
+  background: var(--rbh-pill-warning-bg);
+  color: var(--rbh-pill-warning-text);
+}
+
+.resource-storage .rbh-status-pill-muted {
+  background: var(--rbh-pill-muted-bg);
+  color: var(--rbh-pill-muted-text);
+}
+
+.resource-storage .rbh-collection-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+
+/* 110px 列里 reason 只占一行：省略号 + Tooltip，绝不换行撑高失败行。 */
+.resource-storage .rbh-collection-reason {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgba(0, 0, 0, 0.45);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.resource-storage .rbh-collection-time {
+  display: inline-block;
+  color: var(--rbh-text-color);
+  font-size: 14px;
+  line-height: 22px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .storage-ost-filter {
@@ -60,17 +121,12 @@
 }
 
 /*
- * 390 窄屏：容量列保持 420-460 的固定宽度，表格在自身滚动容器里横向滚动；
+ * 390 窄屏：容量列保持 400 的固定宽度，表格在自身滚动容器里横向滚动；
  * 这里只收紧单元格内边距，不再把列按百分比压缩（否则条与内联数据会挤压换行）。
  */
 @media (max-width: 575px) {
   .resource-storage .ant-table-cell {
     padding: 6px 4px;
-  }
-
-  /* antd Tag 默认 nowrap，「inode 用量采集失败」这类长标签会撑破采集状态列。 */
-  .resource-storage .ant-tag {
-    white-space: normal;
   }
 
   .resource-storage .console-status-reason {

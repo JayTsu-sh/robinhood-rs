@@ -581,59 +581,6 @@
   font-size: 12px;
 }
 
-/* ---------------- 采集状态 pill 与最近成功采集时间 ---------------- */
-/* 池表 / OST 表 / MDT 表共用：无边框胶囊，状态与时间分列展示。 */
-.rbh-status-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  max-width: 100%;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 12px;
-  font-size: 13px;
-  line-height: 22px;
-  text-align: center;
-  white-space: normal;
-}
-
-.rbh-status-pill-success {
-  background: #eaf5e7;
-  color: #52a41b;
-}
-
-.rbh-status-pill-error {
-  background: #fbe3e6;
-  color: #ce1126;
-}
-
-.rbh-status-pill-warning {
-  background: #fff4db;
-  color: #87580b;
-}
-
-.rbh-status-pill-muted {
-  background: #f2f3f5;
-  color: rgba(0, 0, 0, 0.45);
-}
-
-.rbh-collection-state {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  min-width: 0;
-}
-
-.rbh-collection-time {
-  display: inline-block;
-  color: var(--rbh-text-color);
-  font-size: 14px;
-  line-height: 22px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
 /*
  * LISA 右侧表单抽屉壳（RightDrawerPanel）：无遮罩、只有标题行 + 内容区，
  * 表单内容自己负责「内部滚动 + sticky footer」；宽度由组件传入（680-760）。

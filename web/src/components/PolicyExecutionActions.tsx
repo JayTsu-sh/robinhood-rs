@@ -1,5 +1,5 @@
 import { Link, useNavigate } from '@umijs/max';
-import { Alert, Button, Flex, Input, Modal, Typography } from 'antd';
+import { Alert, Button, Flex, Input, Modal, Tooltip, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { runDetailsPath, type LatestRun } from '@/services/executions';
@@ -117,8 +117,15 @@ export default function PolicyExecutionActions(
           : <Button type={showToggle ? 'default' : 'link'} style={showToggle ? undefined : { padding: 0 }}
               disabled={!enabled} onClick={() => setAction('run')}>{labels.run}</Button>}
       </>}
-      {showDelete && <Button type="link" danger style={{ padding: 0 }} disabled={hasActiveRun}
-        onClick={() => setAction('delete')}>{labels.delete}</Button>}
+      {showDelete && (hasActiveRun ? (
+        <Tooltip title="策略存在派发中/待核对运行，结束后可删除">
+          <span className="rbh-disabled-action" style={{ display: 'inline-block', cursor: 'not-allowed' }}>
+            <Button type="link" danger style={{ padding: 0 }} disabled>{labels.delete}</Button>
+          </span>
+        </Tooltip>
+      ) : (
+        <Button type="link" danger style={{ padding: 0 }} onClick={() => setAction('delete')}>{labels.delete}</Button>
+      ))}
       <Modal title={action && labels[action]} open={action !== undefined} onCancel={close} onOk={submit}
         okText={action && labels[action]} cancelText="取消" confirmLoading={saving}
         closable={!saving} keyboard={!saving} maskClosable={false} cancelButtonProps={{ disabled: saving }}

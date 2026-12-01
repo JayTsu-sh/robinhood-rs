@@ -11,7 +11,7 @@ import ResourceDetailDrawer from '@/components/ResourceDetailDrawer';
 import ResourceManagement, { useResourceManagement } from '@/components/ResourceManagement';
 import CapacityBar from '@/components/CapacityBar';
 import { statisticIcon } from '@/components/Statistic';
-import { CapacityStatus, MountStatus, useObservationClock } from '@/components/ResourceStatus';
+import { CapacityStatus, MountStatus, STALE_AFTER_SECONDS, staleLabel, useObservationClock } from '@/components/ResourceStatus';
 import {
   HealthWarning, PoolFailureList, failedPools, filesystemAbnormal, memberHealth, mountIssueDetail, reasonText,
   type ClusterHealth,
@@ -143,7 +143,8 @@ function resourceColumns(
         return (
           <>
             <Tag color={health === 'normal' ? 'success' : health === 'abnormal' ? 'error' : 'default'}>{labels[health]}</Tag>
-            {resource.observedAt !== null && now - resource.observedAt >= 300 && <Tag color="warning">快照已过期</Tag>}
+            {resource.observedAt !== null && now - resource.observedAt >= STALE_AFTER_SECONDS
+              && <Tag color="warning">{staleLabel('快照')}</Tag>}
             {health === 'pending' && <div className="lustre-cell-note">{reasonText(resource.reason) ?? '正在等待首次资源快照'}</div>}
             {health === 'abnormal' && mountIssueDetail(resource) &&
               <div className="lustre-cell-note lustre-long-value">{mountIssueDetail(resource)}</div>}

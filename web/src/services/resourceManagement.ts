@@ -28,10 +28,6 @@ interface ResourceManagement {
   availableMounts: { path: string; source: string }[];
 }
 
-export const resourceOwnerLabels: Record<ResourceRegistration['owner'], string> = {
-  deployment: '部署管理', external: '外部管理', daemon: '应用管理',
-};
-
 export function withLiveMountStatus(resource: FilesystemResource, registration?: ResourceRegistration): FilesystemResource {
   if (registration?.mounted === undefined || registration.path !== resource.mountPath) return resource;
   const mountStatus = registration.mounted ? 'mounted' : 'unmounted';

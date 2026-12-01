@@ -10,6 +10,16 @@
   --rbh-color-warning-text: #87580b;
   --rbh-color-success-text: #16764f;
 
+  /* 采集状态 pill：底色与文字成对定义，测试按 token 语义断言 */
+  --rbh-pill-success-bg: #eaf5e7;
+  --rbh-pill-success-text: #52a41b;
+  --rbh-pill-danger-bg: #fbe3e6;
+  --rbh-pill-danger-text: #ce1126;
+  --rbh-pill-warning-bg: #fff4db;
+  --rbh-pill-warning-text: #87580b;
+  --rbh-pill-muted-bg: #f2f3f5;
+  --rbh-pill-muted-text: rgba(0, 0, 0, 0.45);
+
   /* 外壳尺寸 */
   --rbh-header-height: 64px;
   --rbh-sider-width: 215px;

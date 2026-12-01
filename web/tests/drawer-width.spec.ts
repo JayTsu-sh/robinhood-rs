@@ -56,6 +56,13 @@ async function stub(page: Page) {
   }));
 }
 
+/** 详情内容区不得横向溢出：收窄后描述列表 / 表格应自行换行或内部滚动。 */
+async function expectContentFits(page: Page) {
+  const content = page.locator('.ant-drawer-content .rbh-drawer-detail-content').last();
+  await expect(content).toBeVisible();
+  expect(await content.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+}
+
 /**
  * 抽屉宽度在设计值与 92vw 之间取小。antd 5 的 Drawer `style` 落在根节点，
  * 必须用 `styles.wrapper` 才能约束 .ant-drawer-content-wrapper 的宽度。
@@ -69,6 +76,14 @@ async function expectDrawerWidth(page: Page, design: number) {
   expect(box!.width).toBeGreaterThanOrEqual(expected - 1);
 }
 
+const run = {
+  idExact: '77', policyIdExact: '42', revisionExact: '3', policyName: '执行时的策略',
+  state: 'finished', reason: null, candidateCount: 0, estimatedBytesExact: '0',
+  requestedBy: 'operator', createdAt: '2026-11-28T06:15:00Z', startedAt: null,
+  activationMode: 'enforced', policyMode: 'continuous', hasPendingOperations: false,
+  operationResults: { matchedCount: 0, pendingCount: 0, completedLogicalBytes: '0', byState: {} },
+};
+
 test('detail and form drawers cap their width at min(design, 92vw) on wide and narrow viewports', async ({ page }) => {
   await stub(page);
   const viewports: Viewport[] = [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
@@ -77,8 +92,9 @@ test('detail and form drawers cap their width at min(design, 92vw) on wide and n
     await page.goto('/console/#/policies');
     await page.getByRole('link', { name: '按访问时间降温' }).click();
     await expect(drawerTitle(page, '按访问时间降温')).toBeVisible();
-    // 详情：桌面 1000，窄屏回落到 92vw。
+    // 详情：桌面 1000，窄屏回落到 92vw；内容区不得横向溢出。
     await expectDrawerWidth(page, 1000);
+    await expectContentFits(page);
     await page.getByRole('button', { name: '关闭抽屉' }).click();
     await expect(drawerTitle(page, '按访问时间降温')).toHaveCount(0);
     await page.getByRole('link', { name: '新建策略' }).click();
@@ -87,5 +103,22 @@ test('detail and form drawers cap their width at min(design, 92vw) on wide and n
     await expectDrawerWidth(page, 720);
     await page.getByRole('button', { name: '关闭抽屉' }).click();
     await expect(drawerTitle(page, '新建策略')).toHaveCount(0);
+  }
+});
+
+test('run detail content fits the drawer at wide and narrow viewports', async ({ page }) => {
+  await page.route('**/api/runs/summary', (route) => route.fulfill({ json: {
+    total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
+    exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
+  } }));
+  await page.route(/\/api\/runs(?:\?|$)/, (route) => route.fulfill({ json: { items: [run], nextCursor: null } }));
+  await page.route('**/api/runs/77', (route) => route.fulfill({ json: run }));
+  await page.route('**/api/runs/77/telemetry', (route) => route.fulfill({ json: { controls: [], completions: [] } }));
+  const viewports: Viewport[] = [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
+  for (const viewport of viewports) {
+    await page.setViewportSize(viewport);
+    await page.goto('/console/#/runs/77');
+    await expect(drawerTitle(page, '运行 #77')).toBeVisible();
+    await expectContentFits(page);
   }
 });

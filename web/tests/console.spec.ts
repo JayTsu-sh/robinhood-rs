@@ -223,6 +223,12 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await expect(row.getByRole('link', { name: '#501' })).toHaveAttribute('href', '#/runs/501');
   const deleteButton = row.getByRole('button', { name: '删除策略' });
   await expect(deleteButton).toBeDisabled();
+  // Minor 11：禁用态删除按钮用 Tooltip 说明原因，避免只有 disabled 没有解释。
+  await page.locator('.rbh-disabled-action').hover();
+  await expect(page.locator('.ant-tooltip:visible'))
+    .toContainText('策略存在派发中/待核对运行，结束后可删除');
+  await page.mouse.move(0, 0);
+  await expect(page.locator('.ant-tooltip:visible')).toHaveCount(0);
   await expect(page.getByText('原生归档')).toHaveCount(0);
 
   // 查询两态：输入先留在草稿，回车或「查询」才生效。
