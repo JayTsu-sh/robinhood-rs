@@ -11,6 +11,7 @@ import ResourceDetailDrawer from '@/components/ResourceDetailDrawer';
 import ResourceManagement, { useResourceManagement } from '@/components/ResourceManagement';
 import CapacityBar from '@/components/CapacityBar';
 import { statisticIcon } from '@/components/Statistic';
+import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { CapacityStatus, MountStatus, STALE_AFTER_SECONDS, staleLabel, useObservationClock } from '@/components/ResourceStatus';
 import {
   HealthWarning, PoolFailureList, failedPools, filesystemAbnormal, memberHealth, mountIssueDetail, reasonText,
@@ -32,7 +33,7 @@ type ClusterRow = {
   health: ClusterHealth;
 };
 
-type ResourceFilter = 'normal' | 'abnormal' | 'unassigned';
+type ResourceFilter = 'normal' | 'abnormal' | 'pending' | 'unassigned';
 
 /** LISA 列表分页：右下、每页 10、不可改页大小，单页也展示总数文案。 */
 const pagination: TablePaginationConfig = {
@@ -43,7 +44,7 @@ const pagination: TablePaginationConfig = {
 
 function resourceColumns(
   now: number, filter: ResourceFilter | null, refresh: () => void,
-  selectRemoval: (resource: ResourceRegistration) => void,
+  selectRemoval: (resource: ResourceRegistration) => void, membershipAvailable: boolean,
 ): ProColumns<ClusterRow>[] {
   return [
     {
@@ -104,9 +105,10 @@ function resourceColumns(
     {
       title: '集群名称',
       width: 110,
+      // 没有归属快照时无法判定「未归属」：与统计不可用态一致显示 --，避免整表误报。
       render: (_, { registration }) => registration?.cluster
         ? <span className="lustre-long-value">{registration.cluster.name}</span>
-        : <span className="lustre-cell-note">未归属</span>,
+        : <span className="lustre-cell-note">{membershipAvailable ? '未归属' : EMPTY_TEXT}</span>,
     },
     {
       title: '挂载路径',
@@ -213,6 +215,9 @@ export default function Resources() {
   const { state, refresh, refreshing } = useInventory(listFilesystems, listFilesystems, { keepPrevious: true, queueRefresh: true });
   const { management, error: managementError, refresh: reloadManagement } = useResourceManagement();
   const [removalTarget, selectRemoval] = useState<ResourceRegistration>();
+  // 成员归属快照决定整条统计条是否可信：从未成功读取时统计无意义（显示 -- 且筛选禁用），
+  // 曾成功而当前刷新失败时沿用上一次数值，只做 stale 提示。
+  const metricsAvailable = management !== undefined;
   const status = state.status === 'ready' && !management && !managementError ? 'loading' : state.status;
   const registrations = new Map(management?.resources.map((resource) => [resource.id, resource]));
   const now = useObservationClock();
@@ -220,7 +225,8 @@ export default function Resources() {
   const navigate = useNavigate();
   const location = useLocation();
   const filter = params.get('health');
-  const healthFilter = filter === 'normal' || filter === 'abnormal' || filter === 'unassigned' ? filter : null;
+  const healthFilter = filter === 'normal' || filter === 'abnormal' || filter === 'pending' || filter === 'unassigned'
+    ? filter : null;
   const detailId = params.get('filesystem');
   const missingFilesystem = location.pathname === '/resources/detail' && !detailId;
   // 抽屉打开时列表仍在页面底层，但列表刷新由详情独占：同一批 SSE 通知只触发一次详情读取，
@@ -271,30 +277,26 @@ export default function Resources() {
       clusters.set(id, health);
     }
   }
-  const healthCounts = { normal: 0, abnormal: 0 };
-  for (const health of clusters.values()) {
-    if (health !== 'pending') healthCounts[health] += 1;
-  }
+  // pending 也是已归属集群的一种状态，单独计数展示；不并入异常。
+  const healthCounts = { normal: 0, abnormal: 0, pending: 0 };
+  for (const health of clusters.values()) healthCounts[health] += 1;
   const rows = allRows.filter(({ registration }) => {
     const id = registration?.cluster?.id;
-    if (healthFilter === null) return true;
+    // 归属信息不可用时统计与筛选都无从计算：保留全量行，不能把列表过滤成空。
+    if (healthFilter === null || !metricsAvailable) return true;
     if (healthFilter === 'unassigned') return !id;
     return !!id && clusters.get(id) === healthFilter;
   });
   const clusterNames = [...new Set(management?.resources.flatMap(({ cluster }) => cluster ? [cluster.name] : []))]
     .sort((a, b) => a.localeCompare(b, 'zh-CN'));
   // 计数只显示裸数值；单位由下方标签表达，避免「1 个集群」这类重复后缀。
-  const clusterStats = [
+  const metrics = [
     { label: '正常集群', value: healthCounts.normal, color: 'green', filter: 'normal' as const },
     { label: '异常集群', value: healthCounts.abnormal, color: 'amber', filter: 'abnormal' as const },
-  ];
-  const filesystemStats = [
+    // 新注册且已挂载、但还没拿到首份快照的集群落 pending：单独成项，不并入异常。
+    { label: '待确认集群', value: healthCounts.pending, color: 'gray', filter: 'pending' as const },
     { label: '未归属文件系统', value: unassigned, color: 'blue', filter: 'unassigned' as const },
   ];
-  // 集群统计暂隐藏，待集群列表需求确认后恢复；定义与数据保留，便于后续集群列表复用。
-  const showClusterStats = false;
-  type Metric = (typeof clusterStats)[number] | (typeof filesystemStats)[number];
-  const metrics: Metric[] = showClusterStats ? [...clusterStats, ...filesystemStats] : filesystemStats;
 
   function refreshResources() {
     refresh();
@@ -326,7 +328,7 @@ export default function Resources() {
   return (
     <div className="lustre-resources">
       <InventoryPage
-        title="Lustre 文件系统"
+        title="Lustre 集群"
         status={status}
         error={state.status === 'error' ? state.message : undefined}
         refreshError={state.status === 'ready' ? state.refreshError : undefined}
@@ -338,42 +340,53 @@ export default function Resources() {
             action={<Button onClick={() => navigate('/resources')}>返回 Lustre 文件系统列表</Button>} />
         )}
         {managementError && (
-          <Alert type="warning" showIcon message="集群挂载信息读取失败" description={managementError}
+          // 一条告警统一表达两种态：从未成功（统计 -- 且筛选禁用）与刷新失败（沿用旧值，可能过期）。
+          <Alert type="warning" showIcon
+            message={metricsAvailable ? '集群挂载信息可能已过期' : '集群挂载信息读取失败'}
+            description={metricsAvailable
+              ? `统计沿用上一次成功读取的归属数据，可能已过期：${managementError}`
+              : `成员归属不可用，集群统计暂显示 ${EMPTY_TEXT} 且健康筛选已禁用：${managementError}`}
             action={<Button onClick={reloadManagement}>重试</Button>} />
         )}
         <div className="lustre-metrics">
           {metrics.map(({ label, value, color, filter }) => {
-            const active = healthFilter === filter;
+            const active = metricsAvailable && healthFilter === filter;
             return (
               <button type="button" key={filter}
                 className={`lustre-metric lustre-metric-${color}${active ? ' lustre-metric-active' : ''}`}
                 aria-pressed={active}
+                aria-disabled={!metricsAvailable}
                 aria-label={`筛选${label}`}
                 aria-describedby={`lustre-metric-${filter}`}
-                onClick={() => navigate(active ? '/resources' : `/resources?health=${filter}`)}
+                disabled={!metricsAvailable}
+                onClick={metricsAvailable
+                  ? () => navigate(active ? '/resources' : `/resources?health=${filter}`)
+                  : undefined}
               >
                 <span className="lustre-metric-value" id={`lustre-metric-${filter}`}>
-                  <strong>{value}</strong>
+                  <strong>{metricsAvailable ? value : EMPTY_TEXT}</strong>
                 </span>
                 <span className="lustre-metric-label">
                   {filter === 'normal' && statisticIcon('success')}
                   {filter === 'abnormal' && statisticIcon('error')}
+                  {filter === 'pending' && statisticIcon('loading')}
                   <span>{label}{active && ' · 已筛选'}</span>
                 </span>
               </button>
             );
           })}
         </div>
+        <h2 className="lustre-table-title">Lustre 文件系统</h2>
         <div className="rbh-table-panel">
           <ProTable
-            columns={resourceColumns(now, healthFilter, refreshResources, selectRemoval)}
+            columns={resourceColumns(now, healthFilter, refreshResources, selectRemoval, metricsAvailable)}
             dataSource={rows}
             rowKey="key"
             search={false}
             options={false}
             headerTitle={management?.canCreateMount || healthFilter ? (
               <Flex align="center" gap={12} wrap className="lustre-table-heading">
-                {/* LISA 列表：表格上方不放小节标题，工具栏左组只保留创建入口与筛选清除。 */}
+                {/* 小节标题在统计条下方、表格面板之上；工具栏左组只保留创建入口与筛选清除。 */}
                 {management?.canCreateMount && (
                   <ResourceManagement key="add" clusterNames={clusterNames}
                     onRefresh={refreshResources} presentation="drawer" />
