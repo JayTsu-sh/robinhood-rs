@@ -458,3 +458,109 @@ test('policy overview statistics and run history coalesce repeated SSE notificat
   await expect(page.getByRole('link', { name: '#108' })).toBeVisible({ timeout: 5_000 });
   expect(historyRequests).toBeLessThanOrEqual(4);
 });
+
+test('policy execution history disables pagination during delayed page loads and prevents duplicate cursors on consecutive Next clicks', async ({ page }) => {
+  const sendPolicyEvent = await controlPolicyEvents(page);
+  const requestedCursors: (string | null)[] = [];
+  let releasePage2: (() => void) | undefined;
+  const page2Gate = new Promise<void>((resolve) => {
+    releasePage2 = resolve;
+  });
+
+  const definition = {
+    apiVersion: 'hsm.storage.io/v1alpha3',
+    kind: 'Policy',
+    metadata: { name: 'pagination-guard', description: '分页防重复游标测试' },
+    spec: {
+      enabled: true,
+      target: { filesystem: 'lab-a', objectType: 'file' },
+      trigger: { type: 'periodic', interval: '1m' },
+      objective: { type: 'exhaust' },
+      rules: {
+        defaults: { action: { type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold' } } },
+        entries: [{ name: 'rule-1', decision: 'execute', match: { field: 'object.size', op: 'gte', value: 1024 } }],
+      },
+      execution: { activation: { mode: 'preview' }, budget: { run: { maxOperations: 10, maxSubmitAttempts: 10 } } },
+    },
+  };
+
+  const makeRun = (idExact: string) => ({
+    idExact, policyIdExact: '42', revisionExact: '1', policyName: 'pagination-guard',
+    state: 'previewed', reason: null, candidateCount: 0, estimatedBytesExact: '0', triggerSource: 'scheduled',
+    createdAt: '2026-12-01T08:00:00Z', startedAt: '2026-12-01T08:00:00Z', finishedAt: '2026-12-01T08:00:01Z',
+    activationMode: 'preview', policyMode: 'continuous',
+  });
+
+  await page.route(/\/api\/policies\/42(?:\?|$)/, (route) => route.fulfill({
+    json: {
+      id: 42,
+      revision: 1,
+      idExact: '42',
+      revisionExact: '1',
+      definition,
+      resourceBindings: [],
+      latestRun: { id: '301', revision: '1', state: 'previewed', startedAt: '2026-12-01T08:00:00Z' },
+    },
+  }));
+  await page.route('**/api/policies/42/revisions/1/definition', (route) => route.fulfill({
+    contentType: 'application/json',
+    body: JSON.stringify(definition),
+  }));
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, (route) => route.fulfill({
+    json: {
+      total: 3, queued: 0, running: 0, paused: 0, ended: 3, exceptionRuns: 0,
+      completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
+    },
+  }));
+  await page.route(/\/api\/runs(?:\?|$)/, async (route) => {
+    const beforeId = new URL(route.request().url()).searchParams.get('beforeId');
+    requestedCursors.push(beforeId);
+    if (beforeId === null) {
+      return route.fulfill({ json: { items: [makeRun('301')], nextCursor: '301' } });
+    }
+    if (beforeId === '301') {
+      await page2Gate;
+      return route.fulfill({ json: { items: [makeRun('201')], nextCursor: '201' } });
+    }
+    if (beforeId === '201') {
+      return route.fulfill({ json: { items: [makeRun('101')], nextCursor: null } });
+    }
+    return route.fulfill({ status: 400, json: { error: `unexpected cursor ${beforeId}` } });
+  });
+
+  try {
+    await page.goto('/console/#/policies/42');
+    await page.getByRole('tab', { name: '执行历史' }).click();
+    await expect(page.getByRole('link', { name: '#301' })).toBeVisible();
+    await expect(page.getByText('第 1 页')).toBeVisible();
+
+    const prevButton = page.getByRole('button', { name: '上一页' });
+    const nextButton = page.getByRole('button', { name: '下一页' });
+    await expect(nextButton).toBeEnabled();
+
+    await nextButton.click();
+    await expect(page.getByText('第 2 页')).toBeVisible();
+    await expect(nextButton).toBeDisabled();
+    await expect(prevButton).toBeDisabled();
+    await nextButton.click({ force: true });
+    await expect(page.getByText('第 2 页')).toBeVisible();
+    expect(requestedCursors).toEqual([null, '301']);
+
+    releasePage2?.();
+    await expect(page.getByRole('link', { name: '#201' })).toBeVisible();
+    await expect(nextButton).toBeEnabled();
+    await expect(prevButton).toBeEnabled();
+
+    await nextButton.click();
+    await expect(page.getByRole('link', { name: '#101' })).toBeVisible();
+    await expect(page.getByText('第 3 页')).toBeVisible();
+    await expect(nextButton).toBeDisabled();
+    expect(requestedCursors).toEqual([null, '301', '201']);
+
+    await sendPolicyEvent('run', '42');
+    await expect(page.getByRole('link', { name: '#101' })).toBeVisible();
+    await expect(page.getByText('第 3 页')).toBeVisible();
+  } finally {
+    releasePage2?.();
+  }
+});
