@@ -118,10 +118,10 @@ async fn create_policy(
     Json(document): Json<serde_json::Value>,
 ) -> Result<(StatusCode, Json<SavedPolicy>), ApiError> {
     policy::validate_policy_version(&document)?;
-    let actor = writers.authorize(&headers)?;
+    writers.authorize(&headers)?;
     let saved = state
         .policy_store
-        .save_policy(&state.entry_store, PolicyWrite::Create, &document, actor)
+        .save_policy(&state.entry_store, PolicyWrite::Create, &document)
         .await?;
     Ok((StatusCode::CREATED, Json(saved)))
 }
@@ -171,7 +171,7 @@ async fn update_policy(
     headers: HeaderMap, Json(document): Json<serde_json::Value>,
 ) -> Result<Response, ApiError> {
     policy::validate_policy_version(&document)?;
-    let actor = writers.authorize(&headers)?;
+    writers.authorize(&headers)?;
     let expected_revision = expected_policy_revision(&headers)?;
     let saved = state
         .policy_store
@@ -179,7 +179,6 @@ async fn update_policy(
             &state.entry_store,
             PolicyWrite::Update { id, expected_revision },
             &document,
-            actor,
         )
         .await?;
     Ok(if expected_revision.is_some() {
@@ -220,7 +219,7 @@ async fn set_policy_enabled(
     State(state): State<AppState>, Path(id): Path<u64>, Extension(writers): Extension<crate::PolicyWriters>,
     headers: HeaderMap, Json(activation): Json<PolicyActivation>,
 ) -> Result<Json<SavedPolicy>, ApiError> {
-    let actor = writers.authorize(&headers)?;
+    writers.authorize(&headers)?;
     let expected = expected_policy_revision(&headers)?;
     let row = state
         .policy_store
@@ -239,7 +238,6 @@ async fn set_policy_enabled(
                     expected_revision: expected.or(Some(row.revision)),
                 },
                 &definition,
-                actor,
             )
             .await?,
     ))
@@ -326,7 +324,7 @@ async fn run_policy_now(
     State(state): State<AppState>, Path(id): Path<u64>, Extension(writers): Extension<crate::PolicyWriters>,
     headers: HeaderMap, body: axum::body::Bytes,
 ) -> Result<Response, ApiError> {
-    let actor = writers.authorize(&headers)?;
+    writers.authorize(&headers)?;
     if !body.is_empty() {
         let request: RunRequest = serde_json::from_slice(&body)
             .map_err(|error| ApiError::BadRequest(format!("invalid policy run request: {error}")))?;
@@ -335,10 +333,7 @@ async fn run_policy_now(
         }
     }
     let expected_revision = expected_policy_revision(&headers)?;
-    let run = state
-        .policy_store
-        .request_policy_run(id, actor, expected_revision)
-        .await?;
+    let run = state.policy_store.request_policy_run(id, expected_revision).await?;
     Ok((
         StatusCode::ACCEPTED,
         Json(serde_json::json!({"runId": run, "runIdExact": run.to_string()})),
@@ -1865,7 +1860,7 @@ pub(crate) mod scoped_api_tests {
             .await;
         response.assert_status(StatusCode::CREATED);
         let created = response.json::<Value>();
-        assert_eq!(created["modifiedBy"], "config-operator");
+        assert!(created.get("modifiedBy").is_none());
         assert_eq!(created["revision"], 1);
         let list = server.get(base).await;
         list.assert_status_ok();
@@ -1952,7 +1947,7 @@ pub(crate) mod scoped_api_tests {
         let tombstone = server.get(&format!("{selector_url}/revisions/4")).await;
         tombstone.assert_status_ok();
         let tombstone = tombstone.json::<Value>();
-        assert_eq!(tombstone["modifiedBy"], "config-operator");
+        assert!(tombstone.get("modifiedBy").is_none());
         assert!(tombstone["definition"].is_null());
         server
             .get(&format!("{selector_url}/revisions/1"))

@@ -67,8 +67,8 @@ export function executionMode(mode: string | null) {
   return mode ?? '—';
 }
 
-export function executionTrigger({ requestedBy }: Pick<RunHistory, 'requestedBy'>) {
-  return requestedBy === null ? '周期调度' : '手动提交';
+export function executionTrigger({ triggerSource }: Pick<RunHistory, 'triggerSource'>) {
+  return triggerSource === 'scheduled' ? '周期调度' : '手动提交';
 }
 
 export function LatestRunLink({ run }: { run?: LatestRun }) {

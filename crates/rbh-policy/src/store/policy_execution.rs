@@ -35,7 +35,7 @@ use crate::{
 
 const BATCH_SIZE: usize = 64;
 const RUN_FIELDS: &str =
-    "id, policy_id, revision, state, reason, candidate_count, estimated_bytes, requested_by, created_at, started_at,
+    "id, policy_id, revision, state, reason, candidate_count, estimated_bytes, trigger_source, created_at, started_at,
      heat_deferred_by_reason, directory_scope, paused_millis,
      CASE WHEN state IN ('previewed','finished','deferred','cancelled') THEN updated_at END AS finished_at";
 const OPERATION_FIELDS: &str =
@@ -53,7 +53,7 @@ pub struct PolicyRun {
     pub reason: Option<String>,
     pub candidate_count: Option<u64>,
     pub estimated_bytes: Option<u64>,
-    pub requested_by: Option<String>,
+    pub trigger_source: String,
     pub created_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
@@ -188,9 +188,7 @@ impl PolicyStore {
     }
 
     #[tracing::instrument(skip(self))]
-    pub async fn request_policy_run(
-        &self, id: u64, actor: &str, expected_revision: Option<u64>,
-    ) -> Result<u64, PolicyError> {
+    pub async fn request_policy_run(&self, id: u64, expected_revision: Option<u64>) -> Result<u64, PolicyError> {
         let mut tx = self.lock_configuration().await?;
         let row: Option<(u64, Json<Value>)> =
             sqlx::query_as("SELECT revision, definition FROM policies WHERE id = ? AND name IS NOT NULL FOR UPDATE")
@@ -225,10 +223,9 @@ impl PolicyStore {
                 Ok(existing)
             };
         }
-        let run = sqlx::query("INSERT INTO policy_runs (policy_id, revision, requested_by) VALUES (?, ?, ?)")
+        let run = sqlx::query("INSERT INTO policy_runs (policy_id, revision, trigger_source) VALUES (?, ?, 'manual')")
             .bind(id)
             .bind(revision)
-            .bind(actor)
             .execute(&mut *tx)
             .await?
             .last_insert_id();
@@ -269,18 +266,15 @@ impl PolicyStore {
         .bind(id)
         .execute(&mut *tx)
         .await?;
-        sqlx::query(
-            "INSERT INTO policy_run_controls (run_id, action, actor, occurred_at) VALUES (?, ?, ?, UTC_TIMESTAMP(6))",
-        )
-        .bind(id)
-        .bind(match control {
-            RunControl::Pause => "pause",
-            RunControl::Resume => "resume",
-            RunControl::Cancel => "cancel",
-        })
-        .bind(actor)
-        .execute(&mut *tx)
-        .await?;
+        sqlx::query("INSERT INTO policy_run_controls (run_id, action, occurred_at) VALUES (?, ?, UTC_TIMESTAMP(6))")
+            .bind(id)
+            .bind(match control {
+                RunControl::Pause => "pause",
+                RunControl::Resume => "resume",
+                RunControl::Cancel => "cancel",
+            })
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         tracing::info!(
             run_id = id,
@@ -434,7 +428,7 @@ impl PolicyStore {
                 self.finish_run(&run, "finished", None, None).await
             };
         }
-        if run.requested_by.is_none()
+        if run.trigger_source == "scheduled"
             && run.candidate_count.is_none()
             && let Some((high, _)) = policy.pool_watermarks
         {
@@ -681,7 +675,7 @@ impl PolicyStore {
             if recorded.is_some() {
                 continue;
             }
-            if run.requested_by.is_none()
+            if run.trigger_source == "scheduled"
                 && let Some((_, low)) = policy.pool_watermarks
             {
                 let migration = policy.pool_migration().expect("validated pool usage trigger");

@@ -93,7 +93,6 @@ function Details({ row, historical, refresh }: { row: PolicyRevision; historical
                 { key: 'name', label: '策略名称', children: metadata.name },
                 { key: 'id', label: '策略 ID', children: id },
                 { key: 'description', label: '描述', children: metadata.description || '—' },
-                { key: 'actor', label: '保存者', children: row.modifiedBy ?? '—' },
                 { key: 'filesystem', label: '文件系统', children: <Link to={filesystemDetailsPath(spec.target.filesystem)}>{spec.target.filesystem}</Link> },
                 { key: 'pools', label: '源池 → 目标池', children: pair && `${pair.sourcePool} → ${pair.targetPool}` },
                 { key: 'root', label: '起始目录', children: spec.target.directoryScope?.root ?? '未限定目录' },

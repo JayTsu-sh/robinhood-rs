@@ -236,7 +236,6 @@ CREATE TABLE `policy_revisions` (
   `revision` bigint unsigned NOT NULL,
   `definition` JSON NOT NULL,
   `resource_bindings` JSON DEFAULT NULL,
-  `modified_by` varchar(255) DEFAULT NULL,
   PRIMARY KEY (`policy_id`,`revision`),
   CONSTRAINT `fk_policy_revisions_policy` FOREIGN KEY (`policy_id`) REFERENCES `policies` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
@@ -259,7 +258,6 @@ CREATE TABLE `policy_resource_revisions` (
   `name` varchar(253) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   `revision` bigint unsigned NOT NULL,
   `definition` JSON DEFAULT NULL,
-  `modified_by` varchar(255) NOT NULL,
   PRIMARY KEY (`kind`,`name`,`revision`),
   CONSTRAINT `policy_resource_revisions_ibfk_1` FOREIGN KEY (`kind`, `name`) REFERENCES `policy_resource_heads` (`kind`, `name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
@@ -305,7 +303,7 @@ CREATE TABLE `policy_runs` (
   `cursor_id` binary(16) DEFAULT NULL,
   `cursor_value` bigint DEFAULT NULL,
   `paused_millis` bigint unsigned NOT NULL DEFAULT 0,
-  `requested_by` varchar(255) DEFAULT NULL,
+  `trigger_source` enum('scheduled','manual') NOT NULL DEFAULT 'scheduled',
   `created_at` datetime(6) NOT NULL DEFAULT current_timestamp(6),
   `started_at` datetime(6) DEFAULT NULL,
   `updated_at` datetime(6) NOT NULL DEFAULT current_timestamp(6) ON UPDATE current_timestamp(6),
@@ -359,7 +357,6 @@ CREATE TABLE `policy_run_controls` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `run_id` bigint unsigned NOT NULL,
   `action` enum('pause','resume','cancel') NOT NULL,
-  `actor` varchar(255) NOT NULL,
   `occurred_at` datetime(6) NOT NULL DEFAULT current_timestamp(6),
   PRIMARY KEY (`id`),
   KEY `idx_run_controls_run` (`run_id`,`id`),

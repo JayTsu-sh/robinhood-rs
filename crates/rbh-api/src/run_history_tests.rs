@@ -39,14 +39,14 @@ async fn history_fixture(prefix: &str) -> (EntryStore, TestServer, u64, String) 
     (entries, policy_test_server(state), policy, name)
 }
 
-async fn insert_run(entries: &EntryStore, policy: u64, revision: u64, state: &str, actor: Option<&str>) -> u64 {
+async fn insert_run(entries: &EntryStore, policy: u64, revision: u64, state: &str, trigger_source: &str) -> u64 {
     sqlx::query(
-        "INSERT INTO policy_runs (policy_id, revision, state, requested_by, estimated_bytes) VALUES (?, ?, ?, ?, 9007199254740993)",
+        "INSERT INTO policy_runs (policy_id, revision, state, trigger_source, estimated_bytes) VALUES (?, ?, ?, ?, 9007199254740993)",
     )
     .bind(policy)
     .bind(revision)
     .bind(state)
-    .bind(actor)
+    .bind(trigger_source)
     .execute(entries.pool())
     .await
     .unwrap()
@@ -76,7 +76,7 @@ async fn operator_controls_are_persisted_and_history_keeps_file_evidence() {
         .execute(entries.pool())
         .await
         .unwrap();
-    let run = insert_run(&entries, policy, 2, "queued", Some("requester")).await;
+    let run = insert_run(&entries, policy, 2, "queued", "manual").await;
     let control = format!("/api/runs/{run}/control");
     for (action, expected) in [("pause", "paused"), ("resume", "queued"), ("cancel", "cancelled")] {
         server
@@ -119,7 +119,7 @@ async fn operator_controls_are_persisted_and_history_keeps_file_evidence() {
     telemetry.assert_status_ok();
     let telemetry = telemetry.json::<Value>();
     assert_eq!(telemetry["controls"][0]["action"], "cancel");
-    assert_eq!(telemetry["controls"][0]["actor"], "config-operator");
+    assert!(telemetry["controls"][0].get("actor").is_none());
     assert_eq!(telemetry["completions"][0]["logicalBytes"], "256");
 }
 
@@ -127,10 +127,10 @@ async fn operator_controls_are_persisted_and_history_keeps_file_evidence() {
 #[ignore = "requires isolated MariaDB"]
 async fn run_history_filters_before_paging_and_reads_pinned_revisions() {
     let (entries, server, policy, original_name) = history_fixture("runs").await;
-    let old = insert_run(&entries, policy, 1, "finished", Some("operator")).await;
-    let recent = insert_run(&entries, policy, 2, "deferred", None).await;
+    let old = insert_run(&entries, policy, 1, "finished", "manual").await;
+    let recent = insert_run(&entries, policy, 2, "deferred", "scheduled").await;
     let other = history_fixture("runs").await;
-    let unrelated = insert_run(&entries, other.2, 1, "finished", None).await;
+    let unrelated = insert_run(&entries, other.2, 1, "finished", "scheduled").await;
     let list = format!("/api/runs?policyId={policy}&limit=1");
     let response = server.get(&list).await;
     response.assert_status_ok();
@@ -197,7 +197,8 @@ async fn run_history_filters_before_paging_and_reads_pinned_revisions() {
     assert_eq!(run["policyName"], original_name);
     assert_eq!(run["activationMode"], "preview");
     assert_eq!(run["policyMode"], "continuous");
-    assert_eq!(run["requestedBy"], "operator");
+    assert_eq!(run["triggerSource"], "manual");
+    assert!(run.get("requestedBy").is_none());
     assert_eq!(run["estimatedBytesExact"], "9007199254740993");
     assert!(run["startedAt"].is_null());
     let revision = server.get(&format!("/api/policies/{policy}/revisions/1")).await;
@@ -218,9 +219,9 @@ async fn policy_inventory_prefers_active_runs_and_falls_back_to_latest() {
     response.assert_status_ok();
     assert!(response.json::<Value>()["latestRun"].is_null());
 
-    let active = insert_run(&entries, policy, 1, "running", None).await;
-    let queued = insert_run(&entries, policy, 2, "queued", None).await;
-    let latest = insert_run(&entries, policy, 2, "deferred", None).await;
+    let active = insert_run(&entries, policy, 1, "running", "scheduled").await;
+    let queued = insert_run(&entries, policy, 2, "queued", "scheduled").await;
+    let latest = insert_run(&entries, policy, 2, "deferred", "scheduled").await;
     let response = server.get(&detail).await;
     response.assert_status_ok();
     assert_eq!(response.json::<Value>()["latestRun"]["id"], active.to_string());
@@ -253,7 +254,7 @@ async fn policy_inventory_prefers_active_runs_and_falls_back_to_latest() {
 #[ignore = "requires isolated MariaDB"]
 async fn operation_history_filters_beyond_one_hundred_rows_and_refreshes_layout_evidence() {
     let (entries, server, policy, name) = history_fixture("files").await;
-    let run = insert_run(&entries, policy, 1, "finished", Some("operator")).await;
+    let run = insert_run(&entries, policy, 1, "finished", "manual").await;
     let plan = json!({"sourcePool":"hot","targetPool":"cold","stripeCount":2,"stripeSize":1048576});
     let evidence =
         json!({"source":"lustre_layout","pool":"cold","ostIndices":[8,9],"observedAtMicros":1795852800000000_u64});
@@ -437,7 +438,7 @@ async fn operation_history_filters_beyond_one_hundred_rows_and_refreshes_layout_
 #[ignore = "requires isolated MariaDB"]
 async fn exception_report_covers_more_than_one_page_and_combines_the_same_reason_across_states() {
     let (entries, server, policy, name) = history_fixture("anomalies").await;
-    let run = insert_run(&entries, policy, 1, "finished", None).await;
+    let run = insert_run(&entries, policy, 1, "finished", "scheduled").await;
     let mut tx = entries.pool().begin().await.unwrap();
     for oid in 1..=103 {
         let (state, reason) = match oid {

@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 const run = {
   idExact: '9007199254740993', policyIdExact: '42', revisionExact: '3', policyName: '执行时的策略',
   state: 'finished', reason: null, candidateCount: 105,
-  estimatedBytesExact: '9007199254740993', requestedBy: 'operator',
+  estimatedBytesExact: '9007199254740993', triggerSource: 'manual',
   createdAt: '2026-11-28T06:15:00Z', startedAt: null, activationMode: 'enforced',
   policyMode: 'continuous',
 };
@@ -123,7 +123,10 @@ test('runs page and active run controls omit operator approval UI while keeping 
     json: { ...run, idExact: '501', state, hasPendingOperations: false },
   }));
   await page.route('**/api/runs/501/telemetry', (route) => route.fulfill({
-    json: { controls: [], completions: [] },
+    json: {
+      controls: controls.map((action, index) => ({ action, occurredAtMillis: 1_764_310_500_000 + index * 1_000 })),
+      completions: [],
+    },
   }));
   await page.route('**/api/runs/501/control', (route) => {
     const { action } = route.request().postDataJSON() as { action: string };
@@ -139,11 +142,16 @@ test('runs page and active run controls omit operator approval UI while keeping 
   await page.keyboard.press('Escape');
 
   await page.getByRole('link', { name: '#501', exact: true }).click();
+  await expect(page.getByText('请求人')).toHaveCount(0);
+  await expect(page.getByText('触发来源')).toBeVisible();
+  await expect(page.getByText('手动提交')).toBeVisible();
   await expect(page.getByText('本次批准人')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '批准本次运行' })).toHaveCount(0);
   await page.getByRole('button', { name: '暂停', exact: true }).click();
   await page.getByRole('dialog', { name: '暂停' }).getByRole('button', { name: '暂停', exact: true }).click();
   await expect(page.getByRole('button', { name: '恢复', exact: true })).toBeVisible();
+  await expect(page.getByText('操作员暂停', { exact: false })).toBeVisible();
+  await expect(page.getByText('操作员暂停（', { exact: false })).toHaveCount(0);
   await page.getByRole('button', { name: '恢复', exact: true }).click();
   await page.getByRole('dialog', { name: '恢复' }).getByRole('button', { name: '恢复', exact: true }).click();
   await expect(page.getByRole('button', { name: '暂停', exact: true })).toBeVisible();

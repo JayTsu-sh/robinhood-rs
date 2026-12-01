@@ -18,8 +18,8 @@ export default function RunTelemetry({ run, refreshKey }: { run: RunDetail; refr
     ...(run.finishedAt ? [{ time: Date.parse(run.finishedAt), label:
       run.state === 'previewed' ? '仅评估完成' : run.state === 'cancelled' ? '运行取消' :
       run.state === 'deferred' ? '运行暂缓' : '派发结束' }] : []),
-    ...(telemetry?.controls.map(({ action, actor, occurredAtMillis }) =>
-      ({ time: occurredAtMillis, label: `${controlLabels[action] ?? action}（${actor}）` })) ?? []),
+    ...(telemetry?.controls.map(({ action, occurredAtMillis }) =>
+      ({ time: occurredAtMillis, label: controlLabels[action] ?? action })) ?? []),
   ].filter(({ time }) => Number.isFinite(time)).sort((a, b) => b.time - a.time);
   const count = run.operationResults?.matchedCount;
   const candidates = run.candidateCount;

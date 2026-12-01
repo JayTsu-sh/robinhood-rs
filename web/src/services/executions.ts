@@ -22,7 +22,7 @@ export interface RunHistory {
   reason: string | null;
   candidateCount: number | null;
   estimatedBytesExact: string | null;
-  requestedBy: string | null;
+  triggerSource: 'scheduled' | 'manual';
   createdAt: string;
   operationResults?: OperationResults;
 }
@@ -112,7 +112,7 @@ export function getRunStatistics(signal: AbortSignal, policyId?: string) {
 }
 
 interface RunTelemetry {
-  controls: { action: string; actor: string; occurredAtMillis: number }[];
+  controls: { action: string; occurredAtMillis: number }[];
   completions: { minute: number; logicalBytes: string }[];
 }
 

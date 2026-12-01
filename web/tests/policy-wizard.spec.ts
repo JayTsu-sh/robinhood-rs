@@ -152,7 +152,6 @@ test('step 5, preview, and policy details omit governance bindings while keeping
       revisionExact: '1',
       definition: savedPayload,
       resourceBindings: bindings,
-      modifiedBy: 'operator',
     },
   }));
   await page.route('**/api/policies/42/revisions/1/definition', (route) => route.fulfill({
@@ -214,6 +213,7 @@ test('step 5, preview, and policy details omit governance bindings while keeping
 
   await page.getByRole('button', { name: '保存策略' }).click();
   await expect(page.getByRole('heading', { name: 'enforced-no-governance', exact: true })).toBeVisible();
+  await expect(page.getByText('保存者')).toHaveCount(0);
   const savedSpec = savedPayload?.spec as { execution?: Record<string, unknown>; governance?: unknown } | undefined;
   expect(savedSpec).not.toHaveProperty('governance');
   expect(savedSpec?.execution).not.toHaveProperty('profileRef');

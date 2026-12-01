@@ -61,7 +61,6 @@ pub struct PolicyRevision {
     pub revision_exact: String,
     pub definition: Json<serde_json::Value>,
     pub resource_bindings: Option<Json<Vec<ResourceBinding>>>,
-    pub modified_by: Option<String>,
     #[sqlx(skip)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub latest_run: Option<LatestRun>,
@@ -96,7 +95,7 @@ impl SavedPolicy {
     }
 }
 
-const POLICY_REVISION_FIELDS: &str = "r.policy_id AS id, r.revision, r.definition, r.resource_bindings, r.modified_by,
+const POLICY_REVISION_FIELDS: &str = "r.policy_id AS id, r.revision, r.definition, r.resource_bindings,
     CAST(r.policy_id AS CHAR) AS id_exact, CAST(r.revision AS CHAR) AS revision_exact";
 
 const POLICY_HEAD_REVISION: &str = "SELECT revision FROM policies WHERE id = ? AND name IS NOT NULL";
@@ -220,7 +219,7 @@ impl PolicyStore {
 
     #[tracing::instrument(skip(self, entries, document))]
     pub async fn save_policy(
-        &self, entries: &EntryStore, write: PolicyWrite, document: &serde_json::Value, actor: &str,
+        &self, entries: &EntryStore, write: PolicyWrite, document: &serde_json::Value,
     ) -> Result<SavedPolicy, PolicyError> {
         let input = policy::parse(document)?;
         // Report stale edits before probing resources; check again under the write lock.
@@ -237,7 +236,7 @@ impl PolicyStore {
         }
         if let PolicyWrite::Update { id, expected_revision } = write
             && document["spec"]["enabled"] == false
-            && let Some(saved) = self.deactivate_policy(id, expected_revision, document, actor).await?
+            && let Some(saved) = self.deactivate_policy(id, expected_revision, document).await?
         {
             return Ok(saved);
         }
@@ -344,7 +343,7 @@ impl PolicyStore {
             .last_insert_id();
             (id, 1)
         };
-        record_policy_revision(&mut tx, id, bindings, actor).await?;
+        record_policy_revision(&mut tx, id, bindings).await?;
         tx.commit().await?;
         Ok(SavedPolicy::new(id, revision))
     }
@@ -352,7 +351,7 @@ impl PolicyStore {
     // Stopping dispatch must work even if the resources used by the current
     // policy have become unavailable. Edits still go through full validation.
     async fn deactivate_policy(
-        &self, id: u64, expected_revision: Option<u64>, document: &serde_json::Value, actor: &str,
+        &self, id: u64, expected_revision: Option<u64>, document: &serde_json::Value,
     ) -> Result<Option<SavedPolicy>, PolicyError> {
         let mut tx = self.lock_configuration().await?;
         let row: PolicyRevision = sqlx::query_as(&format!(
@@ -385,7 +384,6 @@ impl PolicyStore {
             &mut tx,
             id,
             row.resource_bindings.map(|bindings| bindings.0).unwrap_or_default(),
-            actor,
         )
         .await?;
         tx.commit().await?;
@@ -558,14 +556,13 @@ impl PolicyStore {
 }
 
 async fn record_policy_revision(
-    tx: &mut Transaction<'_, MySql>, id: u64, bindings: Vec<ResourceBinding>, actor: &str,
+    tx: &mut Transaction<'_, MySql>, id: u64, bindings: Vec<ResourceBinding>,
 ) -> Result<(), PolicyError> {
     sqlx::query(
-        "INSERT INTO policy_revisions (policy_id, revision, definition, resource_bindings, modified_by)
-         SELECT id, revision, definition, ?, ? FROM policies WHERE id = ?",
+        "INSERT INTO policy_revisions (policy_id, revision, definition, resource_bindings)
+         SELECT id, revision, definition, ? FROM policies WHERE id = ?",
     )
     .bind(Json(bindings))
-    .bind(actor)
     .bind(id)
     .execute(&mut **tx)
     .await?;
