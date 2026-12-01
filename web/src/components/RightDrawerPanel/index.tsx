@@ -85,7 +85,7 @@ export default function RightDrawerPanel({
       onClose={onClose}
       aria-labelledby={titleId}
       {...drawerProps}
-      style={{ maxWidth: '92vw', ...drawerProps?.style }}
+      styles={{ ...drawerProps?.styles, wrapper: { maxWidth: '92vw', ...drawerProps?.styles?.wrapper } }}
     >
       <div className="rbh-drawer-panel-body">
         <div className="rbh-drawer-panel-header">

@@ -76,7 +76,8 @@ export function targetsCurrentHash(nodes: EventTarget[]): boolean {
  * 与原实现的差异：
  * - 去掉 intl、权限与 less 依赖，标题/页签文案由调用方直接传入；
  * - `mask={false}` 时 `maskClosable` 不生效，因此显式监听文档点击实现「点击抽屉外关闭」；
- * - 宽度可配（默认 1100，最多 92vw）；
+ * - 宽度可配（默认 1100，最多 92vw）：antd 5 的 `style` 落在抽屉根节点（rootStyle），
+ *   限制面板宽度必须用 `styles.wrapper`（即 .ant-drawer-content-wrapper）。
  * - 头部只承载标题/状态/副标题与关闭按钮，操作入口由调用方放进页签内容。
  */
 export default function RightDrawerDetail({
@@ -142,7 +143,7 @@ export default function RightDrawerDetail({
       onClose={onClose}
       aria-labelledby={titleId}
       {...drawerProps}
-      style={{ maxWidth: '92vw', ...drawerProps?.style }}
+      styles={{ ...drawerProps?.styles, wrapper: { maxWidth: '92vw', ...drawerProps?.styles?.wrapper } }}
     >
       <div className="rbh-drawer-detail-body">
         <div className="rbh-drawer-detail-header">

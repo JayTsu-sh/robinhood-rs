@@ -383,7 +383,16 @@ function PolicyWizardDrawer({ id, slot, onClose }: { id?: string; slot?: string;
     const [resources, row] = await Promise.all([
       loadWizardResources(signal), id ? getPolicy(id, signal) : Promise.resolve(undefined),
     ]);
-    return { resources, row, editable: row ? readEditablePolicy(row.definition) : null };
+    // 授权策略列表降级时编辑态已有引用优先：补进候选项，既不改写原值也能通过可用性校验。
+    const existingRef = row?.definition?.spec?.governance?.authorizationRef;
+    const authorization = resources.authorizationDegraded && existingRef
+      && !resources.authorization.some(({ name }) => name === existingRef)
+      ? [{ name: existingRef, revision: 0 }, ...resources.authorization]
+      : resources.authorization;
+    return {
+      resources: { ...resources, authorization }, row,
+      editable: row ? readEditablePolicy(row.definition) : null,
+    };
   }, [id]);
   const { state, refresh } = useInventory(load);
   const [recover, setRecover] = useState(false);

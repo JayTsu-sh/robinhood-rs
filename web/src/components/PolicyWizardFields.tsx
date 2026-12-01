@@ -337,9 +337,11 @@ function ExecutionFields({ resources, settings, setMode }: {
         <Row gutter={16}>
           {([['profile', '执行配置'], ['authorization', '授权策略']] as const).map(([key, label]) => (
             <Col key={key} xs={24} lg={8}>
-              <Form.Item name={key} label={label}>
+              <Form.Item name={key} label={label}
+                extra={key === 'authorization' && resources.authorizationDegraded
+                  ? '授权策略列表读取失败，已降级为默认引用' : undefined}>
                 <Select options={resources[key].map(({ name, revision }) => ({ value: name, label: name, revision }))}
-                  optionRender={({ data }) => `${data.label} · 修订 ${data.revision}`} virtual={false} />
+                  optionRender={({ data }) => data.revision ? `${data.label} · 修订 ${data.revision}` : data.label} virtual={false} />
               </Form.Item>
             </Col>
           ))}

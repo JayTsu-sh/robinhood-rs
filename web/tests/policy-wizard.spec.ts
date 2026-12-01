@@ -378,3 +378,51 @@ test('the compiled wizard previews and saves a real disabled revision, with exac
   const edited = await (await request.get(`/api/policies/${activeId}`)).json();
   expect(edited).toMatchObject({ revision: 2, definition: { spec: { enabled: true } } });
 });
+
+test('the wizard falls back to the default authorization ref when the authorization list returns 405', async ({ page }) => {
+  const capacity: Capacity = { status: 'missing', attemptedAt: null, sample: null, reason: null };
+  await page.route('**/api/filesystems', (route) => route.fulfill({
+    json: [{
+      id: 'lab-a', mountPath: '/mnt/lab-a', mountStatus: 'mounted', collectionStatus: 'collected',
+      observedAt: null, mount: null, capacity, tieringAvailable: true, previewAvailable: true, reason: null,
+      pools: ['hot', 'cold'].map((name, index) => ({ name, eligible: true, ostIndices: [index], reason: null, capacity })),
+    } as FilesystemResource],
+  }));
+  await page.route('**/api/execution-profiles', (route) => route.fulfill({
+    json: [{ name: 'builtin-preview', revision: 1 }],
+  }));
+  // 部署后端未开放该读取路由时的真实响应：405。
+  await page.route('**/api/authorization-policies', (route) =>
+    route.fulfill({ status: 405, body: 'Method Not Allowed' }));
+  await page.route('**/api/runs/summary*', (route) => route.fulfill({ json: {
+    total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
+    exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
+  } }));
+  const saves: { spec: { governance: { authorizationRef: string } } }[] = [];
+  await page.route(/\/api\/policies(?:\?|$)/, (route) => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    saves.push(route.request().postDataJSON());
+    return route.fulfill({ status: 201, json: { idExact: '11', revisionExact: '1' } });
+  });
+  await page.route((url) => url.pathname === '/api/policies/11', (route) => route.fulfill({ json: {
+    id: 11, revision: 1, idExact: '11', revisionExact: '1',
+    definition: saves.at(-1), resourceBindings: null, modifiedBy: '测试',
+  } }));
+
+  await page.goto('/console/#/policies/new');
+  await page.getByLabel('策略名称').fill('fallback-auth');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  await select(page, '源池', 'hot');
+  await select(page, '目标池', 'cold');
+  for (let i = 0; i < 4; i += 1) await page.getByRole('button', { name: '下一步' }).click();
+  // 向导仍停在执行步骤：授权策略降级为默认引用，并给一条不打断的提示。
+  const authorizationItem = page.locator('.ant-form-item')
+    .filter({ has: page.getByLabel('授权策略', { exact: true }) });
+  await expect(authorizationItem.locator('.ant-select-selection-item')).toHaveText('builtin-preview');
+  await expect(authorizationItem.getByText('授权策略列表读取失败，已降级为默认引用')).toBeVisible();
+  await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByRole('button', { name: '保存策略' }).click();
+  await expect.poll(() => saves.length).toBe(1);
+  expect(saves[0].spec.governance.authorizationRef).toBe('builtin-preview');
+  await expect(drawerTitle(page, 'fallback-auth')).toBeVisible();
+});
