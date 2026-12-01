@@ -11,7 +11,6 @@ import RightDrawerDetail from '@/components/RightDrawerDetail';
 import RunHistoryTable from '@/components/RunHistoryTable';
 import { policyPoolPair, readEditablePolicy } from '@/domain/tieringPolicy';
 import { executionFilters, getRunStatistics, runHistoryPath } from '@/services/executions';
-import { readPolicyDraft } from '@/services/policyDrafts';
 import { getPolicy, getPolicyDefinition, policyDetailsPath, policyEditPath, type PolicyRevision } from '@/services/policies';
 import { filesystemDetailsPath } from '@/services/tiering';
 import { requestError, useInventory } from '@/services/useInventory';
@@ -166,9 +165,6 @@ export default function PolicyDetailDrawer({ id, revision, onClose }: Props) {
     <Flex vertical gap={8} className="rbh-policy-detail-actions">
       <Flex gap={12} align="center" wrap>
         {historical && <Link to={`${policyDetailsPath(row.idExact)}${listQuery}`}>查看当前修订</Link>}
-        {!historical && !decoded && readPolicyDraft(row.idExact) && (
-          <Link to={`${policyEditPath(row.idExact)}${listQuery}`}>查看本地草稿</Link>
-        )}
         {!historical && decoded && <Link to={`${policyEditPath(row.idExact)}${listQuery}`}>编辑策略</Link>}
         {previous > 0n && (
           <Link to={`${policyDetailsPath(row.idExact, previous.toString())}${listQuery}`}>查看上一修订</Link>

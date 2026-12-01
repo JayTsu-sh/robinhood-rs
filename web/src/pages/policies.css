@@ -39,3 +39,9 @@
     width: 100%;
   }
 }
+
+@media (min-width: 768px) {
+  .rbh-stat-inline.rbh-policy-statistics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

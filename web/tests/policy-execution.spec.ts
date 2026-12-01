@@ -140,9 +140,10 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   const policy = page.url().split('/').at(-1)!;
   const saved = await (await request.get(`/api/policies/${policy}`)).json();
   expect(saved.definition.spec).toMatchObject({ enabled: false, trigger: { type: 'periodic', interval: '1m' } });
-  await expect(page.getByRole('button', { name: '立即运行' })).toBeDisabled();
-  await page.getByRole('button', { name: '启用策略' }).click();
-  await confirm('启用策略');
+  const detail = page.getByRole('dialog', { name: label, exact: true });
+  await expect(detail.getByRole('button', { name: '立即运行' })).toBeDisabled();
+  await detail.getByRole('button', { name: '启用' }).click();
+  await confirm('启用');
   // 详情开在右侧抽屉：修订号在副标题「策略 #id · 修订 N」，关闭走抽屉按钮。
   await expect(page.locator('.rbh-drawer-detail-subtitle')).toHaveText(/· 修订 2$/);
 
@@ -226,10 +227,10 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   expect(readFileSync(periodicAlias)).toEqual(Buffer.alloc(125, 5));
 
   await page.goto(`/console/#/policies/${policy}`);
-  await page.getByRole('button', { name: '停用策略' }).click();
-  await confirm('停用策略');
+  await detail.getByRole('button', { name: '停用' }).click();
+  await confirm('停用');
   await expect(page.locator('.rbh-drawer-detail-subtitle')).toHaveText(/· 修订 3$/);
-  await expect(page.getByRole('button', { name: '立即运行' })).toBeDisabled();
+  await expect(detail.getByRole('button', { name: '立即运行' })).toBeDisabled();
   expect((await readRun(request, manualRun)).revisionExact).toBe('2');
 
   const unscoped = structuredClone(document);
