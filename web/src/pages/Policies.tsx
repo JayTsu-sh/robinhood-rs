@@ -117,11 +117,15 @@ export default function Policies() {
   const detailId = detail?.[1];
   const detailRevision = detail?.[2];
   const [params, setParams] = useSearchParams();
+  const filesystem = params.get('filesystem');
   const draftSlot = params.get('draft') ?? undefined;
   const navigate = useNavigate();
 
+  // 远端口径：带 ?filesystem= 查看关联策略时放开 configuredOnly，
+  // 让尚未完成配置的策略也能出现在关联视图里。
+  const configuredOnly = !filesystem;
   const loadPolicies = useCallback((signal: AbortSignal) =>
-    listTieringPolicies(signal, { includeLatestRun: true, configuredOnly: true }), []);
+    listTieringPolicies(signal, { includeLatestRun: true, configuredOnly }), [configuredOnly]);
   const { state, refresh } = useInventory(loadPolicies);
   const { state: statState, refresh: refreshStats } = useInventory(getRunStatistics);
   const stats = statState.status === 'ready' ? statState.data : undefined;
@@ -180,6 +184,7 @@ export default function Policies() {
             name={row.name}
             enabled={row.enabled}
             latestRun={row.latestRun}
+            showDelete
             onRefresh={refreshAll}
             trigger={(openRun) => (row.enabled && active && row.latestRun
               ? <Link to={runDetailsPath(row.latestRun.id)}>查看当前运行</Link>
@@ -205,7 +210,6 @@ export default function Policies() {
     },
   };
 
-  const filesystem = params.get('filesystem');
   const policyId = params.get('policy');
   const requestedStatus = params.get('enabled');
   const statusLabel = requestedStatus ? enabledLabels[requestedStatus] : undefined;
@@ -231,6 +235,7 @@ export default function Policies() {
   // ?filesystem= 仍是客户端过滤：与启用状态、关键字、运行状态组合生效；
   // 工具栏 Tag 只负责回显与移除，不再让筛选只剩外观。
   const rows = allRows.filter((row) =>
+    (!policyId || String(row.id) === policyId) &&
     (!filesystem || row.filesystem === filesystem) &&
     matchesStatus(row) &&
     matchesQuery([row.name, row.id, row.filesystem, row.sourcePool, row.targetPool]) &&

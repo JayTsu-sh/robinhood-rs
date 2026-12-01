@@ -38,7 +38,6 @@ async function stub(page: Page) {
     mount: null,
     capacity,
     tieringAvailable: true,
-    previewAvailable: true,
     reason: null,
     pools: ['hot', 'cold'].map((name, index) => ({ name, eligible: true, ostIndices: [index], reason: null, capacity })),
   }] }));

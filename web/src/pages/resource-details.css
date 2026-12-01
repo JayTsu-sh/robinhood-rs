@@ -50,6 +50,19 @@
   margin-top: 12px;
 }
 
+/* 容量摘要状态行（远端口径）：只有过期/缺失样本时才有内容，
+ * 正常样本的「最新」提示由容量条自身承担，避免重复。 */
+.resource-capacity-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.resource-capacity-status:empty {
+  display: none;
+}
+
 /* 健康状态：逐行「标签 + 状态 + 说明」 */
 .resource-health-list {
   margin: 0;
@@ -59,7 +72,8 @@
 
 .resource-health-list > li {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  align-content: flex-start;
   flex-wrap: wrap;
   gap: 8px;
   padding: 8px 0;
@@ -78,7 +92,62 @@
 }
 
 .resource-health-detail {
+  flex-basis: 100%;
   color: rgba(0, 0, 0, 0.65);
+}
+
+/* 挂载信息（远端口径）：单列表格 + 参数 chip，详情页与抽屉共用。 */
+.resource-mount-table {
+  margin-top: 2px;
+}
+
+.resource-mount-table .ant-descriptions-item {
+  padding: 12px 0;
+}
+
+.resource-mount-table .ant-descriptions-row:not(:last-child) .ant-descriptions-item {
+  border-bottom: 1px solid #eef2f7;
+}
+
+.resource-mount-table .ant-descriptions-item-container {
+  align-items: center;
+}
+
+.resource-mount-table .ant-descriptions-item-label {
+  width: 120px;
+  flex-shrink: 0;
+  color: #64758b;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.resource-mount-table .ant-descriptions-item-content {
+  color: #263a52;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.resource-mount-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.resource-mount-option {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 1px solid #e0e7ef;
+  border-radius: 5px;
+  background: #f7f9fc;
+  color: #263a52;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+@media (max-width: 575px) {
+  .resource-mount-table .ant-descriptions-item-label {
+    width: 96px;
+  }
 }
 
 .resource-health-detail .lustre-pool-list {

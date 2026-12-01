@@ -43,7 +43,8 @@ export const NAV_SECTIONS: NavSection[] = [
 /** 控制台路由表，与 `web/config/config.ts` 的 routes 保持一一对应。 */
 export const ROUTES: ConsoleRoute[] = [
   { path: '/', redirect: '/policies' },
-  { path: '/policies/preview', component: '@/pages/PolicyPreview' },
+  // 独立迁移预览页已下线（远端已删除），旧书签跳回策略列表。
+  { path: '/policies/preview', redirect: '/policies' },
   // 列表、详情与表单抽屉合并成一条 splat 路由（/policies ↔ /policies/:id、
   // /policies/:id/revisions/:revision、/policies/new、/policies/:id/edit）：
   // Umi 才不会在开关抽屉时卸载列表实例，筛选与分页得以保留。

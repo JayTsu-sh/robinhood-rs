@@ -5,7 +5,7 @@ map "$request_method:$uri" $rbh_console_api_allowed {
     ~^POST:/api/filesystems/(management(/[^/]+)?|refresh)$ 1;
     ~^POST:/api/policies(/preview|/[0-9]+/(preview|run))?$ 1;
     ~^POST:/api/runs/[0-9]+/control$ 1;
-    ~^(PUT|PATCH):/api/policies/[0-9]+$ 1;
+    ~^(PUT|PATCH|DELETE):/api/policies/[0-9]+$ 1;
 }
 
 map $http_origin $rbh_console_origin {

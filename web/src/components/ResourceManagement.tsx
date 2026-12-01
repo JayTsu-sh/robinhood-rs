@@ -1,9 +1,9 @@
 import { PlusOutlined } from '@ant-design/icons';
-import { Alert, AutoComplete, Button, Card, Flex, Form, Input, Modal, Select, Space } from 'antd';
+import { Alert, AutoComplete, Button, Card, Flex, Form, Input, Modal, Space } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import RightDrawerForm from '@/components/RightDrawerForm';
 import {
-  listResourceManagement, poolTiers, writeResource, type PoolTier, type ResourceRegistration,
+  listResourceManagement, writeResource, type ResourceRegistration,
 } from '@/services/resourceManagement';
 import { writeError, writerTransportAllowed } from '@/services/policies';
 import { requestError, useInventory } from '@/services/useInventory';
@@ -19,9 +19,9 @@ export function useResourceManagement() {
   };
 }
 
-type Action = 'add' | 'rename' | 'set_tier' | 'mount';
+type Action = 'add' | 'rename' | 'mount';
 const labels: Record<Action, string> = {
-  add: '添加文件系统', rename: '编辑名称', set_tier: '编辑 Pool 层级',
+  add: '添加文件系统', rename: '编辑名称',
   mount: '挂载',
 };
 
@@ -33,17 +33,13 @@ type Values = {
   filesystem?: string;
   nids?: string;
   options?: string;
-  pool?: string;
-  tier?: PoolTier | 'none';
 };
 
 interface Props {
   resource?: ResourceRegistration;
-  pools?: string[];
   mounted?: boolean;
   clusterNames?: string[];
   retryOnly?: boolean;
-  tierOnly?: boolean;
   /** 只渲染「编辑名称」入口（列表操作列使用），表单仍走默认中弹。 */
   renameOnly?: boolean;
   /** 展示形态：默认弹窗；drawer 用 680px 右滑抽屉承载登记表单 */
@@ -54,7 +50,7 @@ interface Props {
 }
 
 export default function ResourceManagement({
-  resource, pools = [], mounted, clusterNames = [], retryOnly, tierOnly, renameOnly, presentation = 'modal', renameDrawer, onRefresh,
+  resource, mounted, clusterNames = [], retryOnly, renameOnly, presentation = 'modal', renameDrawer, onRefresh,
 }: Props) {
   const [form] = Form.useForm<Values>();
   const [action, setAction] = useState<Action>();
@@ -105,7 +101,6 @@ export default function ResourceManagement({
     } : {
       action,
       ...(action === 'rename' && { name: values.name }),
-      ...(action === 'set_tier' && { pool: values.pool, tier: values.tier === 'none' ? null : values.tier }),
     };
     const request = new AbortController();
     pending.current = request;
@@ -169,15 +164,6 @@ export default function ResourceManagement({
         <Form.Item name="options" label="挂载参数"><Input placeholder="例如 flock,noatime" /></Form.Item>
 
       </>}
-      {action === 'set_tier' && <>
-        <Form.Item name="pool" label="Pool" rules={[{ required: true }]}>
-          <Select virtual={false} options={pools.map((pool) => ({ value: pool, label: pool }))}
-            onChange={(pool) => form.setFieldValue('tier', resource?.tiers[pool] ?? 'none')} />
-        </Form.Item>
-        <Form.Item name="tier" label="应用侧层级标签" rules={[{ required: true }]}>
-          <Select virtual={false} options={[{ value: 'none', label: '未分类' }, ...Object.entries(poolTiers).map(([value, label]) => ({ value, label }))]} />
-        </Form.Item>
-      </>}
       {retry && <label>写入令牌<Input.Password disabled={!!operation} value={token} autoComplete="off"
         onChange={(event) => setToken(event.target.value)} /></label>}
     </>
@@ -203,9 +189,8 @@ export default function ResourceManagement({
 
   return (
     <>
-      {tierOnly ? <Button disabled={!resource || !pools.length} onClick={() => open('set_tier')}>{labels.set_tier}</Button>
-        : renameOnly ? <Button type="link" size="small" className="lustre-table-button"
-          disabled={!resource} onClick={() => open('rename')}>{labels.rename}</Button>
+      {renameOnly ? <Button type="link" size="small" className="lustre-table-button"
+        disabled={!resource} onClick={() => open('rename')}>{labels.rename}</Button>
         : retryOnly ? <Button type="link" size="small" className="lustre-table-button" onClick={() => open('mount')}>
         重试挂载
       </Button> : resource ? <Space wrap>

@@ -82,7 +82,7 @@ test('shows a restored mount and shares managed removal between the list and det
   const managementReady = Promise.withResolvers<void>();
   const staleSnapshot = {
     id, mountPath: path, mountStatus: 'unmounted', mount: null, collectionStatus: 'unavailable',
-    observedAt: 1795852800, tieringAvailable: false, previewAvailable: false, reason: 'not_a_lustre_mount',
+    observedAt: 1795852800, tieringAvailable: false, reason: 'not_a_lustre_mount',
     capacity: { status: 'missing', attemptedAt: 1795852800, sample: null, reason: 'not_a_lustre_mount' }, pools: null,
   };
   await page.route('**/api/filesystems', (route) => route.fulfill({ json: registered ? [staleSnapshot] : [] }));
@@ -190,7 +190,7 @@ test('filters whole clusters, retains the filter on return, and retries the fail
   const snapshot = ({ id, path }: ReturnType<typeof resources>[number]) => ({
     id, mountPath: path, mountStatus: id === 'healthy' ? 'mounted' : 'unknown',
     collectionStatus: id === 'healthy' ? 'collected' : 'pending',
-    observedAt: null, tieringAvailable: false, previewAvailable: false, reason: null, mount: null,
+    observedAt: null, tieringAvailable: false, reason: null, mount: null,
     capacity: { status: 'missing', attemptedAt: null, sample: null, reason: null }, pools: null,
   });
   await page.route('**/api/filesystems', (route) => route.fulfill({ json: resources().map(snapshot) }));
@@ -284,12 +284,11 @@ test('updates the open resource on notification and follows an associated policy
   let removed = false;
   let detailRequests = 0;
   let listRequests = 0;
-  let tier = 'hot';
   const longPool = 'pool-' + 'very-long-name-'.repeat(10) + 'end';
   const longFailure = 'OST 查询失败：' + 'abc'.repeat(80) + 'end';
   const resource = (): FilesystemResource => ({
     id: 'lab-a', mountPath: '/mnt/lab', mountStatus: 'mounted', collectionStatus: 'collected',
-    observedAt: now, tieringAvailable: true, previewAvailable: true, reason: null, capacity,
+    observedAt: now, tieringAvailable: true, reason: null, capacity,
     mount: { source: '10.1.2.3@tcp:/lustre', readOnly: false },
     pools: [
       { name: 'hot', ostIndices: [0, 10], eligible: true, reason: null, capacity },
@@ -332,15 +331,9 @@ test('updates the open resource on notification and follows an associated policy
   await page.route('**/api/filesystems/management', (route) => route.fulfill({ json: {
     canCreateMount: false, availableMounts: [], resources: [{
       id: 'lab-a', name: 'lab-a', path: '/mnt/lab', source: '10.1.2.3@tcp:/lustre', owner: 'deployment',
-      options: [], autoMount: false, desiredMounted: false, mounted: true, tiers: { hot: tier },
+      options: [], autoMount: false, desiredMounted: false, mounted: true, tiers: { hot: 'hot' },
     }],
   } }));
-  await page.route('**/api/filesystems/management/lab-a', (route) => {
-    expect(route.request().method()).toBe('POST');
-    expect(route.request().postDataJSON()).toEqual({ action: 'set_tier', pool: 'hot', tier: 'warm' });
-    tier = 'warm';
-    return route.fulfill({ status: 204 });
-  });
   await page.route('**/api/filesystems', (route) => {
     listRequests += 1;
     return route.fulfill({ json: [resource(), {
@@ -530,7 +523,10 @@ test('updates the open resource on notification and follows an associated policy
   await expect(detail.getByText('/mnt/lab', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '复制挂载路径' })).toBeVisible();
   await expect(page.getByText('10.1.2.3@tcp:/lustre')).toBeVisible();
+  await expect(page.getByRole('button', { name: '复制挂载来源' })).toBeVisible();
   await expect(page.getByText('读写挂载')).toBeVisible();
+  await expect(page.getByText('挂载所有权')).toHaveCount(0);
+  await expect(page.getByText('daemon 重启后恢复挂载')).toHaveCount(0);
   await page.getByRole('tab', { name: '概览', exact: true }).click();
   const summary = page.locator('.resource-capacity-summary');
   await expect(summary).toContainText('可用 256 B');
@@ -543,6 +539,10 @@ test('updates the open resource on notification and follows an associated policy
   await expect(healthRow('存储池')).toContainText('异常');
   await expect(healthRow('存储池')).toContainText('incomplete · 仅取得 1/2 个 OST 的容量');
   await expect(healthRow('存储池')).toContainText('cold · OST 查询失败');
+  const collectionCard = detail.locator('.rbh-card').filter({ hasText: '信息采集' });
+  await expect(collectionCard).toBeVisible();
+  await expect(collectionCard.getByText('已采集', { exact: true })).toBeVisible();
+  await expect(collectionCard.getByText(/最近观测/)).toBeVisible();
   await expect(page.getByRole('button', { name: '编辑 Pool 层级' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: '已启用 0 条' })).toBeVisible();
   await page.getByRole('link', { name: '全部关联 1 条' }).click();
@@ -553,6 +553,7 @@ test('updates the open resource on notification and follows an associated policy
   await expect(page.getByRole('row').filter({ hasText: '数据降温 lab-b' })).toHaveCount(0);
   await expect(page.locator('.rbh-policies-leading').getByText('文件系统 lab-a', { exact: true })).toBeVisible();
   await expect(page.getByText('可用于分层', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('文件系统分层配置')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '编辑 Pool 层级' })).toHaveCount(0);
 
   const nav = page.getByRole('navigation', { name: '控制台导航' });
@@ -586,7 +587,7 @@ test('sorts MDT inode usage and distinguishes missing samples from zero on narro
   });
   const resource: FilesystemResource = {
     id: 'lab-mdt', mountPath: '/mnt/lab', mountStatus: 'mounted', collectionStatus: 'partial',
-    observedAt: now, tieringAvailable: false, previewAvailable: false, reason: null,
+    observedAt: now, tieringAvailable: false, reason: null,
     mount: { source: '192.0.2.1@tcp:/lab', readOnly: false },
     capacity: { status: 'collected', attemptedAt: now, reason: null,
       sample: { observedAt: now, totalBytes: 1024, usedBytes: 0, availableBytes: 1024, usedRatio: 0 } },
@@ -664,7 +665,7 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
   });
   const resource: FilesystemResource = {
     id: 'lab-ost', mountPath: '/mnt/lab', mountStatus: 'mounted', collectionStatus: 'collected',
-    observedAt: now, tieringAvailable: false, previewAvailable: false, reason: null,
+    observedAt: now, tieringAvailable: false, reason: null,
     mount: { source: '192.0.2.1@tcp:/lab', readOnly: false },
     capacity: capacity(1024, 512, 0.5), pools: [], mdtNames: [],
     osts: [
@@ -761,7 +762,7 @@ async function mockClusters(page: Page) {
   const now = Math.floor(Date.now() / 1000);
   const filesystem = (id: string): FilesystemResource => ({
     id, mountPath: `/mnt/${id}`, mountStatus: 'mounted', collectionStatus: 'collected', observedAt: now,
-    tieringAvailable: false, previewAvailable: false, reason: null,
+    tieringAvailable: false, reason: null,
     capacity: { status: 'collected', attemptedAt: now, reason: null,
       sample: { observedAt: now, totalBytes: 1024, usedBytes: 512, availableBytes: 512, usedRatio: 0.5 } },
     mount: { source: '10.1.2.3@tcp:/lustre', readOnly: false }, pools: [], osts: [], mdtNames: [],

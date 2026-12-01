@@ -14,7 +14,6 @@ interface Props {
   refreshLabel?: string;
   refreshing?: boolean;
   children: ReactNode;
-  headerContent?: ReactNode;
   action?: ReactNode;
   primaryAction?: ReactNode;
 }
@@ -25,7 +24,7 @@ interface Props {
  */
 export default function InventoryPage({
   title, description, status, error, refreshError, refresh, retry = refresh, refreshLabel = '刷新', refreshing,
-  children, headerContent, action, primaryAction,
+  children, action, primaryAction,
 }: Props) {
   return (
     <PageContainer
@@ -55,7 +54,6 @@ export default function InventoryPage({
       }}
     >
       <div className="rbh-page-content">
-        {headerContent}
         {status === 'error' && (
           <Alert
             type="error"

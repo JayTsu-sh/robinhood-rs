@@ -339,7 +339,7 @@ and reports missing parents and stale catalog paths as distinct typed errors.
 | DELETE | `/api/removed/{object}?filesystem=ID` | Forget one typed backend object |
 | GET / POST | `/api/policies`  | CRUD |
 | GET / PUT | `/api/policies/{id}` | Read or update a policy |
-| DELETE | `/api/policies/{id}` | Stop scheduling and retire the policy |
+| DELETE | `/api/policies/{id}` | Retire the policy and preserve its history. Supports `If-Match`. Returns `409` for active runs or pending operations. |
 | POST   | `/api/policies/{id}/run` | Manual one-shot run |
 | POST   | `/api/policies/{id}/preview` | Read-only candidate totals |
 | POST   | `/api/scans`         | Start an async scan |
@@ -436,9 +436,10 @@ Use the profile and policy admission windows to restrict submission times.
 - `submitted` records a successful Lustre request response. `completed` records
   matching live Lustre HSM state for the FID and expected file generation.
   A run can finish dispatch while individual requests are still outstanding.
-- Set `spec.enabled` to `false` with `PUT`, or delete the policy with `DELETE`,
-  to stop new submissions. Operation history remains available by policy ID
-  and pending requests continue reconciling against their bound revision.
+- Set `spec.enabled` to `false` with `PUT` to stop new submissions. Pending requests
+  continue reconciling against their bound revision. Use `DELETE` after all runs
+  have ended and pending requests have been reconciled. Operation history remains
+  available by policy ID after deletion.
 - `POST /api/policies/{id}/breaker/reset` resets the policy circuit breaker
   with an authenticated writer. Outstanding operation limits remain in force.
 

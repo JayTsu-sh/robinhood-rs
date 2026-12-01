@@ -104,6 +104,12 @@ export function setPolicyEnabled(base: SavedRevision, enabled: boolean, token?: 
   });
 }
 
+export function deletePolicy(base: SavedRevision, token?: string, signal?: AbortSignal) {
+  return request<void>(`/api${policyDetailsPath(base.id)}`, {
+    method: 'DELETE', headers: policyWriteHeaders(base, token), signal, timeout: 60_000, skipErrorHandler: true,
+  });
+}
+
 export function requestPolicyRun(base: SavedRevision, token?: string, signal?: AbortSignal) {
   return request<{ runIdExact: string }>(`/api${policyDetailsPath(base.id)}/run`, {
     method: 'POST', headers: policyWriteHeaders(base, token), signal, timeout: 60_000, skipErrorHandler: true,

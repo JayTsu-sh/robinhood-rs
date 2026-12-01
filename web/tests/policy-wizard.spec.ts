@@ -10,12 +10,12 @@ async function select(page: Page, label: string, option: string) {
   await list.getByRole('option', { name: new RegExp(`^${escaped}(?:$| (?:可用|容量))`) }).click();
 }
 
-test('a tiering draft can be resumed and revalidated after changing the filesystem', async ({ page }) => {
+async function mockWizardResources(page: Page) {
   const capacity: Capacity = { status: 'missing', attemptedAt: null, sample: null, reason: null };
   await page.route('**/api/filesystems', (route) => route.fulfill({
     json: ['lab-a', 'lab-b'].map((id): FilesystemResource => ({
       id, mountPath: `/mnt/${id}`, mountStatus: 'mounted', collectionStatus: 'collected',
-      observedAt: null, mount: null, capacity, tieringAvailable: true, previewAvailable: true, reason: null,
+      observedAt: null, mount: null, capacity, tieringAvailable: true, reason: null,
       pools: ['hot', 'cold'].map((name, index) => ({ name, eligible: true, ostIndices: [index], reason: null, capacity })),
     })),
   }));
@@ -24,6 +24,10 @@ test('a tiering draft can be resumed and revalidated after changing the filesyst
       json: [{ name: 'builtin-preview', revision: 1 }],
     }));
   }
+}
+
+test('a tiering draft can be resumed and revalidated after changing the filesystem', async ({ page }) => {
+  await mockWizardResources(page);
   await page.goto('/console/#/policies');
   await page.getByRole('link', { name: '新建策略' }).click();
   await expect(drawerTitle(page, '新建策略')).toBeVisible();
@@ -73,7 +77,7 @@ test('the wizard hides approval policy UI but keeps governance.approvalPolicyRef
   await page.route('**/api/filesystems', (route) => route.fulfill({
     json: [{
       id: 'lab-a', mountPath: '/mnt/lab-a', mountStatus: 'mounted', collectionStatus: 'collected',
-      observedAt: null, mount: null, capacity, tieringAvailable: true, previewAvailable: true, reason: null,
+      observedAt: null, mount: null, capacity, tieringAvailable: true, reason: null,
       pools: ['hot', 'cold'].map((name, index) => ({ name, eligible: true, ostIndices: [index], reason: null, capacity })),
     } as FilesystemResource],
   }));
@@ -147,7 +151,7 @@ test('the policy form drawer keeps a sticky footer and preserves list filters wh
   await page.route('**/api/filesystems', (route) => route.fulfill({
     json: ['lab-a', 'lab-b'].map((id): FilesystemResource => ({
       id, mountPath: `/mnt/${id}`, mountStatus: 'mounted', collectionStatus: 'collected',
-      observedAt: null, mount: null, capacity, tieringAvailable: true, previewAvailable: true, reason: null,
+      observedAt: null, mount: null, capacity, tieringAvailable: true, reason: null,
       pools: ['hot', 'cold'].map((name, index) => ({ name, eligible: true, ostIndices: [index], reason: null, capacity })),
     })),
   }));
@@ -160,7 +164,7 @@ test('the policy form drawer keeps a sticky footer and preserves list filters wh
     total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
     exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
   } }));
-  await page.route('**/api/policies?configuredOnly=true&includeLatestRun=true', (route) =>
+  await page.route('**/api/policies?configuredOnly=*&includeLatestRun=true', (route) =>
     route.fulfill({ json: Array.from({ length: 12 }, (_, index) => ({
       id: 100 + index, revision: 1, idExact: String(100 + index), revisionExact: '1',
       definition: {
@@ -219,6 +223,49 @@ test('the policy form drawer keeps a sticky footer and preserves list filters wh
   await page.getByRole('button', { name: '关闭抽屉' }).click();
   await expect(page).toHaveURL(/#\/policies\?filesystem=lab-a$/);
   await expect(page.locator('.ant-pagination-item-active')).toHaveText('2');
+});
+
+test('the wizard retries a failed preview and displays exact bytes and directory scope outcomes', async ({ page }) => {
+  await mockWizardResources(page);
+  await page.route('**/api/policies/preview', (route) => route.fulfill({
+    json: {
+      revision: null,
+      candidateCount: 2,
+      estimatedBytes: 9007199254740992,
+      estimatedBytesExact: '9007199254740993',
+      resourceBindings: [{ kind: 'ExecutionProfile', name: 'builtin-preview', revision: 3 }],
+      directoryScope: {
+        excludedByReason: { link_outside_scope: 4, link_in_excluded_subtree: 5 },
+        deferredByReason: { incomplete_link_evidence: 6 },
+      },
+    },
+  }));
+
+  await page.route('**/api/policies/preview', (route) => route.fulfill({
+    status: 400, json: { error: '目标池暂不可用' },
+  }), { times: 1 });
+
+  await page.goto('/console/#/policies/new');
+  await page.getByLabel('策略名称').fill('tiering-preview');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  await select(page, '源池', 'hot');
+  await select(page, '目标池', 'cold');
+  for (let step = 0; step < 5; step += 1) {
+    await page.getByRole('button', { name: '下一步' }).click();
+  }
+  const calculate = page.getByRole('button', { name: '计算预览' });
+  const result = page.getByRole('region', { name: '预览结果' });
+  await calculate.click();
+  await expect(page.getByText('目标池暂不可用', { exact: true })).toBeVisible();
+  await expect(result).toHaveCount(0);
+
+  await calculate.click();
+  await expect(result).toContainText('9,007,199,254,740,993');
+  await expect(page.getByText('预览失败', { exact: true })).toHaveCount(0);
+  await expect(result).toContainText('链接位于范围外');
+  await expect(result).toContainText('链接位于排除子树');
+  await expect(result).toContainText('链接证据不完整');
+  await expect(result).toContainText('builtin-preview');
 });
 
 test('the compiled wizard previews and saves a real disabled revision, with exact read-only export and edit conflicts', { tag: '@daemon' }, async ({ page, request, baseURL }) => {
@@ -384,7 +431,7 @@ test('the wizard falls back to the default authorization ref when the authorizat
   await page.route('**/api/filesystems', (route) => route.fulfill({
     json: [{
       id: 'lab-a', mountPath: '/mnt/lab-a', mountStatus: 'mounted', collectionStatus: 'collected',
-      observedAt: null, mount: null, capacity, tieringAvailable: true, previewAvailable: true, reason: null,
+      observedAt: null, mount: null, capacity, tieringAvailable: true, reason: null,
       pools: ['hot', 'cold'].map((name, index) => ({ name, eligible: true, ostIndices: [index], reason: null, capacity })),
     } as FilesystemResource],
   }));

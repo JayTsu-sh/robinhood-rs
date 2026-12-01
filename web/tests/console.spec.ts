@@ -30,6 +30,13 @@ test('sidebar groups Lustre resources above data tiering without collapsing', as
   await submenu('数据分层').click();
   await nav.getByRole('link', { name: '分层策略' }).click();
   await expect(pageTitle(page, '分层策略')).toBeVisible();
+  await expect(page.getByRole('link', { name: '预览迁移' })).toHaveCount(0);
+});
+
+test('retired migration preview bookmarks return to the policies list', async ({ page }) => {
+  await page.goto('/console/#/policies/preview');
+  await expect(page).toHaveURL(/#\/policies$/);
+  await expect(pageTitle(page, '分层策略')).toBeVisible();
 });
 
 test('the daemon serves the compiled console and its real read APIs', { tag: '@daemon' }, async ({ page, request }) => {
@@ -131,7 +138,9 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   } }));
   let status = 200;
   let runId = 501;
-  let seen = true;
+  let revision = 7;
+  let retired = false;
+  let active = true;
   await page.route('**/api/runs/summary', (route) => route.fulfill({ json: {
     total: 0, queued: 0, running: 0, paused: 0, awaitingApproval: 0, ended: 0,
     exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
@@ -139,13 +148,13 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await page.route('**/api/policies?configuredOnly=true&includeLatestRun=true', (route) =>
     route.fulfill({
       status,
-      json: status !== 200 ? { error: '数据库不可用' } : seen ? [
+      json: status !== 200 ? { error: '数据库不可用' } : retired ? [] : [
         {
           id: 42,
-          revision: 7,
+          revision,
           idExact: '42',
-          revisionExact: '7',
-          latestRun: { id: String(runId), revision: '6', state: 'running', startedAt: '2026-11-28T06:15:00Z' },
+          revisionExact: String(revision),
+          latestRun: { id: String(runId), revision: '6', state: active ? 'running' : 'finished', startedAt: '2026-11-28T06:15:00Z' },
           definition: {
             metadata: { name: '按访问时间降温' },
             spec: {
@@ -174,7 +183,7 @@ test('policies show saved values and distinguish empty, filtered, and failed req
             },
           },
         },
-      ] : [],
+      ],
     }),
   );
   await page.goto('/console/#/policies');
@@ -212,6 +221,8 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await expect(row).toContainText('已停用');
   await expect(row).toContainText('派发中');
   await expect(row.getByRole('link', { name: '#501' })).toHaveAttribute('href', '#/runs/501');
+  const deleteButton = row.getByRole('button', { name: '删除策略' });
+  await expect(deleteButton).toBeDisabled();
   await expect(page.getByText('原生归档')).toHaveCount(0);
 
   // 查询两态：输入先留在草稿，回车或「查询」才生效。
@@ -311,12 +322,41 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await expect(policyDetail).toHaveCount(0);
   await expect(row).toBeVisible();
 
+  // 策略在别处被改写：修订号前进到 8，删除必须带最新的 If-Match。
+  revision = 8;
   status = 503;
   await page.getByRole('button', { name: '刷新', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('数据库不可用');
   status = 200;
-  seen = false;
+  active = false;
   await page.getByRole('button', { name: '重试' }).click();
+  let pendingOperation = true;
+  await page.route('**/api/policies/42', (route) => {
+    const request = route.request();
+    expect(request.method()).toBe('DELETE');
+    expect(request.headers()['if-match']).toBe('"8"');
+    if (!request.headers().authorization) return route.fulfill({ status: 401, json: { error: '需要令牌' } });
+    expect(request.headers().authorization).toBe('Bearer test-writer');
+    if (pendingOperation) return route.fulfill({ status: 409, json: { activeRunIdExact: '501' } });
+    retired = true;
+    return route.fulfill({ status: 204 });
+  });
+  const dialog = page.getByRole('dialog', { name: '删除策略' });
+  const confirm = dialog.getByRole('button', { name: '删除策略' });
+  const submitWithToken = async () => {
+    await deleteButton.click();
+    await expect(dialog).toContainText('按访问时间降温');
+    await confirm.click();
+    await dialog.getByLabel('策略写入令牌').fill('test-writer');
+    await confirm.click();
+  };
+  await submitWithToken();
+  await expect(dialog).toContainText('策略有活动执行或待核对操作');
+  await expect(dialog.getByRole('link', { name: '查看执行记录' })).toHaveAttribute('href', '#/runs/501');
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole('button', { name: '取消' }).click();
+  pendingOperation = false;
+  await submitWithToken();
   await expect(page.getByText('暂无分层策略')).toBeVisible();
 });
 
@@ -634,89 +674,6 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   await row.getByRole('button', { name: '文件系统异常' }).click();
   await expect(page.getByRole('tooltip').getByText('采集任务失败', { exact: true })).toBeVisible();
   await expect(metrics.locator('.lustre-metric-value')).toHaveText(['1']);
-});
-
-test('an unsaved tiering preview uses the selected pool pair and invalidates old results', async ({ page }) => {
-  const pools = ['hot', 'cold', 'empty'].map((name) => ({ name, eligible: name !== 'empty' }));
-  await page.route('**/api/filesystems', (route) => route.fulfill({
-    json: [
-      { id: 'lab-a', pools, tieringAvailable: true, previewAvailable: true },
-      { id: 'lab-b', pools, tieringAvailable: false, previewAvailable: true },
-      { id: 'lab-offline', pools: null, tieringAvailable: false, previewAvailable: false },
-    ],
-  }));
-  let fail = false;
-  await page.route('**/api/policies/preview', async (route) => {
-    expect(route.request().method()).toBe('POST');
-    const { spec } = route.request().postDataJSON();
-    expect(spec.enabled).toBe(false);
-    expect(spec.target).toMatchObject({
-      filesystem: 'lab-a',
-      directoryScope: { root: '/team', excludedSubtrees: ['/team/archive'] },
-    });
-    expect(spec.rules.entries[0].action.params).toMatchObject({ sourcePool: 'hot', targetPool: 'cold' });
-    if (fail) {
-      await route.fulfill({ status: 400, json: { error: 'targetPool 不可用' } });
-      return;
-    }
-    await route.fulfill({
-      json: {
-        revision: null,
-        candidateCount: 2,
-        estimatedBytes: 9007199254740992,
-        estimatedBytesExact: "9007199254740993",
-        resourceBindings: [{ kind: 'ExecutionProfile', name: 'builtin-preview', revision: 3 }],
-        directoryScope: {
-          excludedByReason: { link_outside_scope: 4, link_in_excluded_subtree: 5 },
-          deferredByReason: { incomplete_link_evidence: 6 },
-        },
-      },
-    });
-  });
-
-  async function openChoices(name: string) {
-    const select = page.getByRole('combobox', { name, exact: true });
-    await select.press('ArrowDown');
-    const listId = await select.getAttribute('aria-controls');
-    return page.locator(`[id="${listId}"]`);
-  }
-
-  await page.goto('/console/#/policies/preview');
-  await expect(pageTitle(page, '预览池迁移')).toBeVisible();
-  await expect(page.locator('.ant-page-header').getByRole('link', { name: '预览迁移' })).toHaveCount(0);
-  const filesystemChoices = await openChoices('Lustre 文件系统');
-  await expect(filesystemChoices.getByRole('option', { name: 'lab-offline' })).toHaveCount(0);
-  await filesystemChoices.getByRole('option', { name: 'lab-a' }).click();
-  const sourceChoices = await openChoices('源池');
-  await expect(sourceChoices.getByRole('option', { name: 'empty' })).toHaveCount(0);
-  await sourceChoices.getByRole('option', { name: 'hot' }).click();
-  const targetChoices = await openChoices('目标池');
-  await expect(targetChoices.getByRole('option', { name: 'hot' })).toHaveCount(0);
-  await targetChoices.getByRole('option', { name: 'cold' }).click();
-  await page.getByLabel('起始目录').fill('/team');
-  await page.getByRole('button', { name: '添加排除目录' }).click();
-  await page.getByRole('textbox', { name: '排除子目录 1', exact: true }).fill('/team/archive');
-  await page.getByRole('button', { name: '计算预览' }).click();
-
-  const result = page.getByRole('region', { name: '预览结果' });
-  await expect(result).toContainText('9,007,199,254,740,993');
-  await expect(result).toContainText('链接位于范围外');
-  await expect(result).toContainText('链接位于排除子树');
-  await expect(result).toContainText('链接证据不完整');
-  await expect(result).toContainText('builtin-preview');
-  await page.getByLabel('起始目录').fill('/team-new');
-  await expect(result).toHaveCount(0);
-
-  fail = true;
-  await page.getByLabel('起始目录').fill('/team');
-  await page.getByRole('button', { name: '计算预览' }).click();
-  await expect(page.getByRole('alert')).toContainText('targetPool 不可用');
-  await expect(page.getByRole('textbox', { name: '排除子目录 1', exact: true })).toHaveValue('/team/archive');
-
-  await (await openChoices('Lustre 文件系统')).getByRole('option', { name: 'lab-b' }).click();
-  await expect(page.getByText('预览失败')).toHaveCount(0);
-  await expect(page.getByText('选择源池', { exact: true })).toBeVisible();
-  await expect(page.getByText('选择目标池', { exact: true })).toBeVisible();
 });
 
 test('hosts the add action in the table toolbar and keeps statistics compact at 390px', async ({ page }) => {

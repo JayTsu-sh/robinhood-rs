@@ -97,14 +97,6 @@ enum Owner {
     Daemon,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Tier {
-    Hot,
-    Warm,
-    Cold,
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Registration {
@@ -123,7 +115,6 @@ struct Registration {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     removal_mount: Option<MountInstance>,
     removed: bool,
-    tiers: BTreeMap<String, Tier>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_mount_error: Option<String>,
 }
@@ -231,7 +222,6 @@ struct RegisterRequest {
 )]
 enum Change {
     Rename { name: String },
-    SetTier { pool: String, tier: Option<Tier> },
     SetAutoMount { enabled: bool },
     Mount,
     Unmount,
@@ -855,7 +845,6 @@ async fn list(State(admin): State<ResourceAdministration>) -> Result<impl IntoRe
                 remove_pending: false,
                 removal_mount: None,
                 removed: false,
-                tiers: BTreeMap::new(),
                 last_mount_error: None,
             });
         }
@@ -1044,7 +1033,6 @@ async fn change(
                     remove_pending: false,
                     removal_mount: None,
                     removed: false,
-                    tiers: BTreeMap::new(),
                     last_mount_error: None,
                 }
             }
@@ -1061,17 +1049,6 @@ async fn change(
     match change {
         Change::Rename { name } => {
             resource.name = valid_name(&name, "请输入有效的文件系统名称")?;
-            admin.save_and_notify(&resource).await?;
-        }
-        Change::SetTier { pool, tier } => {
-            if !lustre_api::pools::valid_pool_name(&pool) {
-                return Err(bad("无效的 Pool 名称"));
-            }
-            if let Some(tier) = tier {
-                resource.tiers.insert(pool, tier);
-            } else {
-                resource.tiers.remove(&pool);
-            }
             admin.save_and_notify(&resource).await?;
         }
         Change::SetAutoMount { enabled } if resource.owner == Owner::Daemon => {
@@ -1222,7 +1199,6 @@ fn registration(
             remove_pending: false,
             removal_mount: None,
             removed: false,
-            tiers: BTreeMap::new(),
             last_mount_error: None,
         },
         cluster_name,
