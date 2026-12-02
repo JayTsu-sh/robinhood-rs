@@ -6,7 +6,6 @@ use rbh_entry_store::{
     BackendCapabilities, BackendKind, EntryKey, EntryKind, EntryStore, FileSystemConfig, FileSystemId, ObjectId,
     ScopedEntryRow, model::ScopedNamespaceEdge,
 };
-use rbh_policy::PolicyStore;
 use serde_json::json;
 
 use crate::handlers::scoped_api_tests::{archive_policy, policy_test_server, state_without_database_connection};
@@ -131,7 +130,10 @@ async fn scoped_draft_preview_evaluates_all_links_without_creating_a_policy_or_r
         .await
         .unwrap();
     state.entry_store = entries.clone();
-    state.policy_store = PolicyStore::new(entries.pool().clone()).with_configured_filesystems([filesystem.clone()]);
+    state.policy_store = crate::console_tests::clustered_policy_store(&entries, &[&filesystem])
+        .await
+        .0
+        .with_configured_filesystems([filesystem.clone()]);
     let server = TestServer::new(crate::router(state.clone())).unwrap();
     let mut document = archive_policy(filesystem.as_str(), filesystem.as_str());
     document["spec"]["enabled"] = false.into();

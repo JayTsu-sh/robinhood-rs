@@ -147,9 +147,17 @@ async fn create_policy(
 ) -> Result<(StatusCode, Json<SavedPolicy>), ApiError> {
     policy::validate_policy_version(&document)?;
     writers.authorize(&headers)?;
+    let expected_cluster = headers
+        .get("x-rbh-cluster-id")
+        .map(|value| {
+            value
+                .to_str()
+                .map_err(|_| ApiError::BadRequest("invalid Lustre cluster ID".into()))
+        })
+        .transpose()?;
     let saved = state
         .policy_store
-        .save_policy(&state.entry_store, PolicyWrite::Create, &document)
+        .save_policy(&state.entry_store, PolicyWrite::Create { expected_cluster }, &document)
         .await?;
     Ok((StatusCode::CREATED, Json(saved)))
 }

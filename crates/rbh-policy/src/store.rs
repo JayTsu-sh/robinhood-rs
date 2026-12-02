@@ -47,6 +47,7 @@ pub enum PolicyUpdate {
 #[derive(Clone)]
 pub struct PolicyStore {
     pool: MySqlPool,
+    cluster_observer: Option<Arc<str>>,
     runtime: Option<policy::execution::Runtime>,
     native_hsm_outstanding_limit: u64,
     read_heat: Arc<BTreeMap<FileSystemId, HeatProfile>>,
@@ -79,8 +80,8 @@ pub struct PolicyRevision {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub enum PolicyWrite {
-    Create,
+pub enum PolicyWrite<'a> {
+    Create { expected_cluster: Option<&'a str> },
     Update { id: u64, expected_revision: Option<u64> },
 }
 
@@ -124,6 +125,7 @@ impl PolicyStore {
     pub fn new(pool: MySqlPool) -> Self {
         Self {
             pool,
+            cluster_observer: None,
             runtime: None,
             native_hsm_outstanding_limit: DEFAULT_NATIVE_HSM_OUTSTANDING_LIMIT,
             read_heat: Arc::default(),
@@ -141,6 +143,12 @@ impl PolicyStore {
 
     pub fn subscribe_updates(&self) -> tokio::sync::broadcast::Receiver<PolicyUpdate> {
         self.updates.subscribe()
+    }
+
+    /// Observer whose current Lustre cluster memberships govern new tiering policies.
+    pub fn with_cluster_observer(mut self, observer: &str) -> Self {
+        self.cluster_observer = Some(Arc::from(observer));
+        self
     }
 
     pub fn notify_update(&self, update: PolicyUpdate) {
@@ -237,7 +245,7 @@ impl PolicyStore {
 
     #[tracing::instrument(skip(self, entries, document))]
     pub async fn save_policy(
-        &self, entries: &EntryStore, write: PolicyWrite, document: &serde_json::Value,
+        &self, entries: &EntryStore, write: PolicyWrite<'_>, document: &serde_json::Value,
     ) -> Result<SavedPolicy, PolicyError> {
         let input = policy::parse(document)?;
         // Report stale edits before probing resources; check again under the write lock.
@@ -293,7 +301,7 @@ impl PolicyStore {
         let next_run = input.first_run(Utc::now())?;
         let mut tx = self.lock_configuration().await?;
         let update = match write {
-            PolicyWrite::Create => None,
+            PolicyWrite::Create { .. } => None,
             PolicyWrite::Update { id, expected_revision } => {
                 // Revision writers already hold the configuration lock. Leave the
                 // policy row available to workers until the update is ready.
@@ -314,6 +322,30 @@ impl PolicyStore {
         let (policy, bindings) = Self::bind_policy(&mut tx, input).await?;
         policy.validate_capabilities(&config)?;
         if let Some(migration) = policy.pool_migration() {
+            if let PolicyWrite::Create { expected_cluster } = write {
+                let cluster: Option<String> = sqlx::query_scalar(
+                    "SELECT CAST(cluster_id AS CHAR) FROM console_lustre_cluster_members
+                     WHERE observer_id = ? AND filesystem_id = ? AND deployment = ? LOCK IN SHARE MODE",
+                )
+                .bind(self.cluster_observer.as_deref().map(str::as_bytes))
+                .bind(policy.filesystem.as_str())
+                .bind(self.console_mount_source(&policy.filesystem).is_none())
+                .fetch_optional(&mut *tx)
+                .await?;
+                let message = match cluster.as_deref() {
+                    None => Some("目标文件系统未归属 Lustre 集群，无法新建分层策略"),
+                    Some(current) if expected_cluster.is_some_and(|selected| selected != current) => {
+                        Some("目标文件系统的集群归属已变更，请重新选择")
+                    }
+                    Some(_) => None,
+                };
+                if let Some(message) = message {
+                    return Err(PolicyError::InvalidPolicyField {
+                        field: "clusterId",
+                        message: message.into(),
+                    });
+                }
+            }
             migration.validate_pools(&config.mount_path).await?;
         }
         if activation {

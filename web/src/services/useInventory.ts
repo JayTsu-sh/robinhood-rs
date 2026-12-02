@@ -17,6 +17,12 @@ export function useInventory<T>(
   reload: (signal: AbortSignal) => Promise<T> = load,
   { keepPrevious = false, refreshKey = 0, queueRefresh = false } = {},
 ) {
+  const awaiting = useRef<{ resolve: (data: T) => void; reject: (error: unknown) => void }[]>([]);
+  const activeWaiters = useRef(new Set<(typeof awaiting.current)[number]>());
+  useEffect(() => () => {
+    for (const waiter of activeWaiters.current) waiter.reject(new DOMException('Unmounted', 'AbortError'));
+    activeWaiters.current.clear();
+  }, []);
   const [state, setState] = useState<Inventory<T>>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -41,6 +47,13 @@ export function useInventory<T>(
     startRefresh();
   }, [queueRefresh, startRefresh]);
 
+  const refreshAsync = useCallback(() => new Promise<T>((resolve, reject) => {
+    const waiter = { resolve, reject };
+    awaiting.current.push(waiter);
+    activeWaiters.current.add(waiter);
+    refresh();
+  }), [refresh]);
+
   useEffect(() => {
     if (appliedRefreshKey.current === refreshKey) return;
     appliedRefreshKey.current = refreshKey;
@@ -54,14 +67,24 @@ export function useInventory<T>(
       setState({ status: 'loading' });
     }
     const controller = new AbortController();
+    const waiters = awaiting.current.splice(0);
     inFlight.current = true;
     const request = attempt === 0 ? load : reload;
     request(controller.signal).then(
       (data) => {
-        if (!controller.signal.aborted) setState({ status: 'ready', data });
+        if (controller.signal.aborted) return;
+        setState({ status: 'ready', data });
+        for (const waiter of waiters) {
+          activeWaiters.current.delete(waiter);
+          waiter.resolve(data);
+        }
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
+        for (const waiter of waiters) {
+          activeWaiters.current.delete(waiter);
+          waiter.reject(error);
+        }
         const message = requestError(error);
         setState((previous) => keepPrevious && previous.status === 'ready'
           ? { ...previous, refreshError: message } : { status: 'error', message });
@@ -76,8 +99,11 @@ export function useInventory<T>(
         setRefreshing(false);
       }
     });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      awaiting.current.unshift(...waiters.filter((waiter) => activeWaiters.current.has(waiter)));
+    };
   }, [attempt, keepPrevious, load, reload, startRefresh]);
 
-  return { state, refresh, refreshing };
+  return { state, refresh, refreshing, refreshAsync };
 }

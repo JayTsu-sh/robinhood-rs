@@ -15,12 +15,9 @@ use rbh_entry_store::{
     BackendCapabilities, BackendKind, EntryKey, EntryKind, EntryStore, FileSystemConfig, FileSystemId, ObjectId,
     ScopedEntryRow, fid_codec,
 };
-use rbh_policy::{
-    PolicyStore,
-    policy::{
-        execution::{LustreHsm, Principal, Runtime},
-        heat::HeatSampler,
-    },
+use rbh_policy::policy::{
+    execution::{LustreHsm, Principal, Runtime},
+    heat::HeatSampler,
 };
 use serde_json::{Value, json};
 
@@ -57,7 +54,7 @@ async fn catalog_file(entries: &EntryStore, filesystem: &FileSystemId, fid: LuFi
         .unwrap();
 }
 
-fn heat_policy(filesystem: &FileSystemId) -> Value {
+pub(super) fn heat_policy(filesystem: &FileSystemId) -> Value {
     let mut document = archive_policy(filesystem.as_str(), filesystem.as_str());
     document["spec"]["enabled"] = false.into();
     document["spec"]["rules"]["entries"] = json!([
@@ -107,7 +104,9 @@ async fn policy_configures_minimum_pool_residence_through_rest() {
         .unwrap();
     let mut state = state_without_database_connection();
     state.entry_store = entries.clone();
-    state.policy_store = PolicyStore::new(entries.pool().clone());
+    state.policy_store = crate::console_tests::clustered_policy_store(&entries, &[&filesystem])
+        .await
+        .0;
     let server = policy_test_server(state);
     let mut policy = heat_policy(&filesystem);
     policy["spec"]["rules"]["entries"][1]["action"]["params"]["minResidence"] = "7d".into();
@@ -157,7 +156,9 @@ async fn policy_periodic_read_heat_warms_only_eligible_cold_files() {
         },
     };
     entries.register_filesystem(&config).await.unwrap();
-    let store = PolicyStore::new(entries.pool().clone())
+    let store = crate::console_tests::clustered_policy_store(&entries, &[&filesystem])
+        .await
+        .0
         .with_read_heat(
             config.clone(),
             serde_json::from_value(json!({
@@ -392,7 +393,9 @@ async fn policy_preview_uses_read_heat_from_the_configured_business_mounts() {
         }),
         Err(_) => json!(second),
     };
-    let policy_store = PolicyStore::new(entries.pool().clone())
+    let policy_store = crate::console_tests::clustered_policy_store(&entries, &[&filesystem, &unconfigured])
+        .await
+        .0
         .with_read_heat(
             config.clone(),
             serde_json::from_value(json!({

@@ -444,13 +444,6 @@ pub async fn run() -> anyhow::Result<()> {
     }
 
     // 7. Build router with scheduler for trigger reconciliation.
-    let state = rbh_api::AppState {
-        policy_store,
-        classifier_store,
-        classifier_cache: classifier_cache.clone(),
-        entry_store,
-        scans: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
-    };
     let console_dir = std::env::var_os("RBH_CONSOLE_DIR")
         .filter(|path| !path.is_empty())
         .map(std::path::PathBuf::from)
@@ -479,6 +472,13 @@ pub async fn run() -> anyhow::Result<()> {
         observer_id.to_owned(),
         runtime_registry.iter().map(|runtime| runtime.config.clone()).collect(),
     );
+    let state = rbh_api::AppState {
+        policy_store: policy_store.with_cluster_observer(observer_id),
+        classifier_store,
+        classifier_cache: classifier_cache.clone(),
+        entry_store,
+        scans: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+    };
     let console_collect_secs = match std::env::var("RBH_CONSOLE_COLLECT_SECS") {
         Ok(value) => value
             .parse::<u32>()

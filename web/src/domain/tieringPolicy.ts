@@ -55,6 +55,7 @@ export interface ConditionGroup { join: Join; clauses: Clause[] }
 export interface Rule { name: string; decision: 'execute' | 'skip'; condition: ConditionGroup; originalIndex?: number }
 
 export interface WizardValues {
+  clusterId?: string;
   name: string;
   description: string;
   filesystem: string;

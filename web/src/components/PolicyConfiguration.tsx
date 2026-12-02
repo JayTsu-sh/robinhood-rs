@@ -1,3 +1,4 @@
+import { policyFilesystemLabel } from '@/services/resourceManagement';
 import { Card, Col, Descriptions, Empty, Flex, Row, Typography } from 'antd';
 import {
   candidateOrders, comparisons, conditionFields, namespaceComparisons, quantityText, steps,
@@ -41,7 +42,7 @@ export function PolicyConfiguration({
   const { name, description, filesystem, sourcePool, targetPool } = values;
   const sections = [
     [
-      ['策略名称', name], ['描述', description || '—'], ['文件系统', filesystemNames?.[filesystem] || filesystem],
+      ['策略名称', name], ['描述', description || '—'], ['文件系统', policyFilesystemLabel(filesystemNames, filesystem)],
       ['源池 → 目标池', `${sourcePool} → ${targetPool}`],
     ],
     [

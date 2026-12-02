@@ -28,52 +28,35 @@ interface ResourceManagement {
   availableMounts: { path: string; source: string }[];
 }
 
-export function filesystemDisplayNames(
-  filesystems: { id: string; mount?: { source: string } | null }[],
-  registrations?: ResourceRegistration[],
-): Record<string, string> {
-  const byId = new Map(registrations?.map((item) => [item.id, item]));
-  const ids = new Set<string>([
-    ...filesystems.map((item) => item.id),
-    ...(registrations?.map((item) => item.id) ?? []),
-  ]);
-  const mountById = new Map(filesystems.map((item) => [item.id, item.mount?.source]));
-  // Compare visible and accessible labels without rewriting the registered display names.
-  const labelKey = (value: string) => value.trim().replace(/\s+/g, ' ');
-  const duplicateKeys = (values: Iterable<string>) => {
+export type PolicyFilesystem = FilesystemResource & { registration?: ResourceRegistration };
+
+/** Select labels must also be distinct after the browser collapses whitespace. */
+export function distinctNames(entries: { id: string; name: string }[]): Record<string, string> {
+  const names = new Map(entries.map(({ id, name }) => [id, name]));
+  for (;;) {
     const seen = new Set<string>();
     const duplicates = new Set<string>();
-    for (const value of values) {
-      const key = labelKey(value);
-      if (seen.has(key)) duplicates.add(key);
-      seen.add(key);
+    const key = (name: string) => name.trim().replace(/\s+/g, ' ');
+    for (const name of names.values()) {
+      if (seen.has(key(name))) duplicates.add(key(name));
+      seen.add(key(name));
     }
-    return duplicates;
-  };
-  const entries = [...ids].map((id) => {
-    const registration = byId.get(id);
-    const source = mountById.get(id) || registration?.source;
-    const base = registration?.name || source?.match(/:\/([^/]+)/)?.[1] || id;
-    const cluster = registration?.cluster?.name;
-    return { id, base, cluster };
-  });
-  const duplicateBases = duplicateKeys(entries.map(({ base }) => base));
-  const qualified = entries.map((entry) => {
-    if (!duplicateBases.has(labelKey(entry.base))) return { ...entry, label: entry.base };
-    return {
-      ...entry,
-      label: entry.cluster ? `${entry.cluster} / ${entry.base}` : `${entry.base} (#${entry.id})`,
-    };
-  });
-  const labels = new Map<string, string>(qualified.map(({ id, label }) => [id, label]));
-  for (;;) {
-    const duplicates = duplicateKeys(labels.values());
-    if (!duplicates.size) break;
-    for (const [id, label] of labels) {
-      if (duplicates.has(labelKey(label))) labels.set(id, `${label} [ID:${id}]`);
+    if (!duplicates.size) return Object.fromEntries(names);
+    for (const [id, name] of names) {
+      if (duplicates.has(key(name))) names.set(id, `${name} [ID:${id}]`);
     }
   }
-  return Object.fromEntries(labels);
+}
+
+export function policyFilesystemNames(registrations: ResourceRegistration[]) {
+  return distinctNames(registrations.map(({ id, name, cluster }) => ({
+    id, name: `${cluster?.name ?? '未归属'} / ${name || id}`,
+  })));
+}
+
+export function policyFilesystemLabel(names: Record<string, string> | undefined, id: string) {
+  if (!names) return `集群信息暂不可用 / ${id}`;
+  return Object.hasOwn(names, id) ? names[id] : `未注册 / ${id}`;
 }
 
 export function withLiveMountStatus(resource: FilesystemResource, registration?: ResourceRegistration): FilesystemResource {

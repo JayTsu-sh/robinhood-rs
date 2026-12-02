@@ -6,7 +6,7 @@ import {
   isNamespaceField, namespaceComparisons, newRule, sizeUnits,
   type Field, type FieldPath, type PolicySettings, type WizardStep,
 } from '@/domain/tieringPolicy';
-import type { FilesystemResource } from '@/services/tiering';
+import { distinctNames, type PolicyFilesystem } from '@/services/resourceManagement';
 import { Reason } from '@/services/resourceHealth';
 import { formatBytes } from './ResourceStatus';
 
@@ -95,13 +95,19 @@ function ConditionFields({ path, title, empty, parent = [] }: {
   );
 }
 
-function BasicFields({ filesystems, filesystemNames }: {
-  filesystems: FilesystemResource[]; filesystemNames: Record<string, string>;
+function BasicFields({ filesystems, filesystemNames, targetLocked }: {
+  filesystems: PolicyFilesystem[]; filesystemNames: Record<string, string>; targetLocked: boolean;
 }) {
   const form = Form.useFormInstance();
   const filesystemId = Form.useWatch('filesystem', { form, preserve: true });
   const source = Form.useWatch('sourcePool', { form, preserve: true });
-  const eligible = filesystems.filter(({ tieringAvailable }) => tieringAvailable);
+  const clusterId = Form.useWatch('clusterId', { form, preserve: true });
+  const eligible = filesystems.filter((fs) => fs.tieringAvailable && fs.registration?.cluster);
+  const clusters = new Map(eligible.flatMap(({ registration }) => registration?.cluster
+    ? [[registration.cluster.id, registration.cluster] as const] : []));
+  const clusterNames = distinctNames([...clusters.values()]);
+  const members = eligible.filter((fs) => fs.registration?.cluster?.id === clusterId);
+  const memberNames = distinctNames(members.map(({ id, registration }) => ({ id, name: registration?.name || id })));
   const filesystem = filesystems.find(({ id }) => id === filesystemId);
   const pools = filesystem?.tieringAvailable ? filesystem.pools?.filter(({ eligible }) => eligible) ?? [] : [];
   const labels = pools.map(({ name, capacity }) => {
@@ -147,22 +153,29 @@ function BasicFields({ filesystems, filesystemNames }: {
             <Link to="/resources">查看 Lustre 资源</Link></>} />
       )}
       <Row gutter={16} style={{ marginTop: 12 }}>
-        <Col xs={24} lg={8}>
+        <Col xs={24} sm={12}>
+          <Form.Item name="clusterId" label="Lustre 集群" required getValueProps={selectValue}>
+            <Select allowClear placeholder="选择集群" disabled={targetLocked || !clusters.size} virtual={false}
+              options={[...clusters.keys()].map((id) => ({ value: id, label: clusterNames[id], 'data-testid': `cluster-option-${id}` }))} />
+          </Form.Item>
+        </Col>
+        <Col xs={24} sm={12}>
           <Form.Item name="filesystem" label="Lustre 文件系统" required getValueProps={selectValue}>
-            <Select allowClear placeholder="选择文件系统"
-              options={eligible.map(({ id }) => ({
-                value: id, label: filesystemNames[id] || id, 'data-testid': `filesystem-option-${id}`,
+            <Select allowClear placeholder="选择文件系统" disabled={targetLocked || !clusterId}
+              labelRender={({ value, label }) => memberNames[String(value)] ?? filesystemNames[String(value)] ?? label}
+              options={members.map(({ id }) => ({
+                value: id, label: memberNames[id], 'data-testid': `filesystem-option-${id}`,
               }))} virtual={false} />
           </Form.Item>
         </Col>
-        <Col xs={24} sm={12} lg={8}>
+        <Col xs={24} sm={12}>
           <Form.Item name="sourcePool" label="源池" required getValueProps={selectValue}>
-            <Select placeholder="选择源池" disabled={!pools.length} options={labels} optionRender={poolOption} virtual={false} />
+            <Select placeholder="选择源池" disabled={targetLocked || !pools.length} options={labels} optionRender={poolOption} virtual={false} />
           </Form.Item>
         </Col>
-        <Col xs={24} sm={12} lg={8}>
+        <Col xs={24} sm={12}>
           <Form.Item name="targetPool" label="目标池" required getValueProps={selectValue}>
-            <Select placeholder="选择目标池" disabled={!source || !pools.length}
+            <Select placeholder="选择目标池" disabled={targetLocked || !source || !pools.length}
               options={labels.filter(({ value }) => value !== source)} optionRender={poolOption} virtual={false} />
           </Form.Item>
         </Col>
@@ -337,14 +350,14 @@ function ExecutionFields({ settings, setMode }: {
 }
 
 export default function PolicyWizardFields({
-  step, filesystems, filesystemNames, settings, allowScopeToggle, setMode,
+  step, filesystems, filesystemNames, targetLocked, settings, allowScopeToggle, setMode,
 }: {
-  step: WizardStep; filesystems: FilesystemResource[]; filesystemNames: Record<string, string>;
+  step: WizardStep; filesystems: PolicyFilesystem[]; filesystemNames: Record<string, string>; targetLocked: boolean;
   settings: PolicySettings; allowScopeToggle: boolean;
   setMode: (mode: PolicySettings['mode']) => void;
 }) {
   switch (step) {
-    case 'basics': return <BasicFields filesystems={filesystems} filesystemNames={filesystemNames} />;
+    case 'basics': return <BasicFields filesystems={filesystems} filesystemNames={filesystemNames} targetLocked={targetLocked} />;
     case 'filter': return <ScopeFields allowToggle={allowScopeToggle} />;
     case 'rules': return <RuleFields />;
     case 'trigger': return <TriggerFields />;

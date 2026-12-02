@@ -10,7 +10,7 @@ import RunHistoryTable from '@/components/RunHistoryTable';
 import { policyPoolPair, readEditablePolicy } from '@/domain/tieringPolicy';
 import { executionFilters, getRunStatistics, runHistoryPath } from '@/services/executions';
 import { getPolicy, policyDetailsPath, policyEditPath, type PolicyRevision } from '@/services/policies';
-import { filesystemDisplayNames, listResourceManagement } from '@/services/resourceManagement';
+import { policyFilesystemLabel } from '@/services/resourceManagement';
 import { filesystemDetailsPath } from '@/services/tiering';
 import { useInventory } from '@/services/useInventory';
 import { usePolicyEvents } from '@/services/usePolicyEvents';
@@ -83,6 +83,7 @@ function Overview({ row, filesystemName, historical, actions, refreshKey, onOpen
 type Props = {
   /** 当前打开的策略 ID（来自 `/policies/:id` 的 splat）。 */
   id: string;
+  filesystemNames?: Record<string, string>;
   /** 历史修订（来自 `/policies/:id/revisions/:revision`）；缺省为当前修订。 */
   revision?: string;
   /** 关闭抽屉：回列表并保留列表筛选。 */
@@ -95,18 +96,9 @@ type Props = {
  * 当前修订随 SSE 静默刷新（策略/运行变更都会通知到本抽屉）；历史修订是快照，不订阅事件。
  * 关闭由调用方负责路由回列表，所以这里不自行 navigate。
  */
-export default function PolicyDetailDrawer({ id, revision, onClose }: Props) {
+export default function PolicyDetailDrawer({ id, revision, filesystemNames, onClose }: Props) {
   const historical = revision !== undefined;
-  const load = useCallback(async (signal: AbortSignal) => {
-    const [row, management] = await Promise.all([
-      getPolicy(id, signal, revision, true),
-      listResourceManagement(signal).catch(() => undefined),
-    ]);
-    const fsId = row.definition.spec.target.filesystem;
-    const names = filesystemDisplayNames([{ id: fsId }], management?.resources);
-    const filesystemName = names[fsId] || fsId;
-    return { row, filesystemName };
-  }, [id, revision]);
+  const load = useCallback((signal: AbortSignal) => getPolicy(id, signal, revision, true), [id, revision]);
   const { state, refresh } = useInventory(load, load, { keepPrevious: true, queueRefresh: true });
   const [refreshKey, setRefreshKey] = useState(0);
   // SSE 刷新：详情与运行统计一起重读；refreshKey 同时驱动执行历史页签的列表。
@@ -115,9 +107,8 @@ export default function PolicyDetailDrawer({ id, revision, onClose }: Props) {
     setRefreshKey((value) => value + 1);
   }, [refresh]);
   usePolicyEvents(refreshAll, id, !historical);
-  const loaded = state.status === 'ready' ? state.data : undefined;
-  const row = loaded?.row;
-  const filesystemName = loaded?.filesystemName ?? '';
+  const row = state.status === 'ready' ? state.data : undefined;
+  const filesystemName = row ? policyFilesystemLabel(filesystemNames, row.definition.spec.target.filesystem) : '';
   const [params, setParams] = useSearchParams();
   const selectedTab = params.get('tab');
   const tab = selectedTab === 'history' ? 'history' : 'overview';
