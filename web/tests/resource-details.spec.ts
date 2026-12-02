@@ -889,10 +889,14 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
   await expect(tiny.locator('.rbh-capacity-fill')).toHaveCSS('width', '6px');
   const tinyRatio = tiny.locator('.rbh-capacity-ratio');
   await expect(tinyRatio).toHaveText('<0.01%');
-  const [tinyTrackBox, tinyRatioBox] = await Promise.all([tinyBar.boundingBox(), tinyRatio.boundingBox()]);
-  expect(tinyTrackBox).not.toBeNull();
-  expect(tinyRatioBox).not.toBeNull();
-  expect(tinyRatioBox!.x).toBeGreaterThanOrEqual(tinyTrackBox!.x + tinyTrackBox!.width);
+  // 单次 evaluate 同步读取同一帧几何信息，避免抽屉滑入动画期间两次 boundingBox() 跨帧产生偏移。
+  const tinyLayout = await tiny.evaluate((cell) => {
+    const track = cell.querySelector('[role="progressbar"]')?.getBoundingClientRect();
+    const ratio = cell.querySelector('.rbh-capacity-ratio')?.getBoundingClientRect();
+    return track && ratio ? { trackRight: track.x + track.width, ratioLeft: ratio.x } : null;
+  });
+  expect(tinyLayout).not.toBeNull();
+  expect(tinyLayout!.ratioLeft).toBeGreaterThanOrEqual(tinyLayout!.trackRight);
 
   const high = row('OST0001').getByRole('cell').nth(2);
   await expect(high).toContainText('可用 100 B');
