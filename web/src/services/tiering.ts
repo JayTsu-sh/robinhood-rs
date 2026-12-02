@@ -9,6 +9,7 @@ export interface TieringPolicy {
   revision: string;
   name: string;
   enabled: boolean;
+  mode: 'preview' | 'enforced';
   editable: boolean;
   filesystem: string;
   sourcePool: string;
@@ -79,6 +80,7 @@ function toTieringPolicy({ idExact, revisionExact, definition, latestRun }: Poli
   return [{
     id: idExact, revision: revisionExact, ...pair, name: definition.metadata.name,
     enabled: definition.spec.enabled ?? true,
+    mode: definition.spec.execution?.activation?.mode ?? 'preview',
     editable: readEditablePolicy(definition) !== null,
     filesystem: definition.spec.target.filesystem, latestRun,
   }];

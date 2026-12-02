@@ -8,13 +8,12 @@ import { isActiveRun } from './ExecutionStatus';
 
 const linkStyle = { padding: 0, height: 'auto', lineHeight: 'inherit', border: 0 };
 
-const labels = { enable: '启用', disable: '停用', run: '立即运行', delete: '删除' };
+const labels = { enable: '启用', disable: '停用', run: '运行一次', delete: '删除' };
 type Action = keyof typeof labels;
-const explanations: Record<Action, string> = {
-  enable: '启用会保存一个新修订，并按策略配置的周期调度。',
-  disable: '停用后，旧修订将停止派发新操作。已提交的操作会继续核对。',
-  run: '提交当前修订的一次运行，使用策略的执行预算与准入条件。',
-  delete: '删除后停止调度，并解除策略与文件系统的关联。历史修订和执行记录将保留。',
+const explanations: Record<Exclude<Action, 'run'>, string> = {
+  enable: '启用后可以手动运行，策略也会按配置自动触发。',
+  disable: '停用后会停止后续运行和新文件处理。已开始的文件操作仍可能完成。',
+  delete: '删除后会停止后续运行，并解除策略与文件系统的关联。历史版本和执行记录将保留。',
 };
 
 interface Props {
@@ -22,6 +21,7 @@ interface Props {
   revision: string;
   name: string;
   enabled: boolean;
+  mode: 'preview' | 'enforced';
   latestRun?: LatestRun;
   showToggle?: boolean;
   showDelete?: boolean;
@@ -30,7 +30,7 @@ interface Props {
 }
 
 export default function PolicyExecutionActions(
-  { id, revision, name, enabled, latestRun, showToggle, showDelete, onRefresh, compact = false }: Props,
+  { id, revision, name, enabled, mode, latestRun, showToggle, showDelete, onRefresh, compact = false }: Props,
 ) {
   const [action, setAction] = useState<Action>();
   const [saving, setSaving] = useState(false);
@@ -45,6 +45,9 @@ export default function PolicyExecutionActions(
 
   const hasActiveRun = isActiveRun(latestRun?.state);
   const active = latestRun?.revision === revision && hasActiveRun;
+  const runExplanation = mode === 'preview'
+    ? '本轮只评估符合规则的文件，不会移动数据。'
+    : '本轮会尝试迁移符合条件的文件。';
 
   function close() {
     setAction(undefined);
@@ -91,8 +94,8 @@ export default function PolicyExecutionActions(
           if (activeId) {
             setExistingRun({ id: activeId, active: true });
             message = action === 'delete'
-              ? '策略有活动执行或待核对操作，暂时无法删除。'
-              : '当前修订已有运行在排队或派发。';
+              ? '策略还有进行中的运行或未确认的结果，暂时无法删除。'
+              : '此版本已有一轮尚未结束，或还有结果待确认。';
           } else if (previousId) {
             setExistingRun({ id: previousId, active: false });
             message = '一次性策略已有执行记录。';
@@ -116,7 +119,7 @@ export default function PolicyExecutionActions(
         : <Button type={showToggle && !compact ? 'default' : 'link'} style={showToggle && !compact ? undefined : linkStyle}
             disabled={!enabled} onClick={() => setAction('run')}>{labels.run}</Button>}
       {showDelete && (hasActiveRun ? (
-        <Tooltip title="策略存在派发中/待核对运行，结束后可删除">
+        <Tooltip title="等运行结束、文件结果确认后，就可以删除策略">
           <span className="rbh-disabled-action" style={{ display: 'inline-block', cursor: 'not-allowed' }}>
             <Button type="link" danger style={linkStyle} disabled>{labels.delete}</Button>
           </span>
@@ -130,7 +133,7 @@ export default function PolicyExecutionActions(
         okButtonProps={{ danger: action === 'delete', disabled: !!conflict || !!existingRun || (requiresToken && !token.trim()) }} destroyOnHidden>
         <Flex vertical gap={12}>
           <Typography.Text strong>{name} · 修订 {revision}</Typography.Text>
-          {action && <Typography.Text>{explanations[action]}</Typography.Text>}
+          {action && <Typography.Text>{action === 'run' ? runExplanation : explanations[action]}</Typography.Text>}
           {requiresToken && <label>
             策略写入令牌
             <Input.Password autoComplete="off" disabled={saving} value={token}

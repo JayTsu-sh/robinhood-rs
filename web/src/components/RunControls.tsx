@@ -5,7 +5,7 @@ import { writeError, writerTransportAllowed } from '@/services/policies';
 import { requestError } from '@/services/useInventory';
 import { isActiveRun } from './ExecutionStatus';
 
-const labels = { pause: '暂停', resume: '恢复', cancel: '取消执行' };
+const labels = { pause: '暂停', resume: '恢复', cancel: '取消本轮' };
 
 export default function RunControls({ run, refresh }: { run: RunDetail; refresh: () => void }) {
   const [action, setAction] = useState<RunControl>();
@@ -51,6 +51,15 @@ export default function RunControls({ run, refresh }: { run: RunDetail; refresh:
   }
 
   const control = run.state === 'paused' ? 'resume' : 'pause';
+  const isPreview = run.activationMode === 'preview';
+  const stop = run.isPoolMigration
+    ? '停止安排新迁移。已经开始的迁移仍可能完成。'
+    : '停止安排新的文件操作。已经开始的操作仍可能完成。';
+  const explanations: Record<RunControl, string> = {
+    pause: run.startedAt ? stop : '暂停这轮排队中的运行。',
+    resume: run.startedAt ? '继续处理本轮剩下的文件。' : '将本轮重新排队。',
+    cancel: isPreview ? '取消本轮评估。' : stop,
+  };
   return (
     <>
       {isActiveRun(run.state) && <Flex gap={8}>
@@ -63,9 +72,7 @@ export default function RunControls({ run, refresh }: { run: RunDetail; refresh:
         okButtonProps={{ disabled: requiresToken && !token.trim(), danger: action === 'cancel' }} destroyOnHidden>
         <Flex vertical gap={12}>
           <Typography.Text strong>运行 #{run.idExact}</Typography.Text>
-          <Typography.Text>{action === 'resume'
-            ? '继续派发此运行的待处理操作。'
-            : '停止派发新的操作。已提交的操作继续核对。'}</Typography.Text>
+          {action && <Typography.Text>{explanations[action]}</Typography.Text>}
           {requiresToken && <label>
             策略写入令牌
             <Input.Password autoComplete="off" disabled={busy} value={token}

@@ -71,10 +71,10 @@ export default function Runs() {
   return (
     <InventoryPage title="执行记录" status="ready">
       <InventoryStatistics variant="inline" items={[
-        ['派发中', stats?.running ?? '—', 'warning'],
+        ['处理中的运行', stats?.running ?? '—', 'warning'],
         ['已暂停', stats?.paused ?? '—'],
-        ['派发已结束', stats?.ended ?? '—', 'success'],
-        ['含异常操作', stats?.exceptionRuns ?? '—', 'error'],
+        ['已结束的运行', stats?.ended ?? '—'],
+        ['有失败、跳过或待确认', stats?.exceptionRuns ?? '—'],
       ]} />
       <RunHistoryTable variant="plain" refreshKey={pageRefreshKey} resetKey={queryRefreshKey}
         refresh={refreshAll} />

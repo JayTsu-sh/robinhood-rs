@@ -19,12 +19,22 @@ const POLICY_NAME: &str = "CAST(JSON_VALUE(definition, '$.metadata.name') AS CHA
 const RUN_HISTORY_FIELDS: &str = "CAST(r.id AS CHAR) AS id_exact, CAST(r.policy_id AS CHAR) AS policy_id_exact,
     CAST(r.revision AS CHAR) AS revision_exact,
     IF(JSON_VALUE(rev.definition, '$.spec.mode') = 'one_shot', 'one_shot', 'continuous') AS policy_mode,
+    EXISTS (
+        SELECT 1 FROM JSON_TABLE(rev.definition, '$.spec.rules.entries[*]' COLUMNS (
+            decision VARCHAR(16) PATH '$.decision', action_type VARCHAR(32) PATH '$.action.type'
+        )) AS rule_entry
+        WHERE rule_entry.decision = 'execute' AND COALESCE(
+            rule_entry.action_type, JSON_VALUE(rev.definition, '$.spec.rules.defaults.action.type')
+        ) = 'lustre.pool_migrate'
+    ) AS is_pool_migration,
         CAST(r.estimated_bytes AS CHAR) AS estimated_bytes_exact";
 const ACTIVATION_MODE: &str =
     "IF(JSON_VALUE(rev.definition, '$.spec.execution.activation.mode') = 'enforced', 'enforced', 'preview')";
 const POLICY_WITH_LATEST_RUN: &str =
     "p.next_run, CAST(latest.id AS CHAR) AS latest_id, CAST(latest.revision AS CHAR) AS latest_revision,
-        latest.state AS latest_state, latest.started_at AS latest_started_at
+        latest.state AS latest_state, latest.started_at AS latest_started_at, latest.reason AS latest_reason,
+        EXISTS (SELECT 1 FROM policy_operations o WHERE o.run_id = latest.id AND o.pending_fid IS NOT NULL)
+            AS latest_has_pending_operations
      FROM policies p JOIN policy_revisions r ON r.policy_id = p.id AND r.revision = p.revision
      LEFT JOIN policy_runs latest ON latest.id = COALESCE(
         (SELECT id FROM policy_runs WHERE policy_id = p.id AND state = 'running' ORDER BY id DESC LIMIT 1),
@@ -64,6 +74,8 @@ pub struct RunHistory {
     pub policy_name: Option<String>,
     pub activation_mode: String,
     pub policy_mode: String,
+    /// Identifies pool migration from the policy revision this run used.
+    pub is_pool_migration: bool,
     pub estimated_bytes_exact: Option<String>,
     #[sqlx(skip)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -210,6 +222,8 @@ pub struct LatestRun {
     pub revision: String,
     pub state: String,
     pub started_at: Option<DateTime<Utc>>,
+    pub reason: Option<String>,
+    pub has_pending_operations: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -221,6 +235,8 @@ struct PolicyWithLatestRun {
     latest_revision: Option<String>,
     latest_state: Option<String>,
     latest_started_at: Option<DateTime<Utc>>,
+    latest_reason: Option<String>,
+    latest_has_pending_operations: bool,
 }
 
 impl PolicyWithLatestRun {
@@ -232,6 +248,8 @@ impl PolicyWithLatestRun {
                 revision,
                 state,
                 started_at: self.latest_started_at,
+                reason: self.latest_reason,
+                has_pending_operations: self.latest_has_pending_operations,
             });
         }
         self.policy

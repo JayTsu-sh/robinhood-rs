@@ -1,18 +1,20 @@
 import { Card, Col, Descriptions, Row, Statistic, Table, Typography } from 'antd';
 import type { DirectoryScopeSummary, PolicyPreview } from '@/services/policyPreview';
+import { formatCapacityBytes } from './CapacityBar';
+import { FileBytes } from './ExecutionStatus';
 
 const reasonLabels: Record<string, string> = {
   link_outside_scope: '链接位于范围外',
   link_in_excluded_subtree: '链接位于排除子树',
-  incomplete_link_evidence: '链接证据不完整',
+  incomplete_link_evidence: '无法确认文件的所有路径',
 };
 const outcomes: Record<string, string> = {
   ...reasonLabels,
   filtered: '未通过纳入／排除条件',
-  planned: '计划迁移',
+  planned: '符合迁移规则',
   retained: '命中保留规则',
   no_rule: '无规则匹配',
-  condition_unknown: '条件证据不足',
+  condition_unknown: '暂时无法判断是否符合规则',
 };
 
 function reasonItems(reasons: Record<string, number>) {
@@ -44,13 +46,16 @@ export default function PolicyPreviewResult({ preview }: { preview: PolicyPrevie
     <section aria-labelledby="policy-preview-result" aria-live="polite">
       <Card title={<span id="policy-preview-result">预览结果</span>}>
         <Row gutter={[24, 12]}>
-          <Col xs={24} sm={12}><Statistic title="候选 FID 数" value={preview.candidateCount} /></Col>
-          <Col xs={24} sm={12}><Statistic title="估算逻辑字节" value={preview.estimatedBytesExact ?? preview.estimatedBytes} /></Col>
+          <Col xs={24} sm={12}><Statistic title="符合迁移规则的文件数" value={preview.candidateCount} /></Col>
+          <Col xs={24} sm={12}><Statistic title="这些文件的总大小" value={preview.estimatedBytesExact ?? preview.estimatedBytes}
+            formatter={() => preview.estimatedBytesExact == null
+              ? formatCapacityBytes(preview.estimatedBytes)
+              : <FileBytes value={preview.estimatedBytesExact} />} /></Col>
         </Row>
         {scope && <div style={{ marginTop: 20 }}><DirectoryScopeResults scope={scope} /></div>}
         {!!preview.sampleFiles?.length && (
           <>
-            <Typography.Title level={3}>索引文件样本</Typography.Title>
+            <Typography.Title level={3}>文件样本</Typography.Title>
             <Table size="small" rowKey="fid" dataSource={preview.sampleFiles} pagination={{ pageSize: 10 }}
               scroll={{ x: 640 }} columns={[
                 { title: '路径 / FID', render: (_, { paths, fid }) => <div className="console-mono">

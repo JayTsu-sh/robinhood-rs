@@ -2,13 +2,13 @@ import { PlayCircleOutlined, RedoOutlined } from '@ant-design/icons';
 import { Link, useSearchParams } from '@umijs/max';
 import { Alert, Button, Checkbox, Flex, Spin, Tooltip } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ExecutionStatus, executionTime, isActiveRun, operationStateOptions } from '@/components/ExecutionStatus';
+import { ExecutionStatus, executionTime, isActiveRun, operationStateLabel } from '@/components/ExecutionStatus';
 import PolicyJson from '@/components/PolicyJson';
 import RightDrawerDetail from '@/components/RightDrawerDetail';
 import RunControls from '@/components/RunControls';
 import RunOperations from '@/components/RunOperations';
 import RunOverview from '@/components/RunOverview';
-import { FilteredOperationResults, ReportDownload, RunDirectoryScope } from '@/components/RunResults';
+import { FilteredOperationResults, pendingFileCounts, ReportDownload, RunDirectoryScope } from '@/components/RunResults';
 import { executionFilters, getRun, operationFilters, operationStateFilterKey, runHistoryPath, type RunDetail } from '@/services/executions';
 import { policyDetailsPath } from '@/services/policies';
 import { useInventory } from '@/services/useInventory';
@@ -20,15 +20,15 @@ function RunReport({ run, params, refreshKey }: { run: RunDetail; params: URLSea
     <Flex gap={16} vertical>
       {reports.map((filters) => {
         const { state, reason, fid, path, exceptionsOnly } = filters;
-        const stateLabel = operationStateOptions.find(({ value }) => value === state)?.label ?? state;
+        const stateLabel = state ? operationStateLabel(state, run.isPoolMigration) : undefined;
         const scope = [
-          stateLabel ?? (exceptionsOnly ? '失败、暂缓与结果未知' : '全部操作状态'),
+          stateLabel ?? (exceptionsOnly ? '失败、本轮跳过和结果待确认' : '全部文件结果'),
           reason ? `原因包含「${reason}」` : undefined,
           fid ? `FID ${fid}` : undefined,
           path ? `路径包含「${path}」` : undefined,
         ].filter(Boolean).join(' · ');
         return <FilteredOperationResults key={JSON.stringify(filters)}
-          id={run.idExact} filters={filters} refreshKey={refreshKey} scope={scope}
+          id={run.idExact} filters={filters} refreshKey={refreshKey} scope={scope} isPoolMigration={run.isPoolMigration}
           title={exceptionsOnly ? '异常报告' : '运行报告'}
           action={<ReportDownload id={run.idExact} filters={filters} />} />;
       })}
@@ -63,6 +63,11 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
     setRefreshKey((value) => value + 1);
   }, [refresh]);
   const updating = run && (isActiveRun(run.state) || run.hasPendingOperations);
+  const { processing, unconfirmed } = pendingFileCounts(run?.operationResults?.byState);
+  const pendingDescription = [
+    processing > 0 && `还有 ${processing.toLocaleString('zh-CN')} 个文件在处理`,
+    unconfirmed > 0 && `还有 ${unconfirmed.toLocaleString('zh-CN')} 个文件的结果待确认`,
+  ].filter(Boolean).join('，');
   useEffect(() => {
     if (!updating || !autoRefresh || refreshing) return;
     const timer = window.setTimeout(() => {
@@ -89,10 +94,9 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
       width={1000}
       title={`运行 #${id}`}
       icon={<PlayCircleOutlined />}
-      // 副标题只用真实字段：策略名与开始时间；读不到开始时间就只保留策略名。
       subTitle={run ? [
         run.policyName ?? `策略 #${run.policyIdExact}`,
-        run.startedAt != null ? `开始于 ${executionTime(run.startedAt)}` : undefined,
+        run.startedAt != null ? `评估完成 ${executionTime(run.startedAt)}` : undefined,
       ].filter(Boolean).join(' · ') : undefined}
       onClose={onClose}
       activeKey={tab}
@@ -105,8 +109,9 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
               message="刷新运行状态失败" description={state.refreshError} />}
             <div className="rbh-detail-meta">
               <Flex gap={8} align="center">
-                <span>调度状态</span>
-                <ExecutionStatus state={run?.state ?? 'queued'} />
+                <span>运行状态</span>
+                {run && <ExecutionStatus state={run.state} reason={run.reason} isPoolMigration={run.isPoolMigration}
+                  hasPendingOperations={run.hasPendingOperations} />}
               </Flex>
               {run && <>
                 <Link to={policyDetailsPath(run.policyIdExact, run.revisionExact)}>
@@ -121,7 +126,9 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
                   loading={refreshing} onClick={refreshRun} />
               </Tooltip>
             </div>
-            {run?.hasPendingOperations && <Alert type="warning" showIcon message="仍有文件操作待核对" />}
+            {run?.hasPendingOperations && (!isActiveRun(run.state) || run.state === 'paused') && (
+              <Alert type="warning" showIcon message={pendingDescription || '还有文件处理尚未结束'} />
+            )}
           </Flex>
         </div>
       )}
@@ -132,12 +139,12 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
               controls={isActiveRun(run.state) ? <RunControls run={run} refresh={refreshRun} /> : undefined} />
           </div> : fallback },
         { key: 'operations', label: '逐文件明细', children: run
-          ? <div className="rbh-details rbh-run-details"><RunOperations id={id} refreshKey={refreshKey} /></div> : fallback },
+          ? <div className="rbh-details rbh-run-details"><RunOperations id={id} refreshKey={refreshKey} isPoolMigration={run.isPoolMigration} /></div> : fallback },
         { key: 'exceptions', label: '异常明细', children: run
           ? <div className="rbh-details rbh-run-details">
             <Flex gap={16} vertical>
               <RunDirectoryScope run={run} />
-              <RunOperations id={id} refreshKey={refreshKey} exceptionsOnly />
+              <RunOperations id={id} refreshKey={refreshKey} isPoolMigration={run.isPoolMigration} exceptionsOnly />
             </Flex>
           </div> : fallback },
         { key: 'report', label: '报告', children: run
