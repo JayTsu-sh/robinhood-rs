@@ -1017,6 +1017,9 @@ test('drawer clicks never replace the navigation that triggered them', async ({ 
   await page.goto('/console/#/resources?health=normal');
   await page.getByRole('link', { name: 'lab-a', exact: true }).click();
   await expect(drawerTitle(page, 'lab-a')).toBeVisible();
+  // After a full reload only the route-matched group stays expanded (defaultOpenAll is mount-time only); expand the data-tiering group first.
+  const tiering = nav.locator('.ant-menu-submenu-title').filter({ hasText: '数据分层' });
+  if (await tiering.getAttribute('aria-expanded') !== 'true') await tiering.click();
   await nav.getByRole('link', { name: '执行记录' }).click();
   await expect(page).toHaveURL(/#\/runs$/);
   await expect(page.getByRole('dialog', { name: 'lab-a' })).toHaveCount(0);

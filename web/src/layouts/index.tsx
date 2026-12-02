@@ -85,7 +85,8 @@ export default function ConsoleLayout() {
         // 评审要求分组默认展开（如「存储资源」）；defaultOpenAll 只设初始态，
         // 保留 SubMenu 手动收起能力。移动端抽屉菜单复用同一份 BaseMenu，
         // 因此也会默认展开（行为见 console.spec.ts 对应断言）。
-        menu={{ defaultOpenAll: true }}
+        // autoClose=false：路由收敛只增不减，默认全展开与手动收起都保留。
+        menu={{ defaultOpenAll: true, autoClose: false }}
         location={{ pathname }}
         actionsRender={() => []}
         headerTitleRender={() => brand}
