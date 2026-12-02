@@ -1,10 +1,11 @@
-import { useNavigate, useParams } from '@umijs/max';
+import { useNavigate, useParams, useSearchParams } from '@umijs/max';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import InventoryPage from '@/components/InventoryPage';
 import InventoryStatistics from '@/components/InventoryStatistics';
 import RunDetailDrawer from '@/components/RunDetailDrawer';
 import RunHistoryTable from '@/components/RunHistoryTable';
 import { getRunStatistics } from '@/services/executions';
+import { usePolicyEvents } from '@/services/usePolicyEvents';
 import { useInventory } from '@/services/useInventory';
 import './runs.css';
 
@@ -25,7 +26,9 @@ export default function Runs() {
   const { '*': splat } = useParams();
   const id = splat || undefined;
   const navigate = useNavigate();
-  const { state, refresh } = useInventory(getRunStatistics);
+  const [params] = useSearchParams();
+  const policyId = params.get('policyId') ?? undefined;
+  const { state, refresh } = useInventory(getRunStatistics, getRunStatistics, { keepPrevious: true, queueRefresh: true });
   const stats = state.status === 'ready' ? state.data : undefined;
   // 两条互斥的刷新路径，避免「关抽屉顺带把用户弹回第 1 页」：
   // - pageRefreshKey：当前页补偿刷新，只重读当前游标页，保留游标栈与页码；
@@ -42,6 +45,10 @@ export default function Runs() {
     refresh();
     setPageRefreshKey((value) => value + 1);
   }, [refresh]);
+
+  const refreshPage = useCallback(() => setPageRefreshKey((value) => value + 1), []);
+  // 所有事件更新全局统计；只有匹配策略的事件更新当前列表页，共用一个连接与防抖。
+  usePolicyEvents(refreshPage, policyId, true, refresh);
 
   // 关闭运行详情（点外/关闭按钮/品牌/侧栏导航）唯一补偿一次统计与列表刷新：
   // 列表与详情共用一条 splat 路由，id 从有值变为空时只刷一次；
