@@ -2,7 +2,7 @@ use sqlx::{MySql, Pool};
 
 use crate::error::{Result, StoreError};
 
-const SCHEMA_VERSION: u32 = 5;
+const SCHEMA_VERSION: u32 = 1;
 
 const REQUIRED_TABLES: &[&str] = &[
     "changelog_cursor",
@@ -43,7 +43,7 @@ fn check_version(actual: u32) -> Result<()> {
 }
 
 pub(crate) async fn validate(pool: &Pool<MySql>) -> Result<()> {
-    let version = sqlx::query_scalar::<_, u32>("SELECT version FROM rbh_schema WHERE id = 1")
+    let version = sqlx::query_scalar::<_, u32>("SELECT version FROM rbh_schema_baseline WHERE id = 1")
         .fetch_optional(pool)
         .await;
     let actual = match version {
@@ -97,15 +97,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_previous_v4_schema_and_matches_schema_sql() {
+    fn checks_schema_version_and_matches_schema_sql() {
         assert!(matches!(
-            check_version(4),
-            Err(StoreError::SchemaVersion { actual: 4, expected: 5 })
+            check_version(0),
+            Err(StoreError::SchemaVersion { actual: 0, expected: 1 })
         ));
         assert!(check_version(SCHEMA_VERSION).is_ok());
         assert!(
             include_str!("../schema.sql").contains(&format!(
-                "INSERT INTO rbh_schema (id, version) VALUES (1, {SCHEMA_VERSION});"
+                "INSERT INTO rbh_schema_baseline (id, version) VALUES (1, {SCHEMA_VERSION});"
             )),
             "schema.sql must record SCHEMA_VERSION"
         );

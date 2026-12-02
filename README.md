@@ -23,9 +23,7 @@ the container), returning the assigned `id` and `path` in the creation response.
 
 1. Initialize a database as described in [Initialize MariaDB](#2-initialize-mariadb).
    Use a MariaDB URL reachable from the host network.
-2. Create a dedicated container configuration directory. For actual migration,
-   place `principal.json` in that directory and set
-   `RBH_HSM_PRINCIPAL_FILE=/run/rbh-config/principal.json`.
+2. Create a dedicated container configuration directory.
 3. Supply the database URL, a stable observer ID, the console's private address,
    and the CIDR of the trusted operator network. Clients in that network can
    use the HTTP console and write without a token. Use the same observer ID and
@@ -104,8 +102,9 @@ With Cargo's default target directory, the binaries are
 
 ### 2. Initialize MariaDB
 
-As a database administrator, import the current schema into a new, empty
-database. Use a dedicated database account for the daemon with
+As a database administrator, import `schema.sql` into a new, empty database.
+The file contains the complete database schema and its required initial rows.
+Use a dedicated database account for the daemon with
 `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on that database. For an existing
 development database with a different schema version, create a separate empty
 database and point the daemon at it.
@@ -192,21 +191,17 @@ daemon can restore active registrations after a restart.
 3. Keep **只评估** (dry-run) and select **预览匹配结果**. Check the candidate counts and
    sample files before saving. New policies are saved enabled in **只评估**
    mode by default. Supply the writer token when prompted.
-4. To move data, configure `RBH_HSM_PRINCIPAL_FILE` on the daemon as described
-   below. Edit the policy, select **实际迁移**, and save. Enforced periodic or
+4. To move data, edit the policy, select **实际迁移**, and save. Enforced periodic or
    pool-usage policies begin dispatching on their configured schedule as soon as
-   saved; choose **运行一次** on the policy row for a manual trigger.
+   saved. Choose **运行一次** on the policy row for a manual trigger.
 5. Open the run details to check progress, per-file dispositions and live
    target-pool evidence, or to download a report. Use the run controls to
    pause, resume, or cancel further dispatch.
 
-For actual migration, set `RBH_HSM_PRINCIPAL_FILE` to a daemon-readable JSON
-file such as `{"serviceAccount":"tiering-daemon"}` and restart the daemon after
-changing its environment. Enforced policies execute directly using their own
-execution parameters (run budget, admission window, same-filesystem concurrency,
-and failure pause) without external governance resources or per-run operator
-approval. Policy and run writes remain protected by `PolicyWriters` (bearer
-token or trusted gateway).
+Enforced policies execute directly using their own execution parameters
+(run budget, admission window, same-filesystem concurrency, and failure pause)
+without external governance resources or per-run operator approval. Policy and
+run writes remain protected by `PolicyWriters` (bearer token or trusted gateway).
 
 Provide the executor with write access to the mount and live FID-to-path
 lookup for directory-scoped policies.
@@ -368,15 +363,10 @@ and the total logical `estimatedBytes` before any execution budget is applied.
 regular files and first-match archive rules with size comparisons or boolean
 conditions.
 
-To enable execution, point `RBH_HSM_PRINCIPAL_FILE` to a JSON file supplied
-by the daemon deployment, for example
-`{"serviceAccount":"hsm-controller","roles":["storage-operator"]}`. The
-daemon uses this identity for both scheduled and manual native submissions.
-The API writer identity is recorded separately. The built-in submit path
-requires MariaDB `innodb_flush_log_at_trx_commit=1` and a durable database
-volume. Deploy the daemon as the trusted actuator. Separate deployment
-attestation and cross-node permit log verification are outside this execution
-path.
+The built-in submit path for scheduled and manual runs requires MariaDB
+`innodb_flush_log_at_trx_commit=1` and a durable database volume. Deploy the
+daemon as the trusted actuator. Separate deployment attestation and cross-node
+permit log verification are outside this execution path.
 
 Use `lustre.hsm.archive`, `lustre.hsm.release` or `lustre.hsm.restore`. Set
 `spec.execution.activation.mode` to `enforced` and configure the policy's run
@@ -639,7 +629,6 @@ from the running process environment.
 | `RBH_POLICY_WRITERS_FILE` | Enables bearer-token writes. The daemon reads a JSON map of writer names to SHA-256 token digests. |
 | `RBH_TRUSTED_GATEWAY_WRITES` | Defaults to `false`. Set to `true` with a loopback daemon listener and an access-controlled gateway. Leave `RBH_POLICY_WRITERS_FILE` unset in this mode. |
 | `RBH_TRUSTED_GATEWAY_SOCKET` | In trusted gateway mode, an absolute Unix socket path inside a directory shared exclusively with the gateway. The daemon keeps its loopback listener for reads. |
-| `RBH_HSM_PRINCIPAL_FILE` | Set for actual policy execution. The daemon reads a JSON workload identity with a non-empty `serviceAccount` to enable native HSM and pool-migration execution. |
 | `RBH_HSM_POLL_SECS` | Native HSM state polling interval in seconds for HSM-capable runtimes. Defaults to `0`, which disables the poller. |
 | `RBH_HSM_POLL_BATCH` | Native HSM state polling batch size. Defaults to `200`. |
 | `RBH_HSM_POLL_PAUSE_MS` | Delay between native HSM polling batches in milliseconds. Defaults to `500`. |
