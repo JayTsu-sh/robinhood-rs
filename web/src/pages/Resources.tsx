@@ -33,7 +33,7 @@ type ClusterRow = {
   health: ClusterHealth;
 };
 
-type ResourceFilter = 'normal' | 'abnormal' | 'pending' | 'unassigned';
+type ResourceFilter = 'normal' | 'abnormal' | 'unassigned';
 
 /** LISA 列表分页：右下、每页 10、不可改页大小，单页也展示总数文案。 */
 const pagination: TablePaginationConfig = {
@@ -65,7 +65,7 @@ function resourceColumns(
     },
     {
       title: '操作',
-      width: 180,
+      width: 164,
       fixed: 'left',
       render: (_, { resource, registration, mountStatus }) => {
         if (!resource) return null;
@@ -95,7 +95,7 @@ function resourceColumns(
           }
         }
         if (!actions.length) return null;
-        return <ActionColumn actions={actions} showNum={actions.length} spaceSize={8} />;
+        return <ActionColumn actions={actions} showNum={actions.length} spaceSize={4} />;
       },
     },
     {
@@ -108,8 +108,10 @@ function resourceColumns(
     },
     {
       title: '挂载路径',
-      width: 140,
-      render: (_, { mountPath }) => <span className="console-mono lustre-long-value">{mountPath}</span>,
+      width: 260,
+      // 长路径单行省略（tooltip 显示全文），不再占三行折行挤压表高。
+      ellipsis: true,
+      render: (_, { mountPath }) => <span className="console-mono">{mountPath}</span>,
     },
     {
       title: '挂载状态',
@@ -221,7 +223,8 @@ export default function Resources() {
   const navigate = useNavigate();
   const location = useLocation();
   const filter = params.get('health');
-  const healthFilter = filter === 'normal' || filter === 'abnormal' || filter === 'pending' || filter === 'unassigned'
+  // pending 筛选随统计卡一并删除：未知 health 值一律按无筛选处理（展示全量）。
+  const healthFilter = filter === 'normal' || filter === 'abnormal' || filter === 'unassigned'
     ? filter : null;
   const detailId = params.get('filesystem');
   const missingFilesystem = location.pathname === '/resources/detail' && !detailId;
@@ -273,9 +276,10 @@ export default function Resources() {
       clusters.set(id, health);
     }
   }
-  // pending 也是已归属集群的一种状态，单独计数展示；不并入异常。
-  const healthCounts = { normal: 0, abnormal: 0, pending: 0 };
-  for (const health of clusters.values()) healthCounts[health] += 1;
+  // pending 集群不单独成项也不并入异常（评审决定删除待确认统计）：处于 pending
+  // 的集群不计入任何一项，三项之和可能小于集群总数，属已知取舍。
+  const healthCounts = { normal: 0, abnormal: 0 };
+  for (const health of clusters.values()) if (health !== 'pending') healthCounts[health] += 1;
   const rows = allRows.filter(({ registration }) => {
     const id = registration?.cluster?.id;
     // 归属信息不可用时统计与筛选都无从计算：保留全量行，不能把列表过滤成空。
@@ -289,8 +293,6 @@ export default function Resources() {
   const metrics = [
     { label: '正常集群', value: healthCounts.normal, color: 'green', filter: 'normal' as const },
     { label: '异常集群', value: healthCounts.abnormal, color: 'amber', filter: 'abnormal' as const },
-    // 新注册且已挂载、但还没拿到首份快照的集群落 pending：单独成项，不并入异常。
-    { label: '待确认集群', value: healthCounts.pending, color: 'gray', filter: 'pending' as const },
     { label: '未归属文件系统', value: unassigned, color: 'blue', filter: 'unassigned' as const },
   ];
 
@@ -365,7 +367,6 @@ export default function Resources() {
                 <span className="lustre-metric-label">
                   {filter === 'normal' && statisticIcon('success')}
                   {filter === 'abnormal' && statisticIcon('error')}
-                  {filter === 'pending' && statisticIcon('loading')}
                   <span>{label}{active && ' · 已筛选'}</span>
                 </span>
               </button>
@@ -399,7 +400,7 @@ export default function Resources() {
                 icon={<RedoOutlined aria-hidden />} loading={refreshing} onClick={refreshResources} />,
             ]}
             pagination={pagination}
-            scroll={{ x: 1265 }}
+            scroll={{ x: 1365 }}
             locale={{
               emptyText: <NoData description={allRows.length ? '没有符合筛选条件的文件系统' : '暂无 Lustre 资源'} />,
             }}

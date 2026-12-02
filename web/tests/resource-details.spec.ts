@@ -141,9 +141,9 @@ test('shows a restored mount and shares managed removal between the list and det
   await expect(row).toContainText('已挂载');
   await expect(row).toContainText('正在等待首次资源快照');
   const metrics = page.locator('.lustre-metric-value');
-  // 注册态 mounted=true 经 withLiveMountStatus 归一为 mounted + collection pending，
-  // 该集群落「待确认集群」，未归属挂载点为空，故只有待确认项为 1。
-  await expect(metrics).toHaveText(['0', '0', '1', '0']);
+  // 注册态 mounted=true 经 withLiveMountStatus 归一为 mounted + collection pending：
+  // 该集群状态为 pending，评审后待确认不再单独成项、不计入任何统计，数值保持 0/0/0。
+  await expect(metrics).toHaveText(['0', '0', '0']);
   const label = '卸载并移除';
   // 操作列去掉「详情」后全部平铺展示，不再折叠到「⋮」下拉菜单；移除按钮简写为「移除」。
   await expect(row.getByRole('link', { name: '详情' })).toHaveCount(0);
@@ -194,7 +194,7 @@ test('shows a restored mount and shares managed removal between the list and det
   await expect(confirm).toBeEnabled();
   await confirm.click();
   await expect(page).toHaveURL(/resources$/);
-  await expect(metrics).toHaveText(['0', '0', '0', '0']);
+  await expect(metrics).toHaveText(['0', '0', '0']);
   await expect(row).toHaveCount(0);
 });
 
@@ -234,11 +234,10 @@ test('filters whole clusters, retains the filter on return, and retries the fail
   await page.setViewportSize({ width: 390, height: 850 });
   await page.goto('/console/#/resources');
   const metrics = page.locator('.lustre-metric-value');
-  await expect(metrics).toHaveText(['1', '1', '1', '1']);
+  await expect(metrics).toHaveText(['1', '1', '1']);
   await expect(page.getByText('待确认集群成员')).toBeVisible();
   const normalButton = page.getByRole('button', { name: '筛选正常集群' });
   const abnormalButton = page.getByRole('button', { name: '筛选异常集群' });
-  const pendingButton = page.getByRole('button', { name: '筛选待确认集群' });
   // 直接点击统计卡：URL 与 aria-pressed 同步，表格按整集群保留该集群的全部成员行。
   await abnormalButton.click();
   await expect(page).toHaveURL(/#\/resources\?health=abnormal$/);
@@ -269,11 +268,11 @@ test('filters whole clusters, retains the filter on return, and retries the fail
   await expect(page.getByRole('row').filter({ hasText: name })).toHaveCount(2);
   await row.getByRole('button', { name: '重试挂载', exact: true }).click();
   await page.getByRole('dialog', { name: '重试挂载' }).getByRole('button', { name: '确认' }).click();
-  await expect(metrics).toHaveText(['1', '0', '2', '1']);
+  await expect(metrics).toHaveText(['1', '0', '1']);
   await expect(row).toHaveCount(0);
   await page.goto('/console/#/resources');
   await expect(row).toContainText('已挂载');
-  // 再次点击已激活的统计按钮：清除筛选、行恢复全量；正常/待确认按钮同样可点可清。
+  // 再次点击已激活的统计按钮：清除筛选、行恢复全量；正常按钮同样可点可清。
   await normalButton.click();
   await expect(page).toHaveURL(/#\/resources\?health=normal$/);
   await expect(normalButton).toHaveAttribute('aria-pressed', 'true');
@@ -283,15 +282,6 @@ test('filters whole clusters, retains the filter on return, and retries the fail
   await expect(page).toHaveURL(/#\/resources$/);
   await expect(normalButton).toHaveAttribute('aria-pressed', 'false');
   await expect(row).toHaveCount(1);
-  await pendingButton.click();
-  await expect(page).toHaveURL(/#\/resources\?health=pending$/);
-  await expect(pendingButton).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('row').filter({ hasText: name })).toHaveCount(2);
-  await expect(page.getByRole('row').filter({ hasText: '待确认集群成员' })).toHaveCount(1);
-  await expect(page.getByRole('row').filter({ hasText: '正常集群成员' })).toHaveCount(0);
-  await pendingButton.click();
-  await expect(page).toHaveURL(/#\/resources$/);
-  await expect(page.getByRole('row').filter({ hasText: '正常集群成员' })).toHaveCount(1);
 });
 
 test('shows -- statistics and disables cluster filters when mount ownership is unavailable', async ({ page }) => {
@@ -304,10 +294,10 @@ test('shows -- statistics and disables cluster filters when mount ownership is u
   await page.route('**/api/filesystems/management', (route) => route.fulfill({ status: 503, json: { error: '挂载信息暂时不可用' } }));
   await page.goto('/console/#/resources');
   const metrics = page.locator('.lustre-metric-value');
-  // 从未成功读取归属：四项统计显示 --，四个按钮禁用且点击不改 URL、不过滤行。
-  await expect(metrics).toHaveText(['--', '--', '--', '--']);
+  // 从未成功读取归属：三项统计显示 --，三个按钮禁用且点击不改 URL、不过滤行。
+  await expect(metrics).toHaveText(['--', '--', '--']);
   const buttons = page.locator('.lustre-metric');
-  await expect(buttons).toHaveCount(4);
+  await expect(buttons).toHaveCount(3);
   for (const button of await buttons.all()) {
     await expect(button).toBeDisabled();
     await expect(button).toHaveAttribute('aria-disabled', 'true');
@@ -711,9 +701,6 @@ test('updates the open resource on notification and follows an associated policy
   await expect(page.getByRole('button', { name: '编辑 Pool 层级' })).toHaveCount(0);
 
   const nav = page.getByRole('navigation', { name: '控制台导航' });
-  const storageGroup = nav.locator('.ant-menu-submenu-title').filter({ hasText: '存储资源' });
-  // 新外壳把「Lustre 集群」收进 SubMenu，未展开时链接不可点。
-  if (await storageGroup.getAttribute('aria-expanded') !== 'true') await storageGroup.click();
   await nav.getByRole('link', { name: 'Lustre 集群' }).click();
   const row = (id: string) => page.getByRole('row').filter({
     has: page.locator(`a[href="#/resources/detail?filesystem=${id}"]`),
@@ -1022,8 +1009,6 @@ test('drawer clicks never replace the navigation that triggered them', async ({ 
   await page.getByRole('link', { name: 'lab-a', exact: true }).click();
   await expect(drawerTitle(page, 'lab-a')).toBeVisible();
   const nav = page.getByRole('navigation', { name: '控制台导航' });
-  const storage = nav.locator('.ant-menu-submenu-title').filter({ hasText: '存储资源' });
-  if (await storage.getAttribute('aria-expanded') !== 'true') await storage.click();
   await nav.getByRole('link', { name: 'Lustre 集群' }).click();
   await expect(page).toHaveURL(/#\/resources$/);
   await expect(page.getByRole('dialog', { name: 'lab-a' })).toHaveCount(0);
@@ -1032,8 +1017,6 @@ test('drawer clicks never replace the navigation that triggered them', async ({ 
   await page.goto('/console/#/resources?health=normal');
   await page.getByRole('link', { name: 'lab-a', exact: true }).click();
   await expect(drawerTitle(page, 'lab-a')).toBeVisible();
-  const tiering = nav.locator('.ant-menu-submenu-title').filter({ hasText: '数据分层' });
-  if (await tiering.getAttribute('aria-expanded') !== 'true') await tiering.click();
   await nav.getByRole('link', { name: '执行记录' }).click();
   await expect(page).toHaveURL(/#\/runs$/);
   await expect(page.getByRole('dialog', { name: 'lab-a' })).toHaveCount(0);

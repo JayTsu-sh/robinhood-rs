@@ -101,8 +101,6 @@ test('the wizard validates filesystem changes and discards unsaved forms without
   await expect(page.getByRole('button', { name: /保存草稿|恢复草稿/ })).toHaveCount(0);
   const nav = page.getByRole('navigation', { name: '控制台导航' });
   const lustreLink = () => nav.getByRole('link', { name: 'Lustre 集群' });
-  // 分组在 SubMenu 里，先展开才能点到「Lustre 集群」。
-  await nav.locator('.ant-menu-submenu-title').filter({ hasText: '存储资源' }).click();
   page.once('dialog', (dialog) => dialog.dismiss());
   await lustreLink().click();
   await expect(drawerTitle(page, '新建策略')).toBeVisible();
