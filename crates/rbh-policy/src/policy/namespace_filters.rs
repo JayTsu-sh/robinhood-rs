@@ -1,8 +1,12 @@
 //! Resolve indexed Lustre link paths for namespace predicates.
 
+use std::path::Path;
+
+use lustre_api::pools::PoolMount;
+use rbh_entry_store::fid_codec;
 use sqlx::{MySql, QueryBuilder};
 
-use super::{Comparison, CompiledPolicy, Condition, invalid};
+use super::{Comparison, CompiledPolicy, Condition, execution::lustre_call, invalid};
 use crate::PolicyError;
 use rbh_predicate::{CmpOp, SqlParam};
 
@@ -38,26 +42,54 @@ pub(super) fn condition(field: &str, op: Comparison, value: &str, location: &str
     } else {
         (format!("BINARY {name} = BINARY ?"), value.to_owned())
     };
-    let negated = if !matches!(op, Comparison::Glob) && matches!(op.equality(location)?, CmpOp::Ne) {
-        "NOT "
+    let matching_path =
+        format!("EXISTS (SELECT 1 FROM policy_paths p WHERE p.fid = entries.object_id AND {predicate})");
+    // Missing path evidence cannot prove that no link matches, including
+    // when an API policy negates the predicate as part of a larger expression.
+    let matched = format!(
+        "CASE WHEN {matching_path} THEN TRUE
+          WHEN entries.lustre_link_count_known AND entries.nlink > 0
+           AND entries.nlink = (SELECT COUNT(DISTINCT BINARY p.pathname) FROM policy_paths p
+                                WHERE p.fid = entries.object_id) THEN FALSE END"
+    );
+    let sql = if !matches!(op, Comparison::Glob) && matches!(op.equality(location)?, CmpOp::Ne) {
+        format!("NOT ({matched})")
     } else {
-        ""
+        matched
     };
     Ok(Condition {
-        sql: format!("{negated}EXISTS (SELECT 1 FROM policy_paths p WHERE p.fid = entries.object_id AND {predicate})"),
+        sql,
         params: vec![SqlParam::Str(operand)],
         uses_read_heat: false,
-        may_be_unknown: false,
+        may_be_unknown: true,
         can_match_without_heat: true,
         can_fail_without_heat: true,
     })
 }
 
 impl CompiledPolicy {
-    pub(crate) fn push_namespace_paths(&self, query: &mut QueryBuilder<MySql>, fid: Option<&[u8]>) {
+    #[tracing::instrument(skip(self), fields(filesystem = %self.filesystem))]
+    pub(crate) async fn namespace_root(&self, mount: &Path) -> Result<Option<[u8; 16]>, PolicyError> {
+        if !self.uses_namespace_filters {
+            return Ok(None);
+        }
+        let mount = mount.to_owned();
+        let root = lustre_call(move || PoolMount::open(&mount)?.directory_fid())
+            .await
+            .map_err(|error| PolicyError::Store(error.to_string()))?
+            .map_err(|error| invalid(format!("namespace root FID: {error}")))?;
+        Ok(Some(fid_codec::encode(&root)))
+    }
+
+    pub(crate) fn push_namespace_paths(
+        &self, query: &mut QueryBuilder<MySql>, root: Option<&[u8; 16]>, fid: Option<&[u8]>,
+    ) {
         if !self.uses_namespace_filters {
             return;
         }
+        // A subtree scan can leave its starting directory parentless in the
+        // catalog. Only a path reaching the registered mount root is complete.
+        let root = root.expect("namespace predicates require the Lustre root FID");
         let migration = self
             .pool_migration()
             .expect("namespace predicates require scoped pool migration");
@@ -88,26 +120,15 @@ impl CompiledPolicy {
                FROM ancestors JOIN scoped_namespace_edges parent ON parent.object_id = ancestors.parent_id
                WHERE parent.filesystem_id = ",
             )
-            .push_bind(filesystem.clone());
-        query
+            .push_bind(filesystem)
+            .push(" AND parent.object_kind = 0 AND parent.parent_kind = 0 AND ancestors.parent_id <> ")
+            .push_bind(root.to_vec())
             .push(
-                " AND parent.object_kind = 0 AND parent.parent_kind = 0
-              AND ancestors.depth < 998 AND LENGTH(parent.name) + LENGTH(ancestors.pathname) < 4095
+                " AND ancestors.depth < 998 AND LENGTH(parent.name) + LENGTH(ancestors.pathname) < 4095
              ), policy_paths AS (
-               SELECT ancestors.fid, ancestors.pathname FROM ancestors
-               JOIN scoped_entries root ON root.object_id = ancestors.parent_id
-               WHERE root.filesystem_id = ",
+               SELECT fid, pathname FROM ancestors WHERE parent_id = ",
             )
-            .push_bind(filesystem);
-        // A subtree scan writes its starting directory without a parent in
-        // the entry row. Its namespace edge still identifies it as a subtree.
-        query.push(
-            " AND root.object_kind = 0 AND root.kind = 1 AND root.parent_id IS NULL
-              AND NOT EXISTS (
-                  SELECT 1 FROM scoped_namespace_edges AS root_edge
-                  WHERE root_edge.filesystem_id = root.filesystem_id AND root_edge.object_kind = 0
-                    AND root_edge.object_id = root.object_id AND root_edge.parent_kind = 0
-              )) ",
-        );
+            .push_bind(root.to_vec())
+            .push(") ");
     }
 }

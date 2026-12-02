@@ -261,13 +261,13 @@ pub(super) async fn evaluate_catalog(
     let mut directories = DirectoryIndex::new(root);
     let mut totals = ScopedTotals::default();
     if sample {
-        let page = candidate_page(&mut tx, policy, profile, now, database_now, None, true).await?;
+        let page = candidate_page(&mut tx, policy, profile, now, database_now, &root, Page::Sample).await?;
         directories.load_ancestors(&mut tx, &policy.filesystem, &page).await?;
         totals.sample = preview_files(policy, scope, &mut directories, &page)?;
     }
     let mut after = None;
     loop {
-        let page = candidate_page(&mut tx, policy, profile, now, database_now, after, false).await?;
+        let page = candidate_page(&mut tx, policy, profile, now, database_now, &root, Page::After(after)).await?;
         let Some(last) = page.last() else {
             break;
         };
@@ -354,13 +354,19 @@ fn preview_files(
     Ok(samples)
 }
 
+enum Page {
+    Sample,
+    After(Option<Fid>),
+}
+
 async fn candidate_page(
     db: &mut MySqlConnection, policy: &CompiledPolicy, profile: Option<&HeatProfile>, now: DateTime<Utc>,
-    database_now: i64, after: Option<Fid>, sample: bool,
+    database_now: i64, root: &Fid, page: Page,
 ) -> Result<Vec<CandidateLink>, PolicyError> {
     // Limit the FIDs before joining their names, so a file's links stay in one page.
+    let sample = matches!(page, Page::Sample);
     let mut query = QueryBuilder::new("");
-    policy.push_namespace_paths(&mut query, None);
+    policy.push_namespace_paths(&mut query, Some(root), None);
     query.push(
         "SELECT page.object_id, page.size, page.nlink, page.lustre_link_count_known,
                 page.branch, page.eligible, page.filter_not_false, page.matched,
@@ -393,7 +399,7 @@ async fn candidate_page(
         query.push("NULL AS filter_not_false, ");
     }
     if policy.uses_read_heat {
-        heat::push_unavailable_sample_reason(&mut query, profile);
+        heat::push_unavailable_sample_reason(&mut query, policy, profile, Some(database_now), None);
         query.push(" AS heat_reason, ");
     } else {
         query.push("NULL AS heat_reason, ");
@@ -411,7 +417,7 @@ async fn candidate_page(
         .push(" WHERE entries.filesystem_id = ")
         .push_bind(policy.filesystem.as_str())
         .push(" AND entries.object_kind = 0");
-    if let Some(after) = after {
+    if let Page::After(Some(after)) = page {
         query.push(" AND entries.object_id > ").push_bind(after.to_vec());
     }
     if sample {

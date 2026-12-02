@@ -6,7 +6,7 @@ import { PolicyConfiguration } from '@/components/PolicyConfiguration';
 import PolicyPreviewResult from '@/components/PolicyPreviewResult';
 import PolicyWizardFields from '@/components/PolicyWizardFields';
 import {
-  newWizardValues, policyDocument, readEditablePolicy, steps, validateStep,
+  newWizardValues, policyDocument, readEditablePolicy, readHeatActivationIssue, steps, validateStep,
   type FieldIssue, type PolicySettings, type WizardValues,
 } from '@/domain/tieringPolicy';
 import { previewPolicyDocument, type PolicyPreview } from '@/services/policyPreview';
@@ -107,6 +107,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
   }, [form]);
 
   const selectedFilesystem = filesystems.find((fs) => fs.id === values.filesystem);
+  const activationIssue = readHeatActivationIssue(values, settings, selectedFilesystem);
   const poolNames = selectedFilesystem?.tieringAvailable
     ? selectedFilesystem.pools?.filter((pool) => pool.eligible).map((pool) => pool.name) ?? [] : [];
   const poolsKey = JSON.stringify(poolNames);
@@ -266,6 +267,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     if (submitting.current) return;
     const config = readValues();
     if (!validate(config, [0, 1, 2, 3, 4])) return;
+    if (readHeatActivationIssue(config, settings, filesystems.find(({ id }) => id === config.filesystem))) return;
     submitting.current = true;
     setSaving(true);
     setFailure(undefined);
@@ -347,6 +349,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
                   allowScopeToggle={!initial.scoped && !settings.enabled} />
               </Form>
               {validationMessage && <Alert type="error" showIcon message={validationMessage.message} />}
+              {step >= 4 && activationIssue && <Alert type="warning" showIcon message={activationIssue} />}
               {step === 5 && (
                 <Flex vertical gap={16}>
                   <PolicyConfiguration values={values} settings={settings} filesystemNames={filesystemNames} />
@@ -374,7 +377,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
             {step < 5 ? <Button disabled={busy || recoveryRequired} type="primary" onClick={next}>下一步</Button> : (
               <>
                 <Button disabled={busy} loading={!!preview && 'loading' in preview} onClick={runPreview}>预览匹配结果</Button>
-                <Button disabled={reloading} type="primary" loading={saving} onClick={() => submit()}>保存策略</Button>
+                <Button disabled={reloading || Boolean(activationIssue)} type="primary" loading={saving} onClick={() => submit()}>保存策略</Button>
               </>
             )}
           </Flex>

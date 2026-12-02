@@ -168,6 +168,7 @@ struct Dispatch<'a> {
     window: Option<Window>,
     config: &'a FileSystemConfig,
     heat: Option<&'a HeatProfile>,
+    namespace_root: Option<[u8; 16]>,
     preflight_until: OnceLock<Instant>,
 }
 
@@ -550,12 +551,20 @@ impl PolicyStore {
         } else {
             None
         };
+        let namespace_root = match policy.namespace_root(&config.mount_path).await {
+            Ok(root) => root,
+            Err(PolicyError::InvalidPolicy(reason)) => {
+                return self.finish_run(&run, "deferred", Some(&reason), None).await;
+            }
+            Err(error) => return Err(error),
+        };
         let dispatch = Dispatch {
             run: &run,
             policy: &policy,
             window,
             config: &config,
             heat,
+            namespace_root,
             preflight_until: OnceLock::new(),
         };
         self.dispatch_batch(dispatch, worker).await
@@ -615,7 +624,7 @@ impl PolicyStore {
         };
         let now = Utc::now();
         let mut query = QueryBuilder::new("");
-        policy.push_namespace_paths(&mut query, None);
+        policy.push_namespace_paths(&mut query, dispatch.namespace_root.as_ref(), None);
         query.push("SELECT entries.object_id AS fid, size, mtime, ctime, atime, CAST((");
         push_expression(&mut query, &policy.decision, &policy.decision_params);
         query.push(") AS SIGNED) AS branch, ");
@@ -668,8 +677,16 @@ impl PolicyStore {
         {
             // Use the same view and freshness clock as candidate selection.
             // Count only the range visited by this page before advancing it.
-            let mut page =
-                heat::dispatch_deferrals(&mut tx, policy, profile, now, database_time_micros, after, through).await?;
+            let mut page = heat::dispatch_deferrals(
+                &mut tx,
+                policy,
+                profile,
+                now,
+                dispatch.namespace_root.as_ref(),
+                database_time_micros,
+                (after, through),
+            )
+            .await?;
             tx.commit().await?;
             if let Some(Json(prior)) = run.heat_deferred_by_reason.as_ref().filter(|_| cursor.is_some()) {
                 for (reason, count) in prior {

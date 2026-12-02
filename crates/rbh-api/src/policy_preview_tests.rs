@@ -174,6 +174,44 @@ async fn scoped_draft_preview_evaluates_all_links_without_creating_a_policy_or_r
     let response = server.post("/api/policies/preview").json(&namespace).await;
     response.assert_status_ok();
     assert_eq!(response.json::<serde_json::Value>()["candidateCount"], 0);
+
+    // On a first scan of /team, there may be no evidence of its parent at all.
+    // A false short-path match would enter the preview's scope-deferral count.
+    assert!(
+        entries
+            .remove_scoped_namespace_edge(&filesystem, root, b"team")
+            .await
+            .unwrap()
+    );
+    let response = server.post("/api/policies/preview").json(&namespace).await;
+    response.assert_status_ok();
+    let first_subtree_scan = response.json::<serde_json::Value>();
+    assert_eq!(first_subtree_scan["candidateCount"], 0);
+    assert_eq!(first_subtree_scan["directoryScope"]["deferredByReason"], json!({}));
+
+    namespace["spec"]["target"]["where"] = json!({"all": [
+        {"field": "object.size", "op": "eq", "value": 100},
+        {"field": "object.name", "op": "ne", "value": "other"}
+    ]});
+    let response = server.post("/api/policies/preview").json(&namespace).await;
+    response.assert_status_ok();
+    assert_eq!(
+        response.json::<serde_json::Value>()["directoryScope"]["deferredByReason"],
+        json!({})
+    );
+    namespace["spec"]["target"]["where"]["all"][1] =
+        json!({"not": {"field": "object.name", "op": "eq", "value": "other"}});
+    let response = server.post("/api/policies/preview").json(&namespace).await;
+    response.assert_status_ok();
+    assert_eq!(
+        response.json::<serde_json::Value>()["directoryScope"]["deferredByReason"],
+        json!({})
+    );
+    link(allowed, root, "team").await;
+    let response = server.post("/api/policies/preview").json(&namespace).await;
+    response.assert_status_ok();
+    assert_eq!(response.json::<serde_json::Value>()["candidateCount"], 1);
+
     assert_eq!(
         preview["directoryScope"],
         json!({

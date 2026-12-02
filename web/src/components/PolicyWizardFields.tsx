@@ -2,8 +2,8 @@ import { DeleteOutlined } from '@ant-design/icons';
 import { Link } from '@umijs/max';
 import { Alert, Button, Card, Checkbox, Col, Flex, Form, Input, Radio, Row, Select, Tag, Typography } from 'antd';
 import {
-  ageComparisons, allConditionFields, candidateOrders, commonConditionFields, comparisons, conditionFieldLabel,
-  durationUnits, intervalUnits, isIdentityField, isNamespaceField, isReadHeatField, namespaceComparisons, newRule, ruleMatchModes, sizeUnits,
+  candidateOrders, commonConditionFields, conditionFieldKind, conditionFieldLabel, conditionInputs,
+  durationUnits, intervalUnits, newRule, ruleMatchModes, selectableConditionFields, sizeUnits,
   type Clause, type ConditionContext, type Field, type FieldPath, type PolicySettings, type WizardStep,
 } from '@/domain/tieringPolicy';
 import { distinctNames, type PolicyFilesystem } from '@/services/resourceManagement';
@@ -40,15 +40,16 @@ function ConditionFields({ path, context, title, empty, parent = [], readHeatCon
   const scoped = Form.useWatch('scoped', { form, preserve: true });
   const common = commonConditionFields[context];
   const fieldOption = (field: Field) => {
-    const reason = !scoped && isNamespaceField(field) ? '需限定目录范围'
-      : !readHeatConfigured && isReadHeatField(field) ? '未配置读取热度采样' : undefined;
+    const kind = conditionFieldKind(field);
+    const reason = !scoped && kind === 'namespace' ? '需限定目录范围'
+      : !readHeatConfigured && kind === 'heat' ? '未配置读取热度采样' : undefined;
     const label = conditionFieldLabel(field, context);
     return {
       value: field, label: reason ? `${label}（${reason}）` : label,
       disabled: !!reason, 'aria-disabled': reason ? true : undefined,
     };
   };
-  const otherFields = allConditionFields.filter((field) => !common.includes(field) && !isReadHeatField(field));
+  const otherFields = selectableConditionFields.filter((field) => !common.includes(field) && conditionFieldKind(field) !== 'heat');
   const fieldOptions = [
     { label: '常用字段', options: common.map(fieldOption) },
     { label: '更多属性', options: otherFields.map(fieldOption) },
@@ -67,19 +68,17 @@ function ConditionFields({ path, context, title, empty, parent = [], readHeatCon
                 {() => {
                   const clause = [...parent, ...path, 'clauses', name];
                   const field: Field | undefined = form.getFieldValue([...clause, 'field']);
-                  const isSize = field === 'object.size';
-                  const identity = isIdentityField(field);
-                  const namespace = isNamespaceField(field);
-                    const heat = isReadHeatField(field);
-                    const ordinal = isSize || identity || heat;
+                  const kind = field && conditionFieldKind(field);
                     let hint;
-                    if (namespace) {
+                  if (kind === 'namespace') {
                       hint = '等于或通配匹配任一硬链接即成立。不等于要求所有硬链接均无该值。';
-                    } else if (heat) {
+                  } else if (kind === 'heat') {
                       hint = context === 'rules' && !readHeatConfigured
                         ? '当前文件系统未配置读取热度采样。实际迁移需要先配置采样。'
                         : '采用已配置业务客户端中的最大衰减分值。样本缺失或过期时，依赖热度的迁移暂缓。';
-                    } else if (context === 'rules' && field === 'object.last_access') {
+                  } else if (field === 'object.project_id') {
+                    hint = 'Lustre 扫描未采集项目 ID。';
+                  } else if (context === 'rules' && field === 'object.last_access') {
                       hint = '访问时间取决于 Lustre 客户端的 atime 更新策略和时间传播。';
                     }
                   return (
@@ -89,33 +88,30 @@ function ConditionFields({ path, context, title, empty, parent = [], readHeatCon
                           <Select options={fieldOptions} placeholder="选择字段" virtual={false}
                             labelRender={({ label }) => field ? conditionFieldLabel(field, context) : label}
                             onChange={(value: Field) => {
-                              const size = value === 'object.size';
-                              const numeric = isIdentityField(value);
-                              const text = isNamespaceField(value);
-                              const score = isReadHeatField(value);
-                              form.setFieldValue([...clause, 'op'], text ? 'glob' : numeric ? 'eq' : size || score ? 'gte' : 'older_than');
-                              form.setFieldValue([...clause, 'unit'], text || numeric || score ? '' : size ? 'MiB' : 'd');
+                              const { op, unit } = conditionInputs[conditionFieldKind(value)];
+                              form.setFieldValue([...clause, 'op'], op);
+                              form.setFieldValue([...clause, 'unit'], unit);
                               form.setFieldValue([...clause, 'amount'], '');
                               form.setFieldValue([...clause, 'sizeWasNumeric'], false);
                             }} />
                         </Form.Item>
                       </Col>
-                      {field && (
+                      {field && kind && (
                         <>
                           <Col xs={12} sm={5} md={5}>
                             <Form.Item name={[name, 'op']} label="比较">
-                              <Select options={options(namespace ? namespaceComparisons : ordinal ? comparisons : ageComparisons)} virtual={false} />
+                              <Select options={options(conditionInputs[kind].operators)} virtual={false} />
                             </Form.Item>
                           </Col>
                           <Col xs={12} sm={9} md={10}>
-                            {namespace ? (
+                            {kind === 'namespace' ? (
                               <Form.Item name={[name, 'amount']} label={conditionFieldLabel(field, context)}>
                                 <Input className="console-mono" placeholder={field === 'object.path' ? '/team/tmp/*' : '*.lock'} />
                               </Form.Item>
-                            ) : identity || heat ? (
-                              <Form.Item name={[name, 'amount']} label={heat ? '热度阈值' : '数值'}><Input inputMode="numeric" /></Form.Item>
+                            ) : kind === 'identity' || kind === 'heat' ? (
+                              <Form.Item name={[name, 'amount']} label={kind === 'heat' ? '热度阈值' : '数值'}><Input inputMode="numeric" /></Form.Item>
                             )
-                              : <QuantityFields path={[name]} label="数值" units={isSize ? sizeUnits : durationUnits} />}
+                              : <QuantityFields path={[name]} label="数值" units={kind === 'size' ? sizeUnits : durationUnits} />}
                           </Col>
                         </>
                       )}

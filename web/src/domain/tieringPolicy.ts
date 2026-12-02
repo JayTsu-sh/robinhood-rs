@@ -15,50 +15,53 @@ export const intervalUnits = { m: '分钟', h: '小时', d: '天' };
 export const durationUnits = { ms: '毫秒', s: '秒', ...intervalUnits };
 const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const conditionFields = {
-  'object.size': '文件大小',
-  'object.last_access': '最后访问时间',
-  'object.last_modified': '最后修改时间',
-  'object.last_changed': '最后状态变更时间',
-  'object.uid': '所属用户（UID）',
-  'object.gid': '所属组（GID）',
-  'object.project_id': '项目 ID',
-  'object.path': '文件系统内路径',
-  'object.name': '文件名',
-  'lustre.heat.readsample': '读取次数热度',
-  'lustre.heat.readbyte': '读取字节热度',
-};
+  'object.size': { label: '文件大小', kind: 'size' },
+  'object.last_access': { label: '最后访问时间', kind: 'age' },
+  'object.last_modified': { label: '最后修改时间', kind: 'age' },
+  'object.last_changed': { label: '最后状态变更时间', kind: 'age' },
+  'object.uid': { label: '所属用户（UID）', kind: 'identity' },
+  'object.gid': { label: '所属组（GID）', kind: 'identity' },
+  'object.project_id': { label: '项目 ID', kind: 'identity' },
+  'object.path': { label: '文件系统内路径', kind: 'namespace' },
+  'object.name': { label: '文件名', kind: 'namespace' },
+  'lustre.heat.readsample': { label: '读取次数热度', kind: 'heat' },
+  'lustre.heat.readbyte': { label: '读取字节热度', kind: 'heat' },
+} as const;
 export type Field = keyof typeof conditionFields;
 export type ConditionContext = 'filter' | 'rules';
 export const commonConditionFields: Record<ConditionContext, readonly Field[]> = {
-  filter: ['object.name', 'object.path', 'object.uid', 'object.gid', 'object.project_id', 'object.size'],
+  filter: ['object.name', 'object.path', 'object.uid', 'object.gid', 'object.size'],
   rules: ['object.last_modified', 'object.last_access', 'lustre.heat.readsample', 'lustre.heat.readbyte', 'object.size'],
 };
-export const allConditionFields = Object.keys(conditionFields) as Field[];
+// Keep project ID readable in existing documents. Lustre scans do not collect it.
+export const selectableConditionFields = (Object.keys(conditionFields) as Field[])
+  .filter((field) => field !== 'object.project_id');
 const ruleFieldLabels: Partial<Record<Field, string>> = {
   'object.last_modified': '距上次修改',
   'object.last_access': '距上次访问',
   'object.last_changed': '距上次状态变更',
 };
 export function conditionFieldLabel(field: Field, context: ConditionContext) {
-  return (context === 'rules' ? ruleFieldLabels[field] : undefined) ?? conditionFields[field];
+  return (context === 'rules' ? ruleFieldLabels[field] : undefined) ?? conditionFields[field].label;
 }
 export const comparisons = { eq: '=', ne: '≠', lt: '<', lte: '≤', gt: '>', gte: '≥' };
 export const namespaceComparisons = { eq: '=', ne: '≠', glob: '通配匹配' };
 export const ageComparisons = { older_than: '超过', lt: '<', lte: '≤', gt: '>', gte: '≥' };
 const readableAgeComparisons = { ...ageComparisons, ...comparisons };
+export const conditionInputs = {
+  age: { operators: ageComparisons, op: 'older_than', unit: 'd' },
+  size: { operators: comparisons, op: 'gte', unit: 'MiB' },
+  identity: { operators: comparisons, op: 'eq', unit: '' },
+  heat: { operators: comparisons, op: 'gte', unit: '' },
+  namespace: { operators: namespaceComparisons, op: 'glob', unit: '' },
+};
 export const ruleMatchModes = { conditions: '按条件匹配', remaining: '匹配前面规则尚未命中的候选文件' };
 export const candidateOrders = {
   fid: '按 FID', oldest_access: '最久未访问优先', newest_access: '最近访问优先',
   oldest_modification: '最久未修改优先', largest_first: '大文件优先',
 };
-export function isIdentityField(field: Field | undefined) {
-  return field === 'object.uid' || field === 'object.gid' || field === 'object.project_id';
-}
-export function isNamespaceField(field: Field | undefined) {
-  return field === 'object.path' || field === 'object.name';
-}
-export function isReadHeatField(field: Field | undefined) {
-  return field === 'lustre.heat.readsample' || field === 'lustre.heat.readbyte';
+export function conditionFieldKind(field: Field) {
+  return conditionFields[field].kind;
 }
 const sizeFactors = Object.fromEntries(Object.keys(sizeUnits).map((unit, i) => [unit, BigInt(1024 ** i)]));
 const durationFactors = { ms: BigInt(1), s: BigInt(1000), m: BigInt(60000), h: BigInt(3600000), d: BigInt(86400000) };
@@ -193,9 +196,10 @@ export function quantityText({ amount, unit }: Quantity) {
 }
 
 function conditionValue({ field, amount, unit, sizeWasNumeric }: Clause): ClauseExpression['value'] {
-  if (isNamespaceField(field)) return amount;
-  if (isIdentityField(field) || isReadHeatField(field)) return Number(amount);
-  if (field === 'object.size') {
+  const kind = field && conditionFieldKind(field);
+  if (kind === 'namespace') return amount;
+  if (kind === 'identity' || kind === 'heat') return Number(amount);
+  if (kind === 'size') {
     if (amount === '0') return 0;
     const bytes = Number(amount);
     if (sizeWasNumeric && unit === 'B' && Number.isSafeInteger(bytes)) return bytes;
@@ -297,25 +301,24 @@ function readGroup(expression: unknown): ConditionGroup {
   const join = group.all ? 'all' : 'any';
   const clauses = group[join]?.map(({ field, op, value }, originalIndex) => {
     if (!Object.hasOwn(conditionFields, field)) throw new Error('Unsupported policy condition');
-    const identity = isIdentityField(field);
-    const heat = isReadHeatField(field);
-    if (isNamespaceField(field)) {
-      if (!Object.hasOwn(namespaceComparisons, op) || typeof value !== 'string') throw new Error('Unsupported path filter');
+    const kind = conditionFieldKind(field);
+    const operators = kind === 'age' ? readableAgeComparisons : conditionInputs[kind].operators;
+    if (!Object.hasOwn(operators, op)) throw new Error('Unsupported comparison');
+    if (kind === 'namespace') {
+      if (typeof value !== 'string') throw new Error('Unsupported path filter');
       return { originalIndex, field, op, amount: value, unit: '' };
     }
-    const supported = Object.hasOwn(field === 'object.size' || identity || heat ? comparisons : readableAgeComparisons, op);
-    if (!supported) throw new Error('Unsupported comparison');
-    if (identity || heat) {
-      const limit = identity ? 0xffffffff : Number.MAX_SAFE_INTEGER;
+    if (kind === 'identity' || kind === 'heat') {
+      const limit = kind === 'identity' ? 0xffffffff : Number.MAX_SAFE_INTEGER;
       if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > limit) {
         throw new Error('Unsupported numeric condition');
       }
       return { originalIndex, field, op, amount: String(value), unit: '' };
     }
-    if (field === 'object.size' && typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+    if (kind === 'size' && typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
       return { originalIndex, field, op, amount: String(value), unit: 'B', sizeWasNumeric: true };
     }
-    return { originalIndex, field, op, ...readQuantity(value, field === 'object.size' ? sizeUnits : durationUnits) };
+    return { originalIndex, field, op, ...readQuantity(value, kind === 'size' ? sizeUnits : durationUnits) };
   });
   if (!clauses?.length) throw new Error('Unsupported policy condition group');
   return { join, clauses, originalForm: wasStandalone ? 'standalone' : undefined };
@@ -417,7 +420,15 @@ function policyUsesReadHeat(values: WizardValues) {
     values.include, values.exclude,
     ...values.rules.filter(({ matchMode }) => matchMode === 'conditions').map(({ condition }) => condition),
   ];
-  return groups.some(({ clauses }) => clauses.some(({ field }) => isReadHeatField(field)));
+  return groups.some(({ clauses }) => clauses.some(({ field }) => field && conditionFieldKind(field) === 'heat'));
+}
+
+export function readHeatActivationIssue(
+  values: WizardValues, settings: PolicySettings, filesystem?: { readHeatConfigured?: boolean },
+) {
+  if (settings.enabled && settings.mode === 'enforced' && !filesystem?.readHeatConfigured && policyUsesReadHeat(values)) {
+    return '当前文件系统未配置读取热度采样，无法启用实际迁移';
+  }
 }
 
 function integer(value: string, zero = false) {
@@ -465,24 +476,25 @@ export function validateStep(
   const checkGroup = (field: FieldPath, group: ConditionGroup, original?: ConditionGroup) => {
     group.clauses.forEach((clause, i) => {
       const path = [...field, 'clauses', i];
-      if (!clause.field) {
+      const kind = clause.field && conditionFieldKind(clause.field);
+      if (!kind) {
         report([...path, 'field'], '请选择条件字段');
-      } else if (isNamespaceField(clause.field)) {
+      } else if (kind === 'namespace') {
         if (!v.scoped) report([...path, 'field'], '路径和文件名条件需要限定目录范围');
         if (!clause.amount || clause.amount.includes('\0') || new TextEncoder().encode(clause.amount).length > 4095) {
           report([...path, 'amount'], '请输入有效路径或通配模式');
         } else if (clause.field === 'object.path' && clause.op !== 'glob' && !clause.amount.startsWith('/')) {
           report([...path, 'amount'], '文件系统内路径须以 / 开头');
         }
-      } else if (isIdentityField(clause.field)) {
+      } else if (kind === 'identity') {
         const value = integer(clause.amount, true);
         if (value === undefined || value > 0xffffffffn) report([...path, 'amount'], '请输入 0–4294967295 的整数');
-      } else if (isReadHeatField(clause.field)) {
+      } else if (kind === 'heat') {
         const score = integer(clause.amount, true);
         if (score === undefined || score > BigInt(Number.MAX_SAFE_INTEGER)) {
           report([...path, 'amount'], '请输入可精确表示的非负整数热度分值');
         }
-      } else if (clause.field === 'object.size') {
+      } else if (kind === 'size') {
         checkQuantity(path, clause, sizeFactors, maxI64, true);
       } else {
         const saved = clause.originalIndex === undefined ? undefined : original?.clauses[clause.originalIndex];

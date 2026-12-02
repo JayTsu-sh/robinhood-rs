@@ -132,6 +132,7 @@ test('filter and tiering condition pickers prioritize different fields and start
   const filterOptions = page.locator(`[id="${await filterField.getAttribute('aria-controls')}"]`);
   await expect(filterOptions.getByRole('option').first()).toHaveText('文件名');
   await expect(filterOptions.getByRole('option', { name: /读取.*热度/ })).toHaveCount(0);
+  await expect(filterOptions.getByRole('option', { name: '项目 ID' })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await select(page, '文件属性', '文件大小');
   await expect(page.getByLabel('数值', { exact: true })).toHaveValue('');
@@ -144,6 +145,7 @@ test('filter and tiering condition pickers prioritize different fields and start
   await ruleField.press('ArrowDown');
   const ruleOptions = page.locator(`[id="${await ruleField.getAttribute('aria-controls')}"]`);
   await expect(ruleOptions.getByRole('option').first()).toHaveText('距上次修改');
+  await expect(ruleOptions.getByRole('option', { name: '项目 ID' })).toHaveCount(0);
   await expect(ruleOptions.getByRole('option', { name: '读取次数热度（未配置读取热度采样）' })).toBeDisabled();
   await page.keyboard.press('Escape');
   await select(page, '规则依据', '距上次修改');
@@ -220,6 +222,58 @@ test('a heat rule uses a numeric score and previews minimum residence and deferr
   const editPreview = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/policies/preview');
   await page.getByRole('button', { name: '预览匹配结果' }).click();
   expect((await editPreview).postDataJSON()).toEqual(definition);
+});
+
+test('switching to a filesystem without read heat blocks activation and preserves preview', async ({ page }) => {
+  await mockWizardResources(page, ['lab-a']);
+  await mockPolicyOverview(page);
+  await page.route('**/api/policies/preview', (route) => route.fulfill({
+    json: { revision: null, candidateCount: 0, estimatedBytes: 0, resourceBindings: [] },
+  }));
+  await page.goto('/console/#/policies/new');
+  await page.getByLabel('策略名称').fill('heat-capability-changed');
+  await select(page, 'Lustre 集群', '研发集群');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  const choosePools = async () => {
+    await select(page, '源池', 'cold');
+    await select(page, '目标池', 'hot');
+  };
+  await choosePools();
+  const next = () => page.getByRole('button', { name: '下一步' }).click();
+  await next();
+  await next();
+  await select(page, '匹配方式 1', '按条件匹配');
+  await page.getByRole('button', { name: '添加条件' }).click();
+  await select(page, '规则依据', '读取次数热度');
+  await page.getByLabel('热度阈值').fill('5');
+
+  const back = () => page.getByRole('button', { name: '上一步' }).click();
+  await back();
+  await back();
+  await select(page, 'Lustre 文件系统', 'lab-b');
+  await choosePools();
+  await next();
+  await next();
+  await expect(page.getByLabel('热度阈值')).toHaveValue('5');
+  await next();
+  await next();
+  await select(page, '执行模式', '实际迁移');
+  await page.getByLabel('源池最短驻留时间').fill('24');
+  await next();
+  await expect(page.getByText('当前文件系统未配置读取热度采样，无法启用实际迁移')).toBeVisible();
+  await expect(page.getByRole('button', { name: '保存策略' })).toBeDisabled();
+
+  const preview = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/policies/preview');
+  await page.getByRole('button', { name: '预览匹配结果' }).click();
+  const { spec } = (await preview).postDataJSON();
+  expect(spec.target.filesystem).toBe('lab-b');
+  expect(spec.execution.activation.mode).toBe('enforced');
+  expect(spec.rules.entries[0].match).toEqual({ all: [{ field: 'lustre.heat.readsample', op: 'gte', value: 5 }] });
+
+  await back();
+  await select(page, '执行模式', '只评估');
+  await next();
+  await expect(page.getByRole('button', { name: '保存策略' })).toBeEnabled();
 });
 
 test('the wizard validates filesystem changes and discards unsaved forms without draft actions', async ({ page }) => {
@@ -977,7 +1031,11 @@ test('standalone conditions, flat exclusions, and numeric sizes retain their pol
       objective: { type: 'exhaust' },
       rules: {
         defaults: { action: { type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold', maxFileBytes: '16MiB' } } },
-        exclude: [{ field: 'object.uid', op: 'eq', value: 1000 }, { field: 'object.gid', op: 'eq', value: 2000 }],
+        exclude: [
+          { field: 'object.uid', op: 'eq', value: 1000 },
+          { field: 'object.gid', op: 'eq', value: 2000 },
+          { field: 'object.project_id', op: 'eq', value: 42 },
+        ],
         entries: [
           { name: '保留小文件', priority: 2, decision: 'skip', match: { all: [{ field: 'object.size', op: 'lt', value: 4_194_304 }] } },
           { name: '大文件降温', priority: 1, decision: 'execute', match: { field: 'object.size', op: 'gte', value: 8_388_608 } },
@@ -1002,6 +1060,8 @@ test('standalone conditions, flat exclusions, and numeric sizes retain their pol
   await expect(pattern).toHaveValue('/cases/*');
   await pattern.fill('/cases/*.dat');
   await expect(amounts.first()).toHaveValue('1000');
+  await expect(amounts.nth(2)).toHaveValue('42');
+  await expect(page.getByText('Lustre 扫描未采集项目 ID。')).toBeVisible();
   await amounts.first().fill('1001');
   await next();
   await expect(amounts.nth(1)).toHaveValue('8388608');
