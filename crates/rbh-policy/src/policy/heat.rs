@@ -15,6 +15,8 @@ use tokio::sync::Mutex;
 pub use crate::store::HeatSampler;
 
 pub mod agent;
+#[cfg(test)]
+mod preview_tests;
 use agent::{AgentConfig, HeatFailure, MAX_BATCH_SIZE, SampleRequest, SampleResult, sample_mount};
 
 use super::{CompiledPolicy, PreviewResult, invalid, resources::ResourceBinding, valid_name};
@@ -445,8 +447,13 @@ struct PreviewTotals {
     bytes: u64,
 }
 
-pub(super) fn missing_reason(profile: Option<&HeatProfile>) -> &'static str {
-    if profile.is_some() { MISSING } else { NOT_CONFIGURED }
+pub(super) fn push_unavailable_sample_reason(query: &mut QueryBuilder<MySql>, profile: Option<&HeatProfile>) {
+    // Both counters are present when the sampling evidence is valid.
+    // A NULL policy match with valid samples can come from an access-time boundary.
+    query
+        .push("CASE WHEN read_heat.read_samples IS NULL THEN COALESCE(read_heat.heat_status, ")
+        .push_bind(if profile.is_some() { MISSING } else { NOT_CONFIGURED })
+        .push(") END");
 }
 
 pub(super) async fn preview<Revision>(
@@ -460,15 +467,16 @@ pub(super) async fn preview<Revision>(
         .begin_with("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
         .await?;
     let now = Utc::now();
-    let missing = missing_reason(profile);
     // Compute candidate sums and deferred counts from the same snapshot.
-    let mut query = QueryBuilder::new(format!(
-        "SELECT CASE WHEN matched IS NULL THEN COALESCE(heat_status, '{missing}') END AS deferred_reason,
+    let mut query = QueryBuilder::new(
+        "SELECT CASE WHEN matched IS NULL THEN heat_reason END AS deferred_reason,
          CAST(COUNT(*) AS UNSIGNED) AS row_count,
          CAST(SUM(matched IS TRUE) AS UNSIGNED) AS candidate_count,
          CAST(SUM(IF(matched IS TRUE, size, 0)) AS UNSIGNED) AS bytes
-         FROM (SELECT size, heat_status, "
-    ));
+         FROM (SELECT size, ",
+    );
+    push_unavailable_sample_reason(&mut query, profile);
+    query.push(" AS heat_reason, ");
     policy.push_match(&mut query, None);
     query.push(" AS matched FROM scoped_entries AS entries ");
     if let Some(profile) = profile {

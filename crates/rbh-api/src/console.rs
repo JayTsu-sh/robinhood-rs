@@ -3,7 +3,7 @@
 use std::{convert::Infallible, path::PathBuf};
 
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{Query, State},
     http::{HeaderValue, StatusCode, header},
     middleware,
@@ -15,18 +15,20 @@ use axum::{
 };
 use futures_util::{StreamExt, future, stream};
 use rbh_entry_store::FileSystemId;
-use rbh_lustre_resources::{ResourceObservations, ResourceUpdate};
-use serde::Deserialize;
+use rbh_lustre_resources::{ResourceObservations, ResourceUpdate, ResourceView};
+use rbh_policy::PolicyStore;
+use serde::{Deserialize, Serialize};
 use tower_http::{services::ServeDir, trace::TraceLayer};
 
 use crate::handlers::ApiError;
 
-pub(crate) fn router(resources: ResourceObservations, assets_dir: PathBuf) -> Router {
+pub(crate) fn router(resources: ResourceObservations, policies: PolicyStore, assets_dir: PathBuf) -> Router {
     let resources = Router::new()
         .route("/api/filesystems", get(list_filesystems))
         .route("/api/filesystems/detail", get(get_filesystem))
         .route("/api/filesystems/events", get(resource_events))
         .route("/api/filesystems/refresh", post(refresh_filesystems))
+        .layer(Extension(policies))
         .with_state(resources);
     let assets = Router::new()
         .nest_service("/console", ServeDir::new(assets_dir))
@@ -57,9 +59,35 @@ async fn resource_events(State(resources): State<ResourceObservations>) -> impl 
     )
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConsoleFilesystem {
+    #[serde(flatten)]
+    resource: ResourceView,
+    read_heat_configured: bool,
+}
+
+impl ConsoleFilesystem {
+    fn new(resource: ResourceView, policies: &PolicyStore) -> Self {
+        let read_heat_configured = policies.has_read_heat(resource.id());
+        Self {
+            resource,
+            read_heat_configured,
+        }
+    }
+}
+
 #[tracing::instrument(skip_all)]
-async fn list_filesystems(State(resources): State<ResourceObservations>) -> Result<Response, ApiError> {
-    let rows = resources.list().await.map_err(snapshot_error)?;
+async fn list_filesystems(
+    State(resources): State<ResourceObservations>, Extension(policies): Extension<PolicyStore>,
+) -> Result<Response, ApiError> {
+    let rows: Vec<_> = resources
+        .list()
+        .await
+        .map_err(snapshot_error)?
+        .into_iter()
+        .map(|resource| ConsoleFilesystem::new(resource, &policies))
+        .collect();
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(rows)).into_response())
 }
 
@@ -68,16 +96,18 @@ struct FilesystemQuery {
     filesystem: FileSystemId,
 }
 
-#[tracing::instrument(skip(resources), fields(filesystem = %query.filesystem))]
+#[tracing::instrument(skip_all, fields(filesystem = %query.filesystem))]
 async fn get_filesystem(
-    State(resources): State<ResourceObservations>, Query(query): Query<FilesystemQuery>,
+    State(resources): State<ResourceObservations>, Extension(policies): Extension<PolicyStore>,
+    Query(query): Query<FilesystemQuery>,
 ) -> Result<Response, ApiError> {
     let resource = resources
         .get(&query.filesystem)
         .await
         .map_err(snapshot_error)?
         .ok_or_else(|| ApiError::NotFound(format!("Lustre 文件系统 {} 未注册", query.filesystem)))?;
-    Ok(([(header::CACHE_CONTROL, "no-store")], Json(resource)).into_response())
+    let response = ConsoleFilesystem::new(resource, &policies);
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(response)).into_response())
 }
 
 #[derive(Debug, Deserialize)]

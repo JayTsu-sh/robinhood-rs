@@ -46,7 +46,7 @@ async function select(page: Page, label: string, option: string) {
   }).toPass({ timeout: 10_000 });
 }
 
-async function mockWizardResources(page: Page) {
+async function mockWizardResources(page: Page, readHeatFilesystems: string[] = []) {
   await page.route('**/api/filesystems/management', (route) => route.fulfill({ json: {
     resources: ['lab-a', 'lab-b'].map((id) => ({ id, name: id, cluster: { id: 'lab', name: '研发集群' } })),
     canCreateMount: false, availableMounts: [],
@@ -56,6 +56,7 @@ async function mockWizardResources(page: Page) {
     json: ['lab-a', 'lab-b'].map((id): FilesystemResource => ({
       id, mountPath: `/mnt/${id}`, mountStatus: 'mounted', collectionStatus: 'collected',
       observedAt: null, mount: null, capacity, tieringAvailable: true, reason: null,
+      readHeatConfigured: readHeatFilesystems.includes(id),
       pools: ['hot', 'cold'].map((name, index) => ({ name, eligible: true, ostIndices: [index], reason: null, capacity })),
     })),
   }));
@@ -77,6 +78,149 @@ async function mockPolicyOverview(page: Page, policies: Record<string, unknown>[
   );
   await page.route('**/api/runs/summary', (route) => route.fulfill({ json: runSummary }));
 }
+
+test('a new migration rule requires an explicit match for remaining candidates', async ({ page }) => {
+  await mockWizardResources(page);
+  await mockPolicyOverview(page);
+  await page.route('**/api/policies/preview', (route) => route.fulfill({
+    json: { revision: null, candidateCount: 0, estimatedBytes: 0, resourceBindings: [] },
+  }));
+  await page.goto('/console/#/policies/new');
+  await page.getByLabel('策略名称').fill('explicit-migration-rule');
+  await select(page, 'Lustre 集群', '研发集群');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  await select(page, '源池', 'hot');
+  await select(page, '目标池', 'cold');
+  const next = () => page.getByRole('button', { name: '下一步' }).click();
+  await next();
+  await next();
+
+  await next();
+  await expect(page.getByText('请选择规则匹配方式')).toBeVisible();
+  await select(page, '匹配方式 1', '按条件匹配');
+  await next();
+  await expect(page.getByText('请添加至少一条规则条件')).toBeVisible();
+  await select(page, '匹配方式 1', '匹配前面规则尚未命中的候选文件');
+  await expect(page.getByText('这是第一条规则，将匹配所有通过文件筛选的候选文件。')).toBeVisible();
+  await next();
+  await next();
+  await next();
+  const preview = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/policies/preview');
+  await page.getByRole('button', { name: '预览匹配结果' }).click();
+  expect((await preview).postDataJSON().spec.rules.entries).toEqual([
+    { name: '规则 1', priority: 1, match: true, decision: 'execute' },
+  ]);
+});
+
+test('filter and tiering condition pickers prioritize different fields and start without a threshold', async ({ page }) => {
+  await mockWizardResources(page);
+  await mockPolicyOverview(page);
+  await page.goto('/console/#/policies/new');
+  await page.getByLabel('策略名称').fill('condition-field-context');
+  await select(page, 'Lustre 集群', '研发集群');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  await select(page, '源池', 'hot');
+  await select(page, '目标池', 'cold');
+  const next = () => page.getByRole('button', { name: '下一步' }).click();
+  await next();
+
+  await page.getByRole('button', { name: '添加条件' }).first().click();
+  await next();
+  await expect(page.getByText('请选择条件字段')).toBeVisible();
+  const filterField = page.getByRole('combobox', { name: '文件属性' });
+  await filterField.press('ArrowDown');
+  const filterOptions = page.locator(`[id="${await filterField.getAttribute('aria-controls')}"]`);
+  await expect(filterOptions.getByRole('option').first()).toHaveText('文件名');
+  await expect(filterOptions.getByRole('option', { name: /读取.*热度/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await select(page, '文件属性', '文件大小');
+  await expect(page.getByLabel('数值', { exact: true })).toHaveValue('');
+  await page.getByLabel('数值', { exact: true }).fill('64');
+  await next();
+
+  await select(page, '匹配方式 1', '按条件匹配');
+  await page.getByRole('button', { name: '添加条件' }).click();
+  const ruleField = page.getByRole('combobox', { name: '规则依据' });
+  await ruleField.press('ArrowDown');
+  const ruleOptions = page.locator(`[id="${await ruleField.getAttribute('aria-controls')}"]`);
+  await expect(ruleOptions.getByRole('option').first()).toHaveText('距上次修改');
+  await expect(ruleOptions.getByRole('option', { name: '读取次数热度（未配置读取热度采样）' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await select(page, '规则依据', '距上次修改');
+  await expect(page.getByLabel('数值', { exact: true })).toHaveValue('');
+  await page.getByLabel('数值', { exact: true }).fill('30');
+  await select(page, '匹配方式 1', '匹配前面规则尚未命中的候选文件');
+  await expect(ruleField).toHaveCount(0);
+  await select(page, '匹配方式 1', '按条件匹配');
+  await expect(page.getByLabel('数值', { exact: true })).toHaveValue('30');
+});
+
+test('a heat rule uses a numeric score and previews minimum residence and deferred files', async ({ page }) => {
+  await mockWizardResources(page, ['lab-a']);
+  await mockPolicyOverview(page);
+  await page.route('**/api/policies/preview', (route) => route.fulfill({ json: {
+    revision: null, candidateCount: 0, estimatedBytes: 0, resourceBindings: [],
+    readHeat: {
+      clients: ['reader-a'], decay: { periodSeconds: 60, percentage: 80 }, maxAgeSeconds: 120,
+      deferredByReason: { heat_sample_missing: 2, heat_sample_stale: 1 },
+    },
+    sampleFiles: [
+      { fid: '1', paths: ['/team/fresh'], rule: null, outcome: 'residence_pending' },
+      { fid: '2', paths: ['/team/stale'], rule: null, outcome: 'condition_unknown', heatReason: 'heat_sample_stale' },
+    ],
+  } }));
+  await page.goto('/console/#/policies/new');
+  await page.getByLabel('策略名称').fill('heat-tiering');
+  await select(page, 'Lustre 集群', '研发集群');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  await select(page, '源池', 'cold');
+  await select(page, '目标池', 'hot');
+  const next = () => page.getByRole('button', { name: '下一步' }).click();
+  await next();
+  await next();
+  await select(page, '匹配方式 1', '按条件匹配');
+  await page.getByRole('button', { name: '添加条件' }).click();
+  await select(page, '规则依据', '读取次数热度');
+  await page.getByLabel('热度阈值').fill('0');
+  await next();
+  await next();
+  await select(page, '执行模式', '实际迁移');
+  await next();
+  await expect(page.getByText('热度驱动的实际迁移需要设置源池最短驻留时间')).toBeVisible();
+  await page.getByLabel('源池最短驻留时间').fill('24');
+  await next();
+
+  const request = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/policies/preview');
+  await page.getByRole('button', { name: '预览匹配结果' }).click();
+  const definition = (await request).postDataJSON();
+  const { spec } = definition;
+  expect(spec.rules.entries[0].match).toEqual({ all: [{ field: 'lustre.heat.readsample', op: 'gte', value: 0 }] });
+  expect(spec.rules.defaults.action.params.minResidence).toBe('24h');
+  const result = page.getByRole('region', { name: '预览结果' });
+  await expect(result).toContainText('reader-a');
+  await expect(result).toContainText('缺少读取热度样本');
+  await expect(result.getByRole('row', { name: /\/team\/fresh/ })).toContainText('尚未满足源池最短驻留时间');
+  await expect(result.getByRole('row', { name: /\/team\/stale/ })).toContainText('读取热度样本已过期');
+
+  spec.rules.entries[0].match = { field: 'lustre.heat.readbyte', op: 'gte', value: 4096 };
+  await page.route(/\/api\/policies\/86(?:\?|$)/, (route) => route.fulfill({
+    json: { id: 86, idExact: '86', revision: 1, revisionExact: '1', definition, resourceBindings: [] },
+  }));
+  // Open the existing API policy in a fresh document instead of leaving the unsaved draft through its hash router.
+  await page.goto('/console/?open=api-policy#/policies/86/edit');
+  await expect(page.getByLabel('策略名称')).toHaveValue('heat-tiering');
+  await next();
+  await next();
+  await expect(page.getByText('读取字节热度', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('热度阈值')).toHaveValue('4096');
+  await next();
+  await next();
+  await expect(page.getByLabel('源池最短驻留时间')).toHaveValue('24');
+  await next();
+  const editPreview = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/policies/preview');
+  await page.getByRole('button', { name: '预览匹配结果' }).click();
+  expect((await editPreview).postDataJSON()).toEqual(definition);
+});
 
 test('the wizard validates filesystem changes and discards unsaved forms without draft actions', async ({ page }) => {
   await mockWizardResources(page);
@@ -256,6 +400,7 @@ test('the wizard retries a failed preview and displays exact bytes and directory
   await select(page, '源池', 'hot');
   await select(page, '目标池', 'cold');
   for (let step = 0; step < 5; step += 1) {
+    if (step === 2) await select(page, '匹配方式 1', '匹配前面规则尚未命中的候选文件');
     await page.getByRole('button', { name: '下一步' }).click();
   }
   const calculate = page.getByRole('button', { name: '预览匹配结果' });
@@ -340,6 +485,7 @@ test('step 5, preview, and policy details omit governance bindings while keeping
   await select(page, '源池', 'hot');
   await select(page, '目标池', 'cold');
   for (let step = 0; step < 4; step += 1) {
+    if (step === 2) await select(page, '匹配方式 1', '匹配前面规则尚未命中的候选文件');
     await page.getByRole('button', { name: '下一步' }).click();
   }
 
@@ -474,6 +620,10 @@ test('a policy with no excludedSubtrees field opens in the wizard with its direc
   await expect(page.getByLabel('起始目录')).toHaveValue('/projects/archive');
   await expect(page.getByLabel('排除子目录 1')).toHaveCount(0);
   await expect(page.getByLabel('数值', { exact: true })).toHaveValue('16');
+  await page.getByRole('button', { name: '下一步' }).click();
+  await expect(page.getByText('匹配前面规则尚未命中的候选文件', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '下一步' }).click();
+  await expect(page.getByLabel('启动方式')).toBeVisible();
 });
 
 test('non-editable policy overview preserves directory scope and trigger fallback', async ({ page }) => {
@@ -621,7 +771,9 @@ test('wizard disambiguates whitespace-equivalent filesystem names, hides pool ti
   const opList = page.locator(`[id="${await opControl.getAttribute('aria-controls')}"]`);
   await expect(opList.getByRole('option')).toHaveText(['超过', '<', '≤', '>', '≥']);
   await page.keyboard.press('Escape');
+  await page.getByLabel('数值', { exact: true }).fill('1');
   await page.getByRole('button', { name: '下一步' }).click();
+  await select(page, '匹配方式 1', '匹配前面规则尚未命中的候选文件');
   await page.getByRole('button', { name: '下一步' }).click();
   await page.getByRole('button', { name: '下一步' }).click();
   await page.getByRole('button', { name: '下一步' }).click();
@@ -717,7 +869,9 @@ test('cluster conflict waits for fresh membership and preserves unrelated config
   await select(page, '目标池', 'cold');
   await page.getByRole('button', { name: '下一步' }).click();
   await page.getByLabel('起始目录').fill('/saved-scope');
-  for (let step = 0; step < 4; step += 1) await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByRole('button', { name: '下一步' }).click();
+  await select(page, '匹配方式 1', '匹配前面规则尚未命中的候选文件');
+  for (let step = 0; step < 3; step += 1) await page.getByRole('button', { name: '下一步' }).click();
   const before = reads;
   await page.getByRole('button', { name: '保存策略' }).click();
   await expect.poll(() => reads).toBeGreaterThan(before);
@@ -776,7 +930,9 @@ test('partial conflict refresh stays locked through an independent membership re
   await select(page, '目标池', 'cold');
   await page.getByRole('button', { name: '下一步' }).click();
   await page.getByLabel('起始目录').fill('/saved-scope');
-  for (let step = 0; step < 4; step += 1) await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByRole('button', { name: '下一步' }).click();
+  await select(page, '匹配方式 1', '匹配前面规则尚未命中的候选文件');
+  for (let step = 0; step < 3; step += 1) await page.getByRole('button', { name: '下一步' }).click();
   await page.getByRole('button', { name: '保存策略' }).click();
   await expect(page.getByText('membership-refresh-failed', { exact: true })).toBeVisible();
   await expect.poll(() => Boolean(release)).toBe(true);
@@ -842,7 +998,7 @@ test('standalone conditions, flat exclusions, and numeric sizes retain their pol
   const next = () => page.getByRole('button', { name: '下一步' }).click();
   const amounts = page.getByLabel('数值', { exact: true });
   await next();
-  const pattern = page.getByLabel('路径或名称');
+  const pattern = page.getByLabel('文件系统内路径', { exact: true });
   await expect(pattern).toHaveValue('/cases/*');
   await pattern.fill('/cases/*.dat');
   await expect(amounts.first()).toHaveValue('1000');
@@ -996,16 +1152,19 @@ test('the compiled wizard previews and saves a real enabled revision, with exact
   await page.getByRole('button', { name: '添加排除目录' }).click();
   await page.getByLabel('排除子目录 1').fill('/team/archive');
   await page.getByRole('button', { name: '添加条件' }).last().click();
+  await select(page, '文件属性', '文件大小');
   await select(page, '比较', '=');
   await select(page, '单位', 'B');
   await page.getByLabel('数值').fill('200');
   await next();
   await page.getByLabel('规则名称 1').fill('保留优先');
   await select(page, '动作 1', '保留');
+  await select(page, '匹配方式 1', '匹配前面规则尚未命中的候选文件');
   await page.getByRole('button', { name: '添加规则' }).click();
   await page.getByLabel('规则名称 2').fill('迁移候选');
+  await select(page, '匹配方式 2', '按条件匹配');
   await page.getByRole('button', { name: '添加条件' }).last().click();
-  await select(page, '文件属性', '最后修改时间');
+  await select(page, '规则依据', '距上次修改');
   await select(page, '单位', '秒');
   await page.getByLabel('数值').fill('1');
   await next();

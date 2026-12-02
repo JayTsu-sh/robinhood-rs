@@ -99,6 +99,15 @@ impl CompiledPolicy {
                WHERE root.filesystem_id = ",
             )
             .push_bind(filesystem);
-        query.push(" AND root.object_kind = 0 AND root.kind = 1 AND root.parent_id IS NULL) ");
+        // A subtree scan writes its starting directory without a parent in
+        // the entry row. Its namespace edge still identifies it as a subtree.
+        query.push(
+            " AND root.object_kind = 0 AND root.kind = 1 AND root.parent_id IS NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM scoped_namespace_edges AS root_edge
+                  WHERE root_edge.filesystem_id = root.filesystem_id AND root_edge.object_kind = 0
+                    AND root_edge.object_id = root.object_id AND root_edge.parent_kind = 0
+              )) ",
+        );
     }
 }

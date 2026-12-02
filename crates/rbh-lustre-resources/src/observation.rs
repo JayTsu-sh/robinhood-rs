@@ -41,6 +41,10 @@ pub struct ResourceView {
 }
 
 impl ResourceView {
+    pub fn id(&self) -> &FileSystemId {
+        &self.snapshot.id
+    }
+
     pub(crate) fn new(snapshot: ResourceSnapshot, config: &FileSystemConfig) -> Self {
         let preview_available = config.supports_lustre_pool_migration()
             && snapshot.inventory.mount.is_some()

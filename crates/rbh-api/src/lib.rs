@@ -67,5 +67,6 @@ pub fn router_with_writers(state: AppState, writers: PolicyWriters) -> Router {
 pub fn router_with_console(
     state: AppState, writers: PolicyWriters, resources: ResourceObservations, assets_dir: PathBuf,
 ) -> Router {
-    router_with_writers(state, writers).merge(console::router(resources, assets_dir))
+    let policies = state.policy_store.clone();
+    router_with_writers(state, writers).merge(console::router(resources, policies, assets_dir))
 }

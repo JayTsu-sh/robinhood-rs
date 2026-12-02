@@ -109,11 +109,13 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   await page.getByRole('button', { name: '添加排除目录' }).click();
   await page.getByLabel('排除子目录 1').fill(`${team}/archive`);
   await page.getByRole('button', { name: '添加条件' }).first().click();
+  await select('文件属性', '文件大小');
   await select('比较', '≤');
   await select('单位', 'B');
   await page.getByLabel('数值').fill('300');
   await next();
   await page.getByLabel('规则名称 1').fill('迁移');
+  await select('匹配方式 1', '匹配前面规则尚未命中的候选文件');
   await next();
   await select('单位', '分钟');
   await next();
@@ -159,7 +161,7 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   // 运行详情现在开在列表之上的抽屉：页头「刷新」在抽屉外，会先关抽屉，
   // 运行自身的刷新由抽屉标题行的「刷新运行」承担。
   await page.getByRole('button', { name: '刷新运行' }).click();
-  await expect(page.getByRole('row').filter({ hasText: ids[0] })).toContainText('已完成');
+  await expect(page.getByRole('row').filter({ hasText: ids[0] })).toContainText('已迁移');
   await expect(page.getByRole('row').filter({ hasText: ids[1] })).toContainText('link_outside_scope');
 
   const run = await readRun(request, manualRun);

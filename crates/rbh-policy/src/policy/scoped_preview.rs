@@ -40,6 +40,8 @@ pub struct PreviewFile {
     paths: Vec<String>,
     rule: Option<String>,
     outcome: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    heat_reason: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -196,8 +198,10 @@ struct CandidateLink {
     nlink: u32,
     lustre_link_count_known: bool,
     heat_reason: Option<String>,
+    matched: Option<bool>,
     branch: Option<i64>,
     eligible: Option<bool>,
+    filter_not_false: Option<bool>,
 }
 
 impl ScopedTotals {
@@ -205,14 +209,14 @@ impl ScopedTotals {
         let expected_links = if file.lustre_link_count_known { file.nlink } else { 0 };
         match evidence.decide(expected_links) {
             ScopeDecision::Allowed => {
-                if let Some(reason) = &file.heat_reason {
-                    *self.heat_deferrals.entry(reason.clone()).or_default() += 1;
-                } else {
+                if file.matched == Some(true) {
                     self.candidate_count += 1;
                     self.estimated_bytes = self
                         .estimated_bytes
                         .checked_add(file.size)
                         .ok_or_else(|| PolicyError::Store("preview logical byte total overflow".into()))?;
+                } else if let Some(reason) = &file.heat_reason {
+                    *self.heat_deferrals.entry(reason.clone()).or_default() += 1;
                 }
             }
             ScopeDecision::Excluded(reason) => *self.scope.excluded_by_reason.entry(reason).or_default() += 1,
@@ -230,7 +234,13 @@ pub(super) async fn evaluate(
         .pool_migration()
         .expect("directory scopes apply to pool migration");
     let root = fid_codec::encode(&migration.preview_root(&config.mount_path).await?);
+    evaluate_catalog(entries, policy, scope, profile, heat_fid, sample, root).await
+}
 
+pub(super) async fn evaluate_catalog(
+    entries: &EntryStore, policy: &CompiledPolicy, scope: &DirectoryScope, profile: Option<&HeatProfile>,
+    heat_fid: Option<LuFid>, sample: bool, root: Fid,
+) -> Result<ScopedTotals, PolicyError> {
     // Explicit isolation keeps the evidence consistent even when the database
     // defaults to READ COMMITTED.
     let mut connection = entries.pool().acquire().await?;
@@ -252,7 +262,7 @@ pub(super) async fn evaluate(
     let mut totals = ScopedTotals::default();
     if sample {
         let page = candidate_page(&mut tx, policy, profile, now, database_now, None, true).await?;
-        directories.load_ancestors(&mut tx, &config.id, &page).await?;
+        directories.load_ancestors(&mut tx, &policy.filesystem, &page).await?;
         totals.sample = preview_files(policy, scope, &mut directories, &page)?;
     }
     let mut after = None;
@@ -262,7 +272,7 @@ pub(super) async fn evaluate(
             break;
         };
         after = Some(indexed_fid(&last.link.object_id)?);
-        directories.load_ancestors(&mut tx, &config.id, &page).await?;
+        directories.load_ancestors(&mut tx, &policy.filesystem, &page).await?;
         for links in page.chunk_by(|left, right| left.link.object_id == right.link.object_id) {
             let mut evidence = LinkEvidence::default();
             for link in links {
@@ -317,6 +327,7 @@ fn preview_files(
             ScopeDecision::Excluded(super::ExclusionReason::LinkInExcludedSubtree) => "link_in_excluded_subtree",
             ScopeDecision::Excluded(super::ExclusionReason::LinkOutsideScope) => "link_outside_scope",
             ScopeDecision::Allowed => match (file.eligible, file.branch) {
+                (Some(false), _) if file.filter_not_false == Some(true) => "residence_pending",
                 (Some(false), _) => "filtered",
                 (Some(true), Some(branch)) if branch > 0 => "planned",
                 (Some(true), Some(branch)) if branch < 0 => "retained",
@@ -327,11 +338,17 @@ fn preview_files(
         let rule = matches!(outcome, "planned" | "retained")
             .then(|| file.branch.and_then(|branch| policy.rule_labels.get(&branch).cloned()))
             .flatten();
+        let heat_reason = if outcome == "condition_unknown" {
+            file.heat_reason.clone()
+        } else {
+            None
+        };
         samples.push(PreviewFile {
             fid,
             paths: paths.into_iter().collect(),
             rule,
             outcome,
+            heat_reason,
         });
     }
     Ok(samples)
@@ -345,7 +362,8 @@ async fn candidate_page(
     let mut query = QueryBuilder::new("");
     policy.push_namespace_paths(&mut query, None);
     query.push(
-        "SELECT page.object_id, page.size, page.nlink, page.lustre_link_count_known, page.branch, page.eligible,
+        "SELECT page.object_id, page.size, page.nlink, page.lustre_link_count_known,
+                page.branch, page.eligible, page.filter_not_false, page.matched,
                 CASE WHEN page.matched IS NULL THEN page.heat_reason END AS heat_reason,
                 edge.parent_kind, edge.parent_id, edge.name
          FROM (SELECT * FROM (
@@ -360,11 +378,23 @@ async fn candidate_page(
     } else {
         query.push("NULL AS branch, NULL AS eligible, ");
     }
+    // Eligibility already includes the source-pool residence requirement.
+    // Evaluate the filter on its own for samples only when it can explain
+    // why eligibility is false.
+    if sample
+        && policy
+            .pool_migration()
+            .is_some_and(|migration| migration.min_residence_micros.is_some())
+    {
+        query.push("(");
+        push_expression(&mut query, &policy.where_clause, &policy.params);
+        query.push(") IS NOT FALSE AS filter_not_false, ");
+    } else {
+        query.push("NULL AS filter_not_false, ");
+    }
     if policy.uses_read_heat {
-        query
-            .push("COALESCE(heat_status, ")
-            .push_bind(heat::missing_reason(profile))
-            .push(") AS heat_reason, ");
+        heat::push_unavailable_sample_reason(&mut query, profile);
+        query.push(" AS heat_reason, ");
     } else {
         query.push("NULL AS heat_reason, ");
     }
