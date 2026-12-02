@@ -61,7 +61,7 @@ export function formatObservationTime(time: number | null) {
   return time === null ? '—' : observationTime.format(time * 1000);
 }
 
-/**「最新采集时间」列统一短横线格式：2026-12-01 13:31:18（本地时区，单行展示）。 */
+/**「最近成功采集」列统一短横线格式：2026-12-01 13:31:18（本地时区，单行展示）。 */
 export function formatCollectionTime(time: number | null | undefined) {
   if (time === null || time === undefined) return '—';
   const date = new Date(time * 1000);
@@ -183,7 +183,7 @@ export function CapacityState({ capacity, now, metric = '容量' }: {
   return <Tooltip title={<>{details.map((line) => <div key={line}>{line}</div>)}</>}>{state}</Tooltip>;
 }
 
-/**「最新采集时间」列：单行时间，无样本显示 —。 */
+/**「最近成功采集」列：单行时间，无样本显示 —。 */
 export function CollectionTime({ time }: { time: number | null | undefined }) {
   return <span className="rbh-collection-time">{formatCollectionTime(time)}</span>;
 }

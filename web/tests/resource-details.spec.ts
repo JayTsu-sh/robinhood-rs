@@ -8,7 +8,7 @@ import { controlResourceEvents } from './resource-events';
 const settle = () => new Promise((resolve) => setTimeout(resolve, 500));
 
 /**
- * 独立 oracle：「最新采集时间」列按 sv-SE 的 YYYY-MM-DD HH:mm:ss 格式换算，
+ * 独立 oracle：「最近成功采集」列按 sv-SE 的 YYYY-MM-DD HH:mm:ss 格式换算，
  * 不复用实现里的 formatCollectionTime，避免测试与实现同构而失去校验意义。
  */
 function collectionTime(time: number) {
@@ -442,7 +442,7 @@ test('updates the open resource on notification and follows an associated policy
   const poolTable = page.getByRole('region', { name: '存储池容量' });
   const pool = (name: string) => poolTable.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }) });
   await expect(poolTable.getByRole('columnheader'))
-    .toHaveText(['池名称', 'OST 数量', '容量构成', '采集状态', '最新采集时间']);
+    .toHaveText(['池名称', 'OST 数量', '容量构成', '采集状态', '最近成功采集']);
   // 任务 37：OST / MDT 小节标题与分区卡标题同口径（15px/600 + 1px 分隔线）。
   const storageHeadings = detail.locator('.storage-ost-heading');
   await expect(storageHeadings).toHaveCount(2);
@@ -464,7 +464,7 @@ test('updates the open resource on notification and follows an associated policy
   expect(poolRatioBox).not.toBeNull();
   // 百分比节点宽度按设备像素取整，允许 0.1px 的亚像素误差。
   expect(poolRatioBox!.width).toBeGreaterThanOrEqual(71.9);
-  // 采集状态与最新采集时间拆成两列：pill 颜色由 tokens.css 变量驱动，测试按 token 语义断言。
+  // 采集状态与最近成功采集拆成两列：pill 颜色由 tokens.css 变量驱动，测试按 token 语义断言。
   const pillTokens = await page.evaluate(() => {
     const style = getComputedStyle(document.documentElement);
     return ['--rbh-pill-success-bg', '--rbh-pill-success-text', '--rbh-pill-danger-bg', '--rbh-pill-danger-text',
@@ -569,7 +569,7 @@ test('updates the open resource on notification and follows an associated policy
   await page.mouse.move(0, 0);
   await expect(page.locator('.ant-tooltip:visible')).toHaveCount(0);
   await expect(ostTable.getByRole('columnheader'))
-    .toHaveText(['编号', '所属池', '容量使用', '采集状态', '最新采集时间']);
+    .toHaveText(['编号', '所属池', '容量使用', '采集状态', '最近成功采集']);
   for (const name of ['总容量', '已用容量', '可用容量', '使用率']) {
     await expect(ostTable.getByRole('columnheader', { name })).toHaveCount(0);
   }
@@ -653,6 +653,7 @@ test('updates the open resource on notification and follows an associated policy
   await expect(pool('cold').locator('.rbh-status-pill-error')).toHaveText('采集失败');
   await expect(pool('cold')).toContainText('OST 查询失败');
   await expect(pool('cold')).toContainText('50%');
+  await expect(pool('cold').locator('.rbh-collection-time')).toHaveText(collectionTime(now));
   await expect(ost('OST000b').getByRole('cell').nth(1)).toHaveText('未加入存储池');
   // 抽屉化后列表仍铺在页面底层，但详情路由下的 SSE 订阅由抽屉独占：
   // 同一批通知不会额外触发列表请求（无请求风暴），详情读取次数仍精确 +1。
@@ -754,7 +755,7 @@ test('sorts MDT inode usage and distinguishes missing samples from zero on narro
   const mdts = page.getByRole('region', { name: 'MDT inode 用量' });
   const row = (name: string) => mdts.getByRole('row').filter({ hasText: name });
   await expect(mdts.getByRole('columnheader'))
-    .toHaveText(['目标名称', '容量使用', '采集状态', '最新采集时间']);
+    .toHaveText(['目标名称', '容量使用', '采集状态', '最近成功采集']);
   await expect(mdts).toContainText('MDT inode 查询超时');
   await expect(row('lab-MDT0002').getByRole('cell').nth(1)).toHaveText('--');
   await expect(row('lab-MDT0002')).toContainText('目标不可用');
@@ -838,7 +839,7 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
   expect(await narrowHeader.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   const ostTable = page.getByRole('region', { name: 'OST 容量' });
   await expect(ostTable.getByRole('columnheader'))
-    .toHaveText(['编号', '所属池', '容量使用', '采集状态', '最新采集时间']);
+    .toHaveText(['编号', '所属池', '容量使用', '采集状态', '最近成功采集']);
   for (const name of ['总容量', '已用容量', '可用容量', '使用率']) {
     await expect(ostTable.getByRole('columnheader', { name })).toHaveCount(0);
   }
@@ -1017,9 +1018,8 @@ test('drawer clicks never replace the navigation that triggered them', async ({ 
   await page.goto('/console/#/resources?health=normal');
   await page.getByRole('link', { name: 'lab-a', exact: true }).click();
   await expect(drawerTitle(page, 'lab-a')).toBeVisible();
-  // After a full reload only the route-matched group stays expanded (defaultOpenAll is mount-time only); expand the data-tiering group first.
-  const tiering = nav.locator('.ant-menu-submenu-title').filter({ hasText: '数据分层' });
-  if (await tiering.getAttribute('aria-expanded') !== 'true') await tiering.click();
+  await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeVisible();
+  await expect(nav.getByRole('link', { name: '执行记录' })).toBeVisible();
   await nav.getByRole('link', { name: '执行记录' }).click();
   await expect(page).toHaveURL(/#\/runs$/);
   await expect(page.getByRole('dialog', { name: 'lab-a' })).toHaveCount(0);
@@ -1116,4 +1116,40 @@ test('closing from outside keeps the list filter and a detail route without a fi
   await expect(page.getByText('未指定文件系统')).toBeVisible();
   await page.getByRole('button', { name: '返回 Lustre 文件系统列表' }).click();
   await expect(page).toHaveURL(/#\/resources$/);
+});
+
+
+test('retains successful sample times after failed attempts and exposes long mount paths', async ({ page }) => {
+  await mockClusters(page);
+  const observedAt = 1796198400;
+  const attemptedAt = observedAt + 300;
+  const mountPath = '/mnt/' + 'very-long-directory/'.repeat(25) + 'lustre';
+  const capacity: Capacity = { status: 'error', attemptedAt, reason: '采集失败',
+    sample: { observedAt, totalBytes: 1024, usedBytes: 512, availableBytes: 512, usedRatio: 0.5 } };
+  const resource: FilesystemResource = {
+    id: 'lab-a', mountPath, mountStatus: 'mounted', collectionStatus: 'partial', observedAt: attemptedAt,
+    tieringAvailable: false, reason: null, capacity,
+    mount: { source: '192.0.2.1@tcp:/lustre', readOnly: false },
+    pools: [{ name: 'hot', ostIndices: [0], eligible: true, reason: null, capacity }],
+    osts: [{ index: 0, capacity }], ostIndices: [0], mdtNames: ['lab-MDT0000'],
+    mdts: [{ name: 'lab-MDT0000', inodes: { status: 'error', attemptedAt, reason: 'inode 采集失败',
+      sample: { observedAt, totalInodes: 100, usedInodes: 50, availableInodes: 50, usedRatio: 0.5 } } }],
+  };
+  await page.route('**/api/filesystems', route => route.fulfill({ json: [resource] }));
+  await page.route('**/api/filesystems/detail?filesystem=lab-a', route => route.fulfill({ json: resource }));
+  await page.goto('/console/#/resources');
+  const path = page.locator('span.console-mono[title]').filter({ hasText: mountPath });
+  await expect(path).toHaveAttribute('title', mountPath);
+  expect(await path.evaluate(el => el.closest('td')!.scrollWidth > el.closest('td')!.clientWidth)).toBe(true);
+  await page.getByRole('link', { name: 'lab-a', exact: true }).click();
+  await page.getByRole('tab', { name: '存储池', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: 'lab-a' });
+  await expect(drawer.getByRole('columnheader', { name: '最近成功采集', exact: true })).toHaveCount(3);
+  await expect(drawer.locator('.rbh-collection-time')).toHaveText(Array(3).fill(collectionTime(observedAt)));
+  for (const table of ['.storage-pool-table', '.storage-ost-table', '.storage-mdt-table']) {
+    await drawer.locator(table).locator('.rbh-collection-state').hover();
+    await expect(page.locator('.ant-tooltip:visible').last()).toContainText(`最近尝试 ${collectionTime(attemptedAt)}`);
+    await page.mouse.move(0, 0);
+    await expect(page.locator('.ant-tooltip:visible')).toHaveCount(0);
+  }
 });

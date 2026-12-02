@@ -91,7 +91,7 @@ export default function ResourceStorage({ resource, now }: {
         : <Typography.Text type="secondary">未采集</Typography.Text>,
     },
     {
-      title: '最新采集时间', width: poolWidths.collectedAt,
+      title: '最近成功采集', width: poolWidths.collectedAt,
       render: (_, { capacity }) => <CollectionTime time={capacity?.sample?.observedAt ?? null} />,
     },
   ];
@@ -141,7 +141,7 @@ export default function ResourceStorage({ resource, now }: {
       ),
     },
     {
-      title: '最新采集时间', width: ostWidths.collectedAt,
+      title: '最近成功采集', width: ostWidths.collectedAt,
       render: (_, { capacity }) => <CollectionTime time={capacity?.sample?.observedAt ?? null} />,
     },
   ];
@@ -175,7 +175,7 @@ export default function ResourceStorage({ resource, now }: {
       render: (_, { inodes }) => <CapacityState capacity={inodes} now={now} metric="inode 用量" />,
     },
     {
-      title: '最新采集时间', width: mdtWidths.collectedAt,
+      title: '最近成功采集', width: mdtWidths.collectedAt,
       render: (_, { inodes }) => <CollectionTime time={inodes.sample?.observedAt ?? null} />,
     },
   ];

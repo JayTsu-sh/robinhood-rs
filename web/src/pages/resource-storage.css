@@ -31,7 +31,7 @@
   vertical-align: middle;
 }
 
-/* 采集状态 pill 与最新采集时间：无边框胶囊，状态与时间分列展示。 */
+/* 采集状态 pill 与最近成功采集：无边框胶囊，状态与时间分列展示。 */
 .resource-storage .rbh-status-pill {
   display: inline-flex;
   align-items: center;

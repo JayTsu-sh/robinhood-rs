@@ -4,7 +4,7 @@ import { ProLayout } from '@ant-design/pro-components';
 import type { ThemeConfig } from 'antd';
 import { ConfigProvider, Grid } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { NAV_SECTIONS } from '../navigation';
 import '../styles/tokens.css';
 import '../styles/page.css';
@@ -46,6 +46,7 @@ const theme: ThemeConfig = {
 
 export default function ConsoleLayout() {
   const { pathname } = useLocation();
+  const [openKeys, setOpenKeys] = useState<string[]>(() => NAV_SECTIONS.map(({ key }) => `/${key}`));
   const screens = Grid.useBreakpoint();
   // ProLayout 在移动端只认 menuHeaderRender 作为顶栏品牌，桌面端仍由 headerTitleRender 输出。
   const isMobile = !screens.md;
@@ -82,11 +83,8 @@ export default function ConsoleLayout() {
           },
         }}
         route={menuRoute}
-        // 评审要求分组默认展开（如「存储资源」）；defaultOpenAll 只设初始态，
-        // 保留 SubMenu 手动收起能力。移动端抽屉菜单复用同一份 BaseMenu，
-        // 因此也会默认展开（行为见 console.spec.ts 对应断言）。
-        // autoClose=false：路由收敛只增不减，默认全展开与手动收起都保留。
-        menu={{ defaultOpenAll: true, autoClose: false }}
+        // 显式控制初始展开与用户折叠，避免 BaseMenu 路由同步覆盖默认展开状态。
+        menuProps={{ openKeys, onOpenChange: setOpenKeys, mode: 'inline', inlineCollapsed: false }}
         location={{ pathname }}
         actionsRender={() => []}
         headerTitleRender={() => brand}

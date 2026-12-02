@@ -111,7 +111,7 @@ function resourceColumns(
       width: 260,
       // 长路径单行省略（tooltip 显示全文），不再占三行折行挤压表高。
       ellipsis: true,
-      render: (_, { mountPath }) => <span className="console-mono">{mountPath}</span>,
+      render: (_, { mountPath }) => <span className="console-mono" title={mountPath}>{mountPath}</span>,
     },
     {
       title: '挂载状态',

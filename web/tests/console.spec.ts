@@ -14,7 +14,7 @@ test('sidebar groups Lustre resources above data tiering without collapsing', as
   // 新外壳把两个分组渲染成 SubMenu 标题，旧的分组标题节点不再存在。
   await expect(nav.locator('.ant-menu-submenu-title')).toHaveText(['存储资源', '数据分层']);
   await expect(nav.locator('.ant-menu-item-group-title')).toHaveCount(0);
-  // 分组默认展开（ProLayout menu.defaultOpenAll），子项直接可见，仍可手动收起。
+  // 分组默认展开（受控 openKeys 初值），子项直接可见，仍可手动收起。
   await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeVisible();
   await expect(nav.getByRole('link', { name: '分层策略' })).toBeVisible();
   await expect(nav.getByRole('link', { name: '执行记录' })).toBeVisible();
@@ -1003,5 +1003,21 @@ test('policy execution history disables pagination during delayed page loads and
     await expect(page.getByText('第 3 页')).toBeVisible();
   } finally {
     releasePage2?.();
+  }
+});
+
+
+test('menu groups expand on direct loads and reloads while preserving manual collapse during navigation', async ({ page }) => {
+  for (const route of ['/resources', '/policies', '/runs']) {
+    await page.goto('about:blank');
+    await page.goto(`/console/#${route}`);
+    const nav = page.getByRole('navigation', { name: '控制台导航' });
+    for (const name of ['Lustre 集群', '分层策略', '执行记录']) await expect(nav.getByRole('link', { name, exact: true })).toBeVisible();
+    await page.reload();
+    for (const name of ['Lustre 集群', '分层策略', '执行记录']) await expect(nav.getByRole('link', { name, exact: true })).toBeVisible();
+    await nav.locator('.ant-menu-submenu-title').filter({ hasText: '存储资源' }).click();
+    await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeHidden();
+    await nav.getByRole('link', { name: route === '/runs' ? '分层策略' : '执行记录', exact: true }).click();
+    await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeHidden();
   }
 });
