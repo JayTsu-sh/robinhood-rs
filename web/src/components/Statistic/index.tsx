@@ -115,11 +115,7 @@ export function StatisticInline({ items, className }: StatisticInlineProps) {
             <Statistic
               title={titleNode}
               value={value ?? EMPTY_TEXT}
-              formatter={(val) => (
-                <span id={valueId}>
-                  {typeof val === 'number' ? val.toLocaleString('en-US') : val}
-                </span>
-              )}
+              valueRender={(node) => <span id={valueId}>{node}</span>}
             />
           </button>
         );
