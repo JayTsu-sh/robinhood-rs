@@ -20,7 +20,7 @@
   flex: 1 1 auto;
 }
 
-/* ---------------- 3 个指标项：LISA 内联统计条（按钮语义，颜色走设计令牌） ---------------- */
+/* ---------------- 4 个指标项：LISA 内联统计条（按钮语义，颜色走设计令牌） ---------------- */
 /*
  * 视觉对齐 LISA 任务列表页头统计：无卡片/边框/圆角，数字 20px 在上、
  * 标签 14px 在下，每项左侧 1px 竖线，整块底部一条分隔线。
@@ -61,7 +61,7 @@
   text-align: start;
   font: inherit;
   cursor: pointer;
-  /* 数字统一主色；语义色只用于图标与左竖线强调，避免三套数字色。 */
+  /* 数字默认主色，待确认项改中性灰；语义色只用于图标与左竖线强调。 */
   --lustre-metric-text: var(--rbh-color-primary);
 }
 
@@ -78,10 +78,16 @@
   --lustre-metric-accent: var(--rbh-color-warning);
 }
 
+/* 待确认是「信息尚不完整」而非异常，用中性灰，避免和琥珀/主色混淆。 */
+.lustre-metric-gray {
+  --lustre-metric-accent: var(--rbh-pill-muted-text);
+  --lustre-metric-text: var(--rbh-pill-muted-text);
+}
+
 .lustre-metric-value {
   display: block;
   padding-bottom: 8px;
-  color: var(--rbh-color-primary);
+  color: var(--lustre-metric-text);
   font-size: 14px;
   line-height: 18px;
 }
@@ -102,7 +108,7 @@
   line-height: 22px;
 }
 
-.lustre-metric:hover,
+.lustre-metric:not(:disabled):hover,
 .lustre-metric-active {
   border-left-color: var(--lustre-metric-accent);
 }
@@ -111,9 +117,24 @@
   box-shadow: inset 1px 0 0 var(--lustre-metric-accent);
 }
 
+/* 归属信息不可用：按钮禁用并显示 --，保留可读但不再有交互反馈。 */
+.lustre-metric:disabled {
+  cursor: not-allowed;
+  --lustre-metric-text: var(--rbh-pill-muted-text);
+}
+
 .lustre-metric:focus-visible {
   outline: 2px solid var(--rbh-color-primary);
   outline-offset: 2px;
+}
+
+/* 列表上方的小节标题（toolbar 之上） */
+.lustre-table-title {
+  margin: 0;
+  color: var(--rbh-text-color);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
 }
 
 /* 表头里的「清除筛选」：无按钮内边距 */
