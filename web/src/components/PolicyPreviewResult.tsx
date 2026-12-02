@@ -1,5 +1,5 @@
 import { Card, Col, Descriptions, Row, Statistic, Table, Typography } from 'antd';
-import type { DirectoryScopeSummary, PolicyPreview } from '@/services/policyPreview';
+import type { DirectoryScopeSummary, PolicyPreview, ReadHeatPreview } from '@/services/policyPreview';
 import { formatCapacityBytes } from './CapacityBar';
 import { FileBytes } from './ExecutionStatus';
 
@@ -7,10 +7,16 @@ const reasonLabels: Record<string, string> = {
   link_outside_scope: '链接位于范围外',
   link_in_excluded_subtree: '链接位于排除子树',
   incomplete_link_evidence: '无法确认文件的所有路径',
+  heat_sample_missing: '缺少读取热度样本',
+  heat_sample_stale: '读取热度样本已过期',
+  heat_decay_mismatch: '样本与采样配置的衰减参数不一致',
+  heat_not_configured: '未配置读取热度采样',
+  heat_client_unavailable: '采样客户端不可用',
 };
 const outcomes: Record<string, string> = {
   ...reasonLabels,
   filtered: '未通过纳入／排除条件',
+  residence_pending: '尚未满足源池最短驻留时间',
   planned: '符合迁移规则',
   retained: '命中保留规则',
   no_rule: '无规则匹配',
@@ -40,6 +46,31 @@ export function DirectoryScopeResults({ scope }: { scope: DirectoryScopeSummary 
   );
 }
 
+function ReadHeatResults({ heat }: { heat: ReadHeatPreview }) {
+  const { clients, decay, maxAgeSeconds, deferredByReason } = heat;
+  const deferred = reasonItems(deferredByReason);
+  return (
+    <Row gutter={[24, 12]}>
+      <Col xs={24} lg={12}>
+        <Descriptions column={1} size="small" title="读取热度采样" items={[
+          { key: 'clients', label: '业务客户端', children: clients.length ? clients.join('、') : '未配置' },
+          ...(decay ? [{ key: 'decay', label: '衰减参数', children: `${decay.periodSeconds} 秒 · ${decay.percentage}%` }] : []),
+          ...(maxAgeSeconds !== null ? [{ key: 'freshness', label: '样本有效期', children: `${maxAgeSeconds} 秒` }] : []),
+        ]} />
+      </Col>
+      <Col xs={24} lg={12}>
+        <Descriptions column={1} size="small" title="因读取热度暂缓（文件数）"
+          items={deferred.length ? deferred : [{ key: 'none', label: '合计', children: 0 }]} />
+        {clients.length > 0 && deferredByReason.heat_sample_missing > 0 && (
+          <Typography.Paragraph type="secondary">
+            已启用的热度策略会启动采样。首次配置可以先保存为「只评估」，待样本采集后再评估。
+          </Typography.Paragraph>
+        )}
+      </Col>
+    </Row>
+  );
+}
+
 export default function PolicyPreviewResult({ preview }: { preview: PolicyPreview }) {
   const scope = preview.directoryScope;
   return (
@@ -53,6 +84,7 @@ export default function PolicyPreviewResult({ preview }: { preview: PolicyPrevie
               : <FileBytes value={preview.estimatedBytesExact} />} /></Col>
         </Row>
         {scope && <div style={{ marginTop: 20 }}><DirectoryScopeResults scope={scope} /></div>}
+        {preview.readHeat && <div style={{ marginTop: 20 }}><ReadHeatResults heat={preview.readHeat} /></div>}
         {!!preview.sampleFiles?.length && (
           <>
             <Typography.Title level={3}>文件样本</Typography.Title>
@@ -62,7 +94,8 @@ export default function PolicyPreviewResult({ preview }: { preview: PolicyPrevie
                   {paths.map((path) => <div key={path}>{path}</div>)}<Typography.Text type="secondary">{fid}</Typography.Text>
                 </div> },
                 { title: '命中规则', dataIndex: 'rule', width: 170, render: (rule) => rule ?? '—' },
-                { title: '评估结果', dataIndex: 'outcome', width: 180, render: (outcome) => outcomes[outcome] ?? outcome },
+                { title: '评估结果', dataIndex: 'outcome', width: 180, render: (outcome, { heatReason }) =>
+                  heatReason ? reasonLabels[heatReason] ?? outcomes[outcome] : outcomes[outcome] ?? outcome },
               ]} />
           </>
         )}

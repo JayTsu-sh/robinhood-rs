@@ -39,6 +39,7 @@ pub struct CompiledPolicy {
     pub filesystem: FileSystemId,
     pub(crate) selectors: BTreeSet<String>,
     pub(crate) uses_read_heat: bool,
+    heat_probes: Option<heat::ScoreProbes>,
     pub(crate) uses_last_access: bool,
     directory_scope: Option<Arc<DirectoryScope>>,
     pool_migration: Option<PoolMigration>,
@@ -226,9 +227,11 @@ impl Policy {
         } = spec.rules.compile(&mut conditions)?;
         let scope = Condition::join("AND", vec![Condition::indexed(files), target_condition, excludes]);
         let uses_read_heat = uses_read_heat || scope.uses_read_heat;
+        let heat_probes = (uses_read_heat && (conditions.uses_last_access || conditions.uses_namespace_filters))
+            .then(|| conditions.heat_thresholds.into_probes());
         let scope_requires_heat = !scope.can_match_without_heat;
         let mut where_clause = scope.sql;
-        if uses_read_heat && !scope.uses_read_heat {
+        if uses_read_heat && !scope.may_be_unknown {
             where_clause = format!("({where_clause}) IS TRUE");
         }
         let enforced = spec
@@ -291,6 +294,7 @@ impl Policy {
             decision_params: query_params(decision_params),
             rule_labels,
             uses_read_heat,
+            heat_probes,
             directory_scope: directory_scope.map(Arc::new),
             pool_migration,
             uses_last_access: conditions.uses_last_access,
@@ -391,11 +395,22 @@ impl CompiledPolicy {
     }
 
     fn push_match(&self, query: &mut QueryBuilder<MySql>, database_time_micros: Option<i64>) {
+        self.push_branch_match(query, database_time_micros, None);
+    }
+
+    pub(crate) fn push_branch_match(
+        &self, query: &mut QueryBuilder<MySql>, database_time_micros: Option<i64>, branch: Option<i64>,
+    ) {
         query.push("((");
         self.push_scope(query, database_time_micros);
         query.push(") AND ((");
         push_expression(query, &self.decision, &self.decision_params);
-        query.push(") > 0))");
+        if let Some(branch) = branch {
+            query.push(") = ").push_bind(branch);
+        } else {
+            query.push(") > 0");
+        }
+        query.push("))");
     }
 
     pub(crate) fn validate_capabilities(&self, config: &rbh_entry_store::FileSystemConfig) -> Result<(), PolicyError> {
@@ -1203,6 +1218,7 @@ struct ConditionCompiler<'a> {
     remaining: usize,
     uses_last_access: bool,
     uses_namespace_filters: bool,
+    heat_thresholds: heat::ScoreThresholds,
     now: DateTime<Utc>,
 }
 
@@ -1215,6 +1231,7 @@ impl<'a> ConditionCompiler<'a> {
             remaining: 4096,
             uses_last_access: false,
             uses_namespace_filters: false,
+            heat_thresholds: Default::default(),
             now: Utc::now(),
         }
     }
@@ -1264,14 +1281,15 @@ impl<'a> ConditionCompiler<'a> {
                     path,
                 );
             }
-            if let Some(column) = heat::score_column(&condition.field) {
+            if let Some(score) = heat::ReadScore::from_field(&condition.field) {
                 let value = condition
                     .value
                     .as_i64()
                     .filter(|value| *value >= 0)
                     .ok_or_else(|| invalid(format!("{path}.value must be a non-negative heat score")))?;
+                self.heat_thresholds.record(score, value as u64);
                 return Ok(Condition {
-                    sql: format!("read_heat.{column} {} ?", condition.op.ordinal(path)?.sql()),
+                    sql: format!("read_heat.{} {} ?", score.column(), condition.op.ordinal(path)?.sql()),
                     params: vec![SqlParam::Num(value)],
                     uses_read_heat: true,
                     may_be_unknown: true,

@@ -1,16 +1,16 @@
 import { policyFilesystemLabel } from '@/services/resourceManagement';
 import { Card, Descriptions, Empty, Flex } from 'antd';
 import {
-  candidateOrders, comparisons, conditionFields, namespaceComparisons, quantityText, steps,
-  type ConditionGroup, type PolicySettings, type WizardValues,
+  candidateOrders, comparisons, conditionFieldLabel, namespaceComparisons, quantityText, ruleMatchModes, steps,
+  type ConditionContext, type ConditionGroup, type PolicySettings, type WizardValues,
 } from '@/domain/tieringPolicy';
 import { executionMode } from './ExecutionStatus';
 
-function conditions(group: ConditionGroup, empty: string) {
+function conditions(group: ConditionGroup, context: ConditionContext, empty: string) {
   if (!group.clauses.length) return empty;
   return group.clauses.map((clause) => {
     const op = clause.op === 'older_than' ? '超过' : clause.op === 'glob' ? namespaceComparisons.glob : comparisons[clause.op as keyof typeof comparisons];
-    return `${conditionFields[clause.field]} ${op} ${quantityText(clause)}`;
+    return clause.field ? `${conditionFieldLabel(clause.field, context)} ${op} ${quantityText(clause)}` : '未选择字段';
   }).join(group.join === 'all' ? ' AND ' : ' OR ');
 }
 
@@ -45,11 +45,12 @@ export function PolicyConfiguration({
       ['起始目录', values.scoped ? values.root : '未限定目录'],
       ['包含子目录', values.recursive === false ? '否' : '是'],
       ['排除子目录', values.scoped ? values.excludedSubtrees.join('、') || '无' : '—'],
-      ['纳入条件', conditions(values.include, '全部普通文件')],
-      ['排除条件', conditions(values.exclude, '无额外条件')],
+      ['纳入条件', conditions(values.include, 'filter', '全部普通文件')],
+      ['排除条件', conditions(values.exclude, 'filter', '无额外条件')],
     ],
-    values.rules.map(({ name, decision, condition }, i) => [
-      `${i + 1}. ${name}`, `${decision === 'execute' ? '池迁移' : '保留'} · ${conditions(condition, '匹配所有剩余候选')}`,
+    values.rules.map(({ name, decision, matchMode, condition }, i) => [
+      `${i + 1}. ${name}`, `${decision === 'execute' ? '池迁移' : '保留'} · ${matchMode === 'remaining'
+        ? ruleMatchModes.remaining : conditions(condition, 'rules', '待填写规则条件')}`,
     ]),
     [
       ['启动方式', values.trigger === 'manual' ? '仅手动触发' : values.trigger === 'pool_usage'
@@ -65,6 +66,7 @@ export function PolicyConfiguration({
       ['每轮最多安排迁移的文件数', values.maxOperations], ['每轮最多迁移尝试次数', values.maxSubmitAttempts],
       ['每轮安排迁移的文件总大小上限', quantityText(values.maxLogicalBytes)], ['评估完成后最多执行多久', quantityText(values.maxDuration)],
       ['每个文件的大小上限', quantityText(values.maxFileBytes)],
+      ...(values.minResidence.amount ? [['源池最短驻留时间', quantityText(values.minResidence)]] : []),
       ...(values.maxRate ? [['带宽上限', `${values.maxRate} MiB/s`]] : []),
       ...(values.minTargetFree ? [['目标池至少保留的空闲空间', `${values.minTargetFree}%`]] : []),
       ['优先处理哪些文件', candidateOrders[values.candidateOrder ?? 'fid']],
