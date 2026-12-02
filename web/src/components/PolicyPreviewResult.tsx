@@ -66,17 +66,6 @@ export default function PolicyPreviewResult({ preview }: { preview: PolicyPrevie
               ]} />
           </>
         )}
-        <Descriptions
-          style={{ marginTop: 20 }}
-          column={1}
-          size="small"
-          title="资源修订"
-          items={preview.resourceBindings.map(({ kind, name, revision }) => ({
-            key: `${kind}/${name}`,
-            label: kind,
-            children: <Typography.Text className="console-mono">{name} · 修订 {revision}</Typography.Text>,
-          }))}
-        />
       </Card>
     </section>
   );

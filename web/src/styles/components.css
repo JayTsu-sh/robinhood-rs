@@ -440,6 +440,49 @@
   border-left: 1px solid #f0f0f0;
 }
 
+.rbh-stat-inline-button {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 0 0 0 10px;
+  border: 0;
+  border-left: 1px solid #f0f0f0;
+  border-radius: 0;
+  background: transparent;
+  text-align: start;
+  font: inherit;
+  cursor: pointer;
+  --rbh-stat-accent: var(--rbh-color-primary);
+}
+
+.rbh-stat-inline-button > .ant-statistic {
+  display: flex;
+  flex-direction: column-reverse;
+  min-width: 0;
+}
+
+.rbh-stat-inline-accent-success {
+  --rbh-stat-accent: var(--rbh-color-success);
+}
+
+.rbh-stat-inline-accent-muted {
+  --rbh-stat-accent: var(--rbh-pill-muted-text);
+}
+
+.rbh-stat-inline-button:hover,
+.rbh-stat-inline-button.rbh-stat-inline-button-active {
+  border-left-color: var(--rbh-stat-accent);
+}
+
+.rbh-stat-inline-button.rbh-stat-inline-button-active {
+  box-shadow: inset 1px 0 0 var(--rbh-stat-accent);
+}
+
+.rbh-stat-inline-button:focus-visible {
+  outline: 2px solid var(--rbh-color-primary);
+  outline-offset: 2px;
+}
+
 .rbh-stat-inline .ant-statistic-content {
   padding-bottom: 8px;
   color: var(--rbh-color-primary);

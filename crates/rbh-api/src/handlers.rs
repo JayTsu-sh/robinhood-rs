@@ -1567,52 +1567,17 @@ pub(crate) mod scoped_api_tests {
     }
 
     #[tokio::test]
-    async fn policy_action_contract_is_registered_and_read_only() {
+    async fn policy_action_contract_endpoints_are_removed() {
         let server = policy_test_server(state_without_database_connection());
-        let response = server.get("/api/action-contracts").await;
-        response.assert_status_ok();
-        let contracts = response.json::<Vec<serde_json::Value>>();
-        assert_eq!(contracts.len(), 4);
-        let migration = server.get("/api/action-contracts/lustre.pool_migrate").await;
-        migration.assert_status_ok();
-        let migration = migration.json::<serde_json::Value>();
-        assert_eq!(
-            migration["parametersSchema"]["required"],
-            serde_json::json!(["sourcePool", "targetPool", "maxFileBytes"])
-        );
-        assert_eq!(migration["revision"], 2);
-        assert_eq!(
-            migration["parametersSchema"]["properties"]["minResidence"]["type"],
-            "string"
-        );
-        let previous_migration = server
-            .get("/api/action-contracts/lustre.pool_migrate/revisions/1")
-            .await;
-        previous_migration.assert_status_ok();
-        assert!(
-            previous_migration.json::<serde_json::Value>()["parametersSchema"]["properties"]
-                .get("minResidence")
-                .is_none()
-        );
-        assert_eq!(
-            migration["definition"]["spec"]["completionGuarantees"][0]["evidence"],
-            "verified_lustre_layout"
-        );
-        let url = "/api/action-contracts/lustre.hsm.archive";
-        let entry = server.get(url).await;
-        entry.assert_status_ok();
-        assert_eq!(entry.json::<serde_json::Value>(), contracts[0]);
-        assert_eq!(contracts[0]["definition"]["spec"]["effect"]["category"], "data_copy");
-        let historical = server.get(&format!("{url}/revisions/1")).await;
-        historical.assert_status_ok();
-        assert_eq!(historical.json::<serde_json::Value>()["revision"], 1);
-        assert_eq!(contracts[0]["revision"], 2);
+        server.get("/api/action-contracts").await.assert_status_not_found();
         server
-            .put(url)
-            .json(&contracts[0])
+            .get("/api/action-contracts/lustre.pool_migrate")
             .await
-            .assert_status(StatusCode::METHOD_NOT_ALLOWED);
-        server.delete(url).await.assert_status(StatusCode::METHOD_NOT_ALLOWED);
+            .assert_status_not_found();
+        server
+            .get("/api/action-contracts/lustre.pool_migrate/revisions/1")
+            .await
+            .assert_status_not_found();
     }
 
     #[tokio::test]
@@ -1926,17 +1891,7 @@ pub(crate) mod scoped_api_tests {
         linked_preview.assert_status_ok();
         let linked_preview = linked_preview.json::<Value>();
         assert_eq!(linked_preview["candidateCount"], 1);
-        let bindings = linked_preview["resourceBindings"].as_array().unwrap();
-        assert_eq!(bindings.len(), 3);
-        assert!(bindings.contains(&json!({"kind": "Selector", "name": name, "revision": 2})));
-        assert!(bindings.contains(&json!({"kind": "Selector", "name": alias, "revision": 1})));
-        let contract = bindings
-            .iter()
-            .find(|binding| binding["kind"] == "ActionContract")
-            .unwrap();
-        assert_eq!(contract["name"], "lustre.hsm.archive");
-        assert_eq!(contract["revision"], 2);
-        assert_eq!(contract["serverDefinition"]["metadata"]["name"], "lustre.hsm.archive");
+        assert!(linked_preview.get("resourceBindings").is_none());
 
         let changed = resource_document(
             "Selector",
@@ -1958,10 +1913,12 @@ pub(crate) mod scoped_api_tests {
         let linked_revision = linked_preview["revision"].as_u64().unwrap();
         let old = server.get(&format!("{policy_url}/revisions/{linked_revision}")).await;
         old.assert_status_ok();
-        assert_eq!(
-            old.json::<Value>()["resourceBindings"],
-            linked_preview["resourceBindings"]
-        );
+        let old = old.json::<Value>();
+        assert!(old.get("resourceBindings").is_none());
+        let selector_bindings = old["selectorBindings"].as_array().unwrap();
+        assert_eq!(selector_bindings.len(), 2);
+        assert!(selector_bindings.contains(&json!({"kind": "Selector", "name": name, "revision": 2})));
+        assert!(selector_bindings.contains(&json!({"kind": "Selector", "name": alias, "revision": 1})));
 
         server
             .delete(&format!("{selector_url}%20"))

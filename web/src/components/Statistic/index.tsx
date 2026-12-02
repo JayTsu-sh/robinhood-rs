@@ -1,6 +1,6 @@
 import { CheckCircleFilled, CloseCircleFilled, ExclamationCircleFilled, LoadingOutlined } from '@ant-design/icons';
 import { Card, Col, Row, Space, Statistic } from 'antd';
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { EMPTY_TEXT } from '../utils/symbols';
 import '../../styles/components.css';
 
@@ -9,6 +9,8 @@ export type StatisticStatus = 'healthy' | 'warning' | 'error' | 'normal' | 'impo
 /** 列表页统计项的图标语义：成功 / 失败 / 警告与进行中 / 信息加载（对齐 LISA 任务列表）。 */
 export type StatisticIconKind = 'success' | 'error' | 'warning' | 'loading';
 
+export type StatisticAccent = 'success' | 'muted';
+
 export type StatisticItem = {
   key: string;
   title: ReactNode;
@@ -16,6 +18,9 @@ export type StatisticItem = {
   /** 数值语义色，对应 LISA Statistic/index.less 里的状态类 */
   status?: StatisticStatus;
   icon?: ReactNode;
+  accent?: StatisticAccent;
+  active?: boolean;
+  ariaLabel?: string;
   onClick?: () => void;
 };
 
@@ -80,20 +85,41 @@ export default function StatisticCards({ items, lg, className }: StatisticCardsP
 }
 
 /**
- * LISA 任务列表的内联统计条：单行 flex、无卡片外壳、无 hover；
+ * LISA 任务列表的内联统计条：单行 grid、无卡片外壳；
  * 数字 20px 主色在上、标签 14px 在下，每项左侧 1px 竖线，整块底部一条分隔线。
+ * 传入 onClick 的项渲染为可点击筛选按钮（支持 hover/active/focus-visible 反馈）。
  * 规则全部收敛在 `.rbh-stat-inline` 作用域内，不影响详情页/预览页的 antd Statistic。
  */
 export function StatisticInline({ items, className }: StatisticInlineProps) {
+  const idPrefix = useId();
   return (
     <div className={className ? `rbh-stat-inline ${className}` : 'rbh-stat-inline'}>
-      {items.map(({ key, title, value, icon }) => (
-        <Statistic
-          key={key}
-          title={icon ? <span className="rbh-stat-inline-label">{icon}{title}</span> : title}
-          value={value ?? EMPTY_TEXT}
-        />
-      ))}
+      {items.map(({ key, title, value, icon, accent, active, ariaLabel, onClick }) => {
+        const titleNode = icon ? <span className="rbh-stat-inline-label">{icon}{title}</span> : title;
+        if (!onClick) {
+          return <Statistic key={key} title={titleNode} value={value ?? EMPTY_TEXT} />;
+        }
+        const valueId = `${idPrefix}-${key}`;
+        const accentClass = accent ? ` rbh-stat-inline-accent-${accent}` : '';
+        const activeClass = active ? ' rbh-stat-inline-button-active' : '';
+        return (
+          <button
+            key={key}
+            type="button"
+            className={`rbh-stat-inline-button${accentClass}${activeClass}`}
+            aria-pressed={Boolean(active)}
+            aria-label={ariaLabel}
+            aria-describedby={valueId}
+            onClick={onClick}
+          >
+            <Statistic
+              title={titleNode}
+              value={value ?? EMPTY_TEXT}
+              valueRender={(node) => <span id={valueId}>{node}</span>}
+            />
+          </button>
+        );
+      })}
     </div>
   );
 }

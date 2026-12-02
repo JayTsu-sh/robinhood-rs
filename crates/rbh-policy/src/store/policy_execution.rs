@@ -458,10 +458,7 @@ impl PolicyStore {
             }
         }
         let preview = if run.candidate_count.is_none() {
-            match self
-                .preview_compiled(entries, &policy, row.revision, bindings.clone(), None)
-                .await
-            {
+            match self.preview_compiled(entries, &policy, row.revision, None).await {
                 Ok(preview) => Some(preview),
                 Err(PolicyError::InvalidPolicy(reason)) => {
                     return self.finish_run(&run, "deferred", Some(&reason), None).await;
