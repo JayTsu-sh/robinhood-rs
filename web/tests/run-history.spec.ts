@@ -571,10 +571,6 @@ test('the built console reads a recorded run and file evidence from the daemon',
   const current = drawerTitle(page, `${record.policyName}-current`);
   await expect(current).toBeVisible();
   await expect(current.getByRole('link', { name: `#${record.idExact}`, exact: true })).toBeVisible();
-  await current.getByRole('button', { name: '查看执行历史' }).click();
-  await expect(current.getByRole('link', { name: '在执行记录中查看' }))
-    .toHaveAttribute('href', `#/runs?policyId=${record.policyIdExact}`);
-  await expect(current.getByRole('link', { name: `#${record.idExact}`, exact: true })).toBeVisible();
 });
 
 test('closing a run opened from the second page keeps the cursor stack', async ({ page }) => {

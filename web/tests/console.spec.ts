@@ -831,12 +831,11 @@ test('hosts the add action in the table toolbar and keeps statistics compact at 
   await expect(panel.locator('.ant-pro-table-list-toolbar-container')).toHaveCSS('padding-bottom', '16px');
 });
 
-test('policy overview statistics and run history coalesce repeated SSE notifications without starving delayed requests', async ({ page }) => {
+test('policy overview statistics coalesce repeated SSE notifications without starving delayed requests', async ({ page }) => {
   const sendPolicyEvent = await controlPolicyEvents(page);
   let totalRuns = 1;
   let latestRunId = 101;
   let summaryRequests = 0;
-  let historyRequests = 0;
   const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
   const definition = {
@@ -882,21 +881,6 @@ test('policy overview statistics and run history coalesce repeated SSE notificat
       },
     });
   });
-  await page.route(/\/api\/runs(?:\?|$)/, async (route) => {
-    historyRequests += 1;
-    await delay(250);
-    return route.fulfill({
-      json: {
-        items: [{
-          idExact: String(latestRunId), policyIdExact: '42', revisionExact: '1', policyName: 'sse-coalesce',
-          state: 'previewed', reason: null, candidateCount: 0, estimatedBytesExact: '0', triggerSource: 'scheduled',
-          createdAt: '2026-12-01T08:00:00Z', startedAt: '2026-12-01T08:00:00Z', finishedAt: '2026-12-01T08:00:01Z',
-          activationMode: 'preview', policyMode: 'continuous',
-        }],
-        nextCursor: null,
-      },
-    });
-  });
 
   await page.goto('/console/#/policies/42');
   await expect(page.getByRole('heading', { name: 'sse-coalesce', exact: true })).toBeVisible();
@@ -913,21 +897,9 @@ test('policy overview statistics and run history coalesce repeated SSE notificat
   await expect(drawerTitle(page, 'sse-coalesce').locator('.ant-statistic-content-value').first())
     .toHaveText('5', { timeout: 5_000 });
   expect(summaryRequests).toBeLessThanOrEqual(4);
-
-  await page.getByRole('tab', { name: '执行历史' }).click();
-  await expect(page.getByRole('link', { name: '#105' })).toBeVisible({ timeout: 5_000 });
-  for (let i = 6; i <= 8; i += 1) {
-    totalRuns = i;
-    latestRunId = 100 + i;
-    await sendPolicyEvent('run', '42');
-    await delay(80);
-  }
-  await expect(page.getByRole('link', { name: '#108' })).toBeVisible({ timeout: 5_000 });
-  expect(historyRequests).toBeLessThanOrEqual(4);
 });
 
-test('policy execution history disables pagination during delayed page loads and prevents duplicate cursors on consecutive Next clicks', async ({ page }) => {
-  const sendPolicyEvent = await controlPolicyEvents(page);
+test('run history disables pagination during delayed page loads and prevents duplicate cursors on consecutive Next clicks', async ({ page }) => {
   const requestedCursors: (string | null)[] = [];
   let releasePage2: (() => void) | undefined;
   const page2Gate = new Promise<void>((resolve) => {
@@ -996,8 +968,7 @@ test('policy execution history disables pagination during delayed page loads and
   });
 
   try {
-    await page.goto('/console/#/policies/42');
-    await page.getByRole('tab', { name: '执行历史' }).click();
+    await page.goto('/console/#/runs?policyId=42');
     await expect(page.getByRole('link', { name: '#301' })).toBeVisible();
     await expect(page.getByText('第 1 页')).toBeVisible();
 
@@ -1023,10 +994,6 @@ test('policy execution history disables pagination during delayed page loads and
     await expect(page.getByText('第 3 页')).toBeVisible();
     await expect(nextButton).toBeDisabled();
     expect(requestedCursors).toEqual([null, '301', '201']);
-
-    await sendPolicyEvent('run', '42');
-    await expect(page.getByRole('link', { name: '#101' })).toBeVisible();
-    await expect(page.getByText('第 3 页')).toBeVisible();
   } finally {
     releasePage2?.();
   }

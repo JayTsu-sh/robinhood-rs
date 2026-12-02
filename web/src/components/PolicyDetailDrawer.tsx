@@ -6,9 +6,8 @@ import { executionTime, LatestRunLink, logicalBytes } from '@/components/Executi
 import InventoryStatistics from '@/components/InventoryStatistics';
 import { PolicyBindings, PolicyConfiguration } from '@/components/PolicyConfiguration';
 import RightDrawerDetail from '@/components/RightDrawerDetail';
-import RunHistoryTable from '@/components/RunHistoryTable';
 import { policyPoolPair, readEditablePolicy } from '@/domain/tieringPolicy';
-import { executionFilters, getRunStatistics, runHistoryPath } from '@/services/executions';
+import { getRunStatistics } from '@/services/executions';
 import { getPolicy, policyDetailsPath, policyEditPath, type PolicyRevision } from '@/services/policies';
 import { policyFilesystemLabel } from '@/services/resourceManagement';
 import { filesystemDetailsPath } from '@/services/tiering';
@@ -35,9 +34,9 @@ function PolicyRunStatistics({ id, refreshKey }: { id: string; refreshKey: numbe
  * `PolicyConfiguration omitBasics layout="grid"` 展示，基本信息里不再重复，
  * 保证每个字段只出现一次。
  */
-function Overview({ row, filesystemName, historical, actions, refreshKey, onOpenHistory }: {
+function Overview({ row, filesystemName, historical, actions, refreshKey }: {
   row: PolicyRevision; filesystemName: string; historical: boolean; actions?: ReactNode;
-  refreshKey: number; onOpenHistory: () => void;
+  refreshKey: number;
 }) {
   const { metadata, spec } = row.definition;
   const pair = policyPoolPair(row.definition);
@@ -46,13 +45,7 @@ function Overview({ row, filesystemName, historical, actions, refreshKey, onOpen
     <Flex vertical gap={16}>
       {actions}
       {!historical && <PolicyRunStatistics id={row.idExact} refreshKey={refreshKey} />}
-      <Card
-        className="rbh-card"
-        title="策略信息"
-        extra={!historical ? (
-          <Button type="link" size="small" style={{ padding: 0 }} onClick={onOpenHistory}>查看执行历史</Button>
-        ) : undefined}
-      >
+      <Card className="rbh-card" title="策略信息">
         <Descriptions column={{ xs: 1, md: 2 }} items={[
           { key: 'name', label: '策略名称', children: metadata.name },
           { key: 'id', label: '策略 ID', children: row.idExact },
@@ -91,17 +84,18 @@ type Props = {
 };
 
 /**
- * 策略详情抽屉：列表页之上的 1000 详情，2 个页签与 `?tab=` 同步。
+ * 策略详情抽屉：列表页之上的 1000 详情，单「策略概览」页签。
  *
  * 当前修订随 SSE 静默刷新（策略/运行变更都会通知到本抽屉）；历史修订是快照，不订阅事件。
  * 关闭由调用方负责路由回列表，所以这里不自行 navigate。
+ * 执行历史不再在抽屉内单设页签，统一从列表行「执行记录」进入 /runs 页面查看。
  */
 export default function PolicyDetailDrawer({ id, revision, filesystemNames, onClose }: Props) {
   const historical = revision !== undefined;
   const load = useCallback((signal: AbortSignal) => getPolicy(id, signal, revision, true), [id, revision]);
   const { state, refresh } = useInventory(load, load, { keepPrevious: true, queueRefresh: true });
   const [refreshKey, setRefreshKey] = useState(0);
-  // SSE 刷新：详情与运行统计一起重读；refreshKey 同时驱动执行历史页签的列表。
+  // SSE 刷新：详情与运行统计一起重读。
   const refreshAll = useCallback(() => {
     refresh();
     setRefreshKey((value) => value + 1);
@@ -109,13 +103,7 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, onCl
   usePolicyEvents(refreshAll, id, !historical);
   const row = state.status === 'ready' ? state.data : undefined;
   const filesystemName = row ? policyFilesystemLabel(filesystemNames, row.definition.spec.target.filesystem) : '';
-  const [params, setParams] = useSearchParams();
-  const selectedTab = params.get('tab');
-  const tab = selectedTab === 'history' ? 'history' : 'overview';
-
-  function openTab(value: string) {
-    setParams(executionFilters(params, { tab: value === 'overview' ? undefined : value }));
-  }
+  const [params] = useSearchParams();
 
   const decoded = row ? readEditablePolicy(row.definition) : null;
   const previous = row ? BigInt(row.revisionExact) - 1n : 0n;
@@ -160,20 +148,12 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, onCl
       )}
       subTitle={row ? `策略 #${row.idExact} · 修订 ${row.revisionExact}` : `策略 #${id}`}
       onClose={onClose}
-      activeKey={tab}
-      onTabChange={openTab}
-      destroyInactiveTabs
+      activeKey="overview"
+      onTabChange={() => {}}
       tabs={[
         { key: 'overview', label: '策略概览', children: row
           ? <div className="rbh-details"><Overview row={row} filesystemName={filesystemName} historical={historical}
-            actions={actions} refreshKey={refreshKey} onOpenHistory={() => openTab('history')} /></div> : fallback },
-        { key: 'history', label: '执行历史', children: row
-          ? <div className="rbh-details"><Flex vertical gap={16}>
-            <Flex gap={12} align="center" wrap>
-              <Link to={runHistoryPath(row.idExact)}>在执行记录中查看</Link>
-            </Flex>
-            <RunHistoryTable policyId={row.idExact} refreshKey={refreshKey} />
-          </Flex></div> : fallback },
+            actions={actions} refreshKey={refreshKey} /></div> : fallback },
       ]}
     />
   );
