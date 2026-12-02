@@ -10,10 +10,6 @@ use crate::PolicyError;
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum ResourceKind {
     Selector,
-    /// Legacy persisted resource kinds (e.g. removed `ActionContract`) retained
-    /// only so historical `policy_revisions.resource_bindings` rows deserialize cleanly.
-    #[serde(other)]
-    Legacy,
 }
 
 impl ResourceKind {
@@ -22,7 +18,6 @@ impl ResourceKind {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Selector => "Selector",
-            Self::Legacy => "Legacy",
         }
     }
 
@@ -33,7 +28,6 @@ impl ResourceKind {
     fn schema(self) -> &'static str {
         match self {
             Self::Selector => include_str!("schemas/selector.schema.json"),
-            Self::Legacy => unreachable!("legacy resource kinds are not writable"),
         }
     }
 
@@ -79,42 +73,4 @@ pub struct ResourceBinding {
     pub kind: ResourceKind,
     pub name: String,
     pub revision: u64,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn legacy_action_contract_bindings_deserialize_without_error() {
-        let legacy = serde_json::json!([
-            {
-                "kind": "ActionContract",
-                "name": "lustre.pool_migrate",
-                "revision": 2,
-                "serverDefinition": { "kind": "ActionContract", "metadata": { "name": "lustre.pool_migrate" } }
-            },
-            {
-                "kind": "Selector",
-                "name": "cold-files",
-                "revision": 3
-            }
-        ]);
-        let bindings: Vec<ResourceBinding> = serde_json::from_value(legacy).unwrap();
-        assert_eq!(
-            bindings,
-            vec![
-                ResourceBinding {
-                    kind: ResourceKind::Legacy,
-                    name: "lustre.pool_migrate".into(),
-                    revision: 2,
-                },
-                ResourceBinding {
-                    kind: ResourceKind::Selector,
-                    name: "cold-files".into(),
-                    revision: 3,
-                },
-            ]
-        );
-    }
 }

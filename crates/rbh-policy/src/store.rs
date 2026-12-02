@@ -14,7 +14,7 @@ use crate::PolicyError;
 use crate::policy::{
     self, CompiledPolicy, PreviewResult,
     heat::{HeatProfile, ReadHeatConfig},
-    resources::{ResourceBinding, ResourceKind},
+    resources::ResourceBinding,
 };
 use rbh_entry_store::{EntryStore, FileSystemConfig, FileSystemId};
 
@@ -62,6 +62,10 @@ pub struct PolicyStore {
     updates: tokio::sync::broadcast::Sender<PolicyUpdate>,
 }
 
+fn empty_bindings(bindings: &Option<Json<Vec<ResourceBinding>>>) -> bool {
+    bindings.as_ref().is_none_or(|list| list.0.is_empty())
+}
+
 #[derive(Debug, serde::Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct PolicyRevision {
@@ -70,7 +74,7 @@ pub struct PolicyRevision {
     pub id_exact: String,
     pub revision_exact: String,
     pub definition: Json<serde_json::Value>,
-    #[serde(skip_serializing)]
+    #[serde(rename = "selectorBindings", skip_serializing_if = "empty_bindings")]
     pub resource_bindings: Option<Json<Vec<ResourceBinding>>>,
     #[sqlx(skip)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -435,15 +439,7 @@ impl PolicyStore {
         record_policy_revision(
             &mut tx,
             id,
-            row.resource_bindings
-                .map(|bindings| {
-                    bindings
-                        .0
-                        .into_iter()
-                        .filter(|binding| binding.kind == ResourceKind::Selector)
-                        .collect()
-                })
-                .unwrap_or_default(),
+            row.resource_bindings.map(|bindings| bindings.0).unwrap_or_default(),
         )
         .await?;
         tx.commit().await?;
@@ -613,5 +609,45 @@ fn policy_write_error(error: sqlx::Error, name: &str) -> PolicyError {
     match &error {
         sqlx::Error::Database(db) if db.is_unique_violation() => PolicyError::NameConflict(name.to_string()),
         _ => PolicyError::Db(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::policy::resources::ResourceKind;
+
+    fn sample_revision(bindings: Option<Vec<ResourceBinding>>) -> PolicyRevision {
+        PolicyRevision {
+            id: 1,
+            revision: 1,
+            id_exact: "1".into(),
+            revision_exact: "1".into(),
+            definition: Json(serde_json::json!({})),
+            resource_bindings: bindings.map(Json),
+            latest_run: None,
+            next_run: None,
+        }
+    }
+
+    #[test]
+    fn policy_revision_serializes_selector_bindings_only_when_non_empty() {
+        for bindings in [None, Some(Vec::new())] {
+            let serialized = serde_json::to_value(sample_revision(bindings)).unwrap();
+            assert!(serialized.get("resourceBindings").is_none());
+            assert!(serialized.get("selectorBindings").is_none());
+        }
+
+        let serialized = serde_json::to_value(sample_revision(Some(vec![ResourceBinding {
+            kind: ResourceKind::Selector,
+            name: "cold-files".into(),
+            revision: 2,
+        }])))
+        .unwrap();
+        assert!(serialized.get("resourceBindings").is_none());
+        assert_eq!(
+            serialized["selectorBindings"],
+            serde_json::json!([{ "kind": "Selector", "name": "cold-files", "revision": 2 }])
+        );
     }
 }

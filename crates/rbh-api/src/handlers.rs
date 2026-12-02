@@ -1913,7 +1913,12 @@ pub(crate) mod scoped_api_tests {
         let linked_revision = linked_preview["revision"].as_u64().unwrap();
         let old = server.get(&format!("{policy_url}/revisions/{linked_revision}")).await;
         old.assert_status_ok();
-        assert!(old.json::<Value>().get("resourceBindings").is_none());
+        let old = old.json::<Value>();
+        assert!(old.get("resourceBindings").is_none());
+        let selector_bindings = old["selectorBindings"].as_array().unwrap();
+        assert_eq!(selector_bindings.len(), 2);
+        assert!(selector_bindings.contains(&json!({"kind": "Selector", "name": name, "revision": 2})));
+        assert!(selector_bindings.contains(&json!({"kind": "Selector", "name": alias, "revision": 1})));
 
         server
             .delete(&format!("{selector_url}%20"))

@@ -442,11 +442,13 @@ document with `POST` on the collection and use `GET`, `PUT`, or `DELETE` at
 `/api/selectors/{name}`).
 
 Use `selectorRef` inside a supported condition to reference a saved `Selector`.
-Each policy revision internally pins its resolved `Selector` revisions,
-including transitive selectors. Submit a new policy revision to adopt changes
-to named selectors. Read pinned selector definitions at
-`GET /api/selectors/{name}/revisions/{revision}`. References from enabled
-policies and from other selectors block selector deletion.
+Each policy revision pins its resolved `Selector` revisions, including
+transitive selectors, and exposes them in `selectorBindings` on policy revision
+responses when non-empty. Submit a new policy revision to adopt changes to named
+selectors. Read pinned selector definitions at
+`GET /api/selectors/{name}/revisions/{revision}` or inspect pinned references at
+`GET /api/policies/{id}/revisions/{revision}`. References from enabled policies
+and from other selectors block selector deletion.
 
 ### Lustre pool migration
 
