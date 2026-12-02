@@ -27,11 +27,11 @@ export function DirectoryScopeResults({ scope }: { scope: DirectoryScopeSummary 
   return (
     <Row gutter={[24, 12]}>
       <Col xs={24} lg={12}>
-        <Descriptions column={1} size="small" title="范围排除（FID）"
+        <Descriptions column={1} size="small" title="已确认不符合目录范围（文件数）"
           items={excluded.length ? excluded : [{ key: 'none', label: '合计', children: 0 }]} />
       </Col>
       <Col xs={24} lg={12}>
-        <Descriptions column={1} size="small" title="范围暂缓（FID）"
+        <Descriptions column={1} size="small" title="暂无法确认是否符合目录范围（文件数）"
           items={deferred.length ? deferred : [{ key: 'none', label: '合计', children: 0 }]} />
       </Col>
     </Row>

@@ -50,8 +50,8 @@ export type Field = keyof typeof conditionFields;
 export type FieldPath = (string | number)[];
 export interface Quantity { amount: string; unit: string }
 // Form.List moves these indices with their rows. Newly added rows have no saved counterpart.
-export interface Clause extends Quantity { field: Field; op: string; originalIndex?: number }
-export interface ConditionGroup { join: Join; clauses: Clause[] }
+export interface Clause extends Quantity { field: Field; op: string; originalIndex?: number; sizeWasNumeric?: boolean }
+export interface ConditionGroup { join: Join; clauses: Clause[]; originalForm?: 'standalone' | 'exclusion-list' }
 export interface Rule { name: string; decision: 'execute' | 'skip'; condition: ConditionGroup; originalIndex?: number }
 
 export interface WizardValues {
@@ -98,7 +98,7 @@ export interface PolicySettings {
 }
 
 export interface DirectoryScope { root: string; excludedSubtrees: string[]; recursive?: boolean }
-type Condition = true | { all: ClauseExpression[] } | { any: ClauseExpression[] };
+type Condition = true | ClauseExpression | { all: ClauseExpression[] } | { any: ClauseExpression[] };
 interface ClauseExpression { field: Field; op: string; value: string | number }
 export interface PolicyAction {
   type?: string;
@@ -164,13 +164,31 @@ export function quantityText({ amount, unit }: Quantity) {
   return `${amount}${unit}`;
 }
 
-function conditionExpression({ join, clauses }: ConditionGroup): Condition {
-  const expressions = clauses.map(({ field, op, amount, unit }): ClauseExpression => ({
-    field, op, value: isNamespaceField(field) ? amount : isIdentityField(field) ? Number(amount) :
-      field === 'object.size' && amount === '0' ? 0 : quantityText({ amount, unit }),
+function conditionValue({ field, amount, unit, sizeWasNumeric }: Clause): ClauseExpression['value'] {
+  if (isNamespaceField(field)) return amount;
+  if (isIdentityField(field)) return Number(amount);
+  if (field === 'object.size') {
+    if (amount === '0') return 0;
+    const bytes = Number(amount);
+    if (sizeWasNumeric && unit === 'B' && Number.isSafeInteger(bytes)) return bytes;
+  }
+  return quantityText({ amount, unit });
+}
+
+function conditionExpression({ join, clauses, originalForm }: ConditionGroup): Condition {
+  const expressions = clauses.map((clause): ClauseExpression => ({
+    field: clause.field, op: clause.op, value: conditionValue(clause),
   }));
   if (!expressions.length) return true;
+  if (originalForm === 'standalone' && join === 'all' && expressions.length === 1) return expressions[0];
   return join === 'all' ? { all: expressions } : { any: expressions };
+}
+
+function exclusionExpressions(group: ConditionGroup): Condition[] {
+  const expression = conditionExpression(group);
+  if (expression === true) return [];
+  if (group.originalForm === 'exclusion-list' && 'any' in expression) return expression.any;
+  return [expression];
 }
 
 export function policyDocument(values: WizardValues, settings: PolicySettings) {
@@ -205,7 +223,7 @@ export function policyDocument(values: WizardValues, settings: PolicySettings) {
           ...(values.retries && { retries: Number(values.retries) }),
           ...(values.maxConcurrency && { maxConcurrency: Number(values.maxConcurrency) }),
         } } },
-        exclude: values.exclude.clauses.length ? [conditionExpression(values.exclude)] : [],
+        exclude: exclusionExpressions(values.exclude),
         entries: values.rules.map(({ name: label, decision, condition }, index) => ({
           name: label.trim(), priority: values.rules.length - index, match: conditionExpression(condition), decision,
         })),
@@ -240,7 +258,11 @@ function readQuantity(value: string | number, units: Record<string, string>): Qu
 
 function readGroup(expression: unknown): ConditionGroup {
   if (expression === true) return emptyGroup();
-  const group = expression as { all?: ClauseExpression[]; any?: ClauseExpression[] };
+  if (!expression || typeof expression !== 'object') throw new Error('Unsupported policy condition group');
+  const wasStandalone = Object.hasOwn(expression, 'field');
+  const group: Partial<Record<Join, ClauseExpression[]>> = wasStandalone
+    ? { all: [expression as ClauseExpression] }
+    : expression;
   const join = group.all ? 'all' : 'any';
   const clauses = group[join]?.map(({ field, op, value }, originalIndex) => {
     if (!Object.hasOwn(conditionFields, field)) throw new Error('Unsupported policy condition');
@@ -257,10 +279,13 @@ function readGroup(expression: unknown): ConditionGroup {
       }
       return { originalIndex, field, op, amount: String(value), unit: '' };
     }
+    if (field === 'object.size' && typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+      return { originalIndex, field, op, amount: String(value), unit: 'B', sizeWasNumeric: true };
+    }
     return { originalIndex, field, op, ...readQuantity(value, field === 'object.size' ? sizeUnits : durationUnits) };
   });
   if (!clauses?.length) throw new Error('Unsupported policy condition group');
-  return { join, clauses };
+  return { join, clauses, originalForm: wasStandalone ? 'standalone' : undefined };
 }
 
 function equalJson(left: unknown, right: unknown): boolean {
@@ -280,6 +305,7 @@ export function readEditablePolicy(document: PolicyDefinition) {
     const scope = spec.target.directoryScope;
     const budget = spec.execution.budget.run;
     const window = spec.execution.admissionWindow;
+    const exclusions = spec.rules.exclude ?? [];
     if (!params?.sourcePool || !params.targetPool || !params.maxFileBytes || !budget.maxDuration) return null;
     const { type: trigger, firstAt, interval, highPercent, lowPercent } = spec.trigger;
     if (trigger !== 'manual' && ((trigger !== 'periodic' && trigger !== 'pool_usage') || !interval)) return null;
@@ -290,7 +316,9 @@ export function readEditablePolicy(document: PolicyDefinition) {
       name: metadata.name, description: metadata.description ?? '', filesystem: spec.target.filesystem,
       sourcePool: params.sourcePool, targetPool: params.targetPool, scoped: !!scope,
       root: scope?.root ?? '/', excludedSubtrees: scope?.excludedSubtrees ?? [], recursive: scope?.recursive,
-      include: readGroup(spec.target.where), exclude: readGroup(spec.rules.exclude?.[0] ?? true),
+      include: readGroup(spec.target.where),
+      exclude: exclusions.length > 1 ? { ...readGroup({ any: exclusions }), originalForm: 'exclusion-list' }
+        : readGroup(exclusions[0] ?? true),
       rules: spec.rules.entries.map(({ name, decision, match }, originalIndex) => {
         if (!name || (decision !== 'skip' && decision !== 'execute')) throw new Error('Unsupported rule');
         return { originalIndex, name, decision, condition: readGroup(match) };

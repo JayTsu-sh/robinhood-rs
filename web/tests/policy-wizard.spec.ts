@@ -733,6 +733,67 @@ test('partial conflict refresh stays locked through an independent membership re
   await expect(page.getByLabel('起始目录')).toHaveValue('/saved-scope');
 });
 
+test('standalone conditions, flat exclusions, and numeric sizes retain their policy syntax when edited', async ({ page }) => {
+  await mockWizardResources(page);
+  await mockPolicyOverview(page);
+  const definition = {
+    apiVersion: 'hsm.storage.io/v1alpha3',
+    kind: 'Policy',
+    metadata: { name: 'standalone-conditions' },
+    spec: {
+      enabled: true,
+      target: {
+        filesystem: 'lab-a',
+        objectType: 'file',
+        directoryScope: { root: '/cases', excludedSubtrees: ['/cases/excluded'] },
+        where: { field: 'object.path', op: 'glob', value: '/cases/*' },
+      },
+      trigger: { type: 'manual' },
+      objective: { type: 'exhaust' },
+      rules: {
+        defaults: { action: { type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold', maxFileBytes: '16MiB' } } },
+        exclude: [{ field: 'object.uid', op: 'eq', value: 1000 }, { field: 'object.gid', op: 'eq', value: 2000 }],
+        entries: [
+          { name: '保留小文件', priority: 2, decision: 'skip', match: { all: [{ field: 'object.size', op: 'lt', value: 4_194_304 }] } },
+          { name: '大文件降温', priority: 1, decision: 'execute', match: { field: 'object.size', op: 'gte', value: 8_388_608 } },
+        ],
+      },
+      execution: {
+        activation: { mode: 'preview' },
+        budget: { run: { maxOperations: 8, maxSubmitAttempts: 8, maxObjectLogicalBytes: '64MiB', maxDuration: '2m' } },
+      },
+    },
+  };
+  const row = { id: 78, idExact: '78', revision: 1, revisionExact: '1', definition, resourceBindings: [] };
+  await page.route(/\/api\/policies\/78(?:\?|$)/, (route) => route.fulfill({ json: row }));
+  await page.route('**/api/runs/summary?*', (route) => route.fulfill({ json: runSummary }));
+
+  await page.goto('/console/#/policies/78');
+  await page.getByRole('link', { name: '编辑策略' }).click();
+  const next = () => page.getByRole('button', { name: '下一步' }).click();
+  const amounts = page.getByLabel('数值', { exact: true });
+  await next();
+  const pattern = page.getByLabel('路径或名称');
+  await expect(pattern).toHaveValue('/cases/*');
+  await pattern.fill('/cases/*.dat');
+  await expect(amounts.first()).toHaveValue('1000');
+  await amounts.first().fill('1001');
+  await next();
+  await expect(amounts.nth(1)).toHaveValue('8388608');
+  await amounts.nth(1).fill('9000000');
+  for (let step = 0; step < 3; step += 1) await next();
+
+  const saving = page.waitForRequest((request) => request.method() === 'PUT' && new URL(request.url()).pathname === '/api/policies/78');
+  await page.getByRole('button', { name: '保存策略' }).click();
+  const request = await saving;
+  const expected = structuredClone(definition);
+  expected.spec.target.where.value = '/cases/*.dat';
+  expected.spec.rules.exclude[0].value = 1001;
+  expected.spec.rules.entries[1].match.value = 9_000_000;
+  expect(request.postDataJSON()).toEqual(expected);
+  await expect(page).toHaveURL(/#\/policies\/78$/);
+});
+
 test('legacy time comparisons follow their original rules and conditions across edits and reordering', async ({ page }) => {
   const notify = await controlResourceEvents(page);
   await mockWizardResources(page);
