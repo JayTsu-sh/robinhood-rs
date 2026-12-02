@@ -333,10 +333,11 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await expect(policyActions.getByText('查看历史修订', { exact: true })).toBeVisible();
   const revisionSelect = policyActions.getByRole('combobox');
   await revisionSelect.click();
-  const revisionDropdown = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
-  await expect(revisionDropdown.getByRole('option', { name: '修订 8', exact: true })).toBeVisible();
-  await expect(revisionDropdown.getByRole('option', { name: '修订 1', exact: true })).toBeVisible();
-  await expect(revisionDropdown.getByRole('option', { name: '修订 9', exact: true })).toHaveCount(0);
+  // 下拉选项可见文本在弹出层的 .ant-select-item 里；role=option 只存在于隐藏的 a11y 列表，不能用它断言可见。
+  const revisionDropdown = page.locator('.ant-select-dropdown:visible');
+  await expect(revisionDropdown.getByText('修订 8', { exact: true })).toBeVisible();
+  await expect(revisionDropdown.getByText('修订 1', { exact: true })).toBeVisible();
+  await expect(revisionDropdown.getByText('修订 9', { exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(policyDetail.getByRole('button', { name: '导出策略 JSON' })).toHaveCount(0);
   await expect(policyDetail.getByText('策略原文', { exact: true })).toHaveCount(0);
