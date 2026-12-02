@@ -7,6 +7,7 @@ const SCHEMA_VERSION: u32 = 1;
 const REQUIRED_TABLES: &[&str] = &[
     "changelog_cursor",
     "classifiers",
+    "console_lustre_mount_attempts",
     "console_lustre_resource_ids",
     "console_lustre_resources",
     "entries",

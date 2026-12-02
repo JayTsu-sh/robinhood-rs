@@ -114,7 +114,7 @@ export default function FilesystemRemoval({ resource, resources, onClose, onRemo
           { key: 'path', label: '挂载路径', children: <span className="console-mono" style={wrap}>{resource?.path}</span> },
         ]} />
         <div>
-          <Typography.Text>卸载当前挂载并解除注册，重启后仍保持移除状态。Lustre 数据、目录和历史记录将保留。</Typography.Text>
+          <Typography.Text>卸载并移除后，将删除文件系统登记、已索引的目录和文件记录以及资源快照。Lustre 上的文件和目录、策略执行历史将保留。</Typography.Text>
           {lastMember && <div>这是集群「{cluster.name}」的最后一个成员，集群也将移除。</div>}
         </div>
         {resource?.removePending && <Alert type="warning" showIcon message="上次卸载结果待确认，继续可重试移除。" />}

@@ -312,13 +312,10 @@ are retained only under `/api/compat/lustre/` as an explicit migration boundary.
 ### Database and policy configuration
 
 Initialize a new MariaDB database with [schema.sql](crates/rbh-entry-store/schema.sql).
-For an existing baseline version 1 database that lacks the ID reservation table, apply
-[the filesystem ID reservation upgrade](crates/rbh-entry-store/upgrades/console-filesystem-id-reservations.sql)
-before starting the daemon. The upgrade preserves existing rows and keeps the
-schema marker at version 1 so the previous daemon can still start.
-Compose imports it when its database volume is created. The daemon checks the
-schema version at startup. For an incompatible development database, create
-a separate empty database and point `RBH_DATABASE_URL` at it.
+This release supports fresh installations with an empty catalog. Compose imports the
+schema when it creates the database volume. The daemon verifies the schema at startup.
+Existing catalogs, including historical policy revisions containing ActionContract
+bindings, are outside this release's deployment scope.
 
 Submit policies through REST as `hsm.storage.io/v1alpha3` documents with
 `kind: Policy`, `metadata` and `spec`. Unsupported formats return HTTP 400.

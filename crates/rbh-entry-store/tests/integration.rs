@@ -109,11 +109,12 @@ async fn connection_requires_a_completed_current_schema() {
         EntryStore::connect(&url).await,
         Err(StoreError::SchemaTableMissing("retired_console_filesystem_ids"))
     ));
-    sqlx::raw_sql(include_str!("../upgrades/console-filesystem-id-reservations.sql"))
+    clear_schema(&pool).await;
+    sqlx::raw_sql(include_str!("../schema.sql"))
         .execute(&pool)
         .await
         .unwrap();
-    EntryStore::connect(&url).await.expect("upgraded schema");
+    EntryStore::connect(&url).await.expect("freshly initialized schema");
 
     sqlx::query("ALTER TABLE filesystems RENAME COLUMN registration_origin TO old_origin")
         .execute(&pool)
@@ -155,6 +156,7 @@ async fn clear_schema(pool: &Pool<MySql>) {
         "rbh_schema",
         "console_lustre_cluster_members",
         "console_lustre_clusters",
+        "console_lustre_mount_attempts",
         "console_lustre_resources",
         "console_lustre_resource_ids",
         "policy_operations",

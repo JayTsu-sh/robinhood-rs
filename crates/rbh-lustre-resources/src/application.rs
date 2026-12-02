@@ -8,11 +8,11 @@ use futures_util::{Stream, future::join_all, stream};
 use lustre_api::{LustreApiError, pools::PoolMount};
 use rbh_entry_store::{BackendKind, FileSystemConfig, FileSystemId};
 use sqlx::MySqlPool;
-use tokio::sync::{Mutex, Semaphore, broadcast, watch};
+use tokio::sync::{Mutex, broadcast, watch};
 
 use crate::{
     capacity::CapacityHistory,
-    collector::FilesystemProbe,
+    collector::{FilesystemProbe, MountLookup},
     observation::{ResourceSnapshot, ResourceView},
     repository::{Observation, SnapshotRepository},
 };
@@ -186,12 +186,16 @@ impl ResourceObservations {
     }
 
     /// Resolve the current mount of the configured path using its open directory.
-    #[tracing::instrument(skip(self), fields(filesystem = %id))]
+    #[tracing::instrument(skip(self, lookup), fields(filesystem = %id))]
     pub async fn current_mount(
-        &self, id: &FileSystemId, concurrency: Option<Arc<Semaphore>>, wait: Duration,
+        &self, id: &FileSystemId, lookup: MountLookup, deadline: tokio::time::Instant,
     ) -> Result<Option<PoolMount>, String> {
         let probe = self.probe(id).ok_or_else(|| "mount_info_unavailable".to_owned())?;
-        match probe.probe.open_mount(probe.config.clone(), concurrency, wait).await {
+        match probe
+            .probe
+            .open_mount(probe.config.clone(), Some(lookup), deadline)
+            .await
+        {
             Ok(Ok(mount)) => Ok(Some(mount)),
             Ok(Err(LustreApiError::NotALustreMount(_))) => Ok(None),
             Ok(Err(error)) => {

@@ -22,7 +22,7 @@ use futures_util::{StreamExt, stream};
 use rbh_entry_store::{
     BackendCapabilities, BackendKind, FileSystemConfig, FileSystemId, error::StoreError, store::EntryStore,
 };
-use rbh_lustre_resources::{ResourceObservations, ResourceView};
+use rbh_lustre_resources::{MountLookup, ResourceObservations, ResourceView};
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json as Stored;
 use tokio::{
@@ -37,6 +37,9 @@ use crate::{
     handlers::{ApiError, StartScanRequest, start_scan},
     state::{ScanRecord, ScanState},
 };
+
+mod pending_registration;
+mod remount;
 
 const MOUNT_WAIT: Duration = Duration::from_secs(30);
 const NID_DIAGNOSTIC_WAIT: Duration = Duration::from_secs(5);
@@ -124,6 +127,8 @@ struct Registration {
     source: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     requested_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_mount_source: Option<String>,
     options: Vec<String>,
     auto_mount: bool,
     desired_mounted: bool,
@@ -148,7 +153,6 @@ struct MountInstance {
 #[derive(Clone, Copy)]
 struct NewMountAttempt {
     mount_id: u64,
-    created_directory: bool,
 }
 
 impl Registration {
@@ -282,6 +286,7 @@ impl ResourceAdministration {
 
     #[tracing::instrument(skip(self))]
     pub async fn restore(&self) -> Result<(), ResourceAdministrationError> {
+        self.recover_mount_attempts(None).await?;
         let resources = self.records().await?;
         for mut registration in resources.into_iter().filter(|r| r.owner != Owner::Deployment) {
             let config = self
@@ -317,10 +322,11 @@ impl ResourceAdministration {
                 }
                 continue;
             }
+            let auto_mount = registration.auto_mount;
             if registration.owner == Owner::Daemon
-                && registration.auto_mount
+                && (registration.auto_mount || registration.pending_mount_source.is_some())
                 && registration.desired_mounted
-                && let Err(error) = self.mount_and_record(&mut registration).await
+                && let Err(error) = self.mount_and_record(&mut registration, auto_mount).await
             {
                 tracing::warn!(filesystem = %registration.id, ?error, "could not restore Lustre mount");
             }
@@ -412,8 +418,14 @@ impl ResourceAdministration {
             .collect())
     }
 
-    async fn mount_and_record(&self, resource: &mut Registration) -> Result<(), ApiError> {
-        let result = self.mount(resource).await.map(|_| ());
+    async fn mount_and_record(&self, resource: &mut Registration, mount_if_absent: bool) -> Result<(), ApiError> {
+        let result = match self.remount(resource, mount_if_absent).await {
+            Ok(false) => return Ok(()),
+            other => other.map(|_| ()),
+        };
+        if result.is_ok() {
+            resource.pending_mount_source = None;
+        }
         resource.last_mount_error = result.as_ref().err().map(|error| match error {
             ApiError::BadRequest(message) | ApiError::ServiceUnavailable(message) => message.clone(),
             _ => "无法挂载文件系统".into(),
@@ -473,19 +485,20 @@ impl ResourceAdministration {
             let expected = self.app.policy_store.console_mount_source(view.id());
             match (expected.as_deref(), entry.source.as_deref()) {
                 (Some(expected), Some(source)) if expected == source => {
-                    view.confirm_live_mount(source, entry.read_only, entry.id);
+                    view.confirm_mount_table_entry(source, entry.read_only, entry.id);
                 }
                 (Some(_), _) => view.mark_mount_abnormal("mount_source_mismatch"),
-                (None, Some(source)) => view.confirm_live_mount(source, entry.read_only, entry.id),
+                (None, Some(source)) => view.confirm_mount_table_entry(source, entry.read_only, entry.id),
                 (None, None) => view.mark_mount_abnormal("not_a_lustre_mount"),
             }
         }
 
+        let deadline = Instant::now() + INVENTORY_MOUNT_LOOKUP_WAIT;
         let live = futures_util::future::join_all(unverified.iter().map(|view| {
             self.observations.current_mount(
                 view.id(),
-                Some(self.inventory_mount_lookups.clone()),
-                INVENTORY_MOUNT_LOOKUP_WAIT,
+                MountLookup::Inventory(self.inventory_mount_lookups.clone()),
+                deadline,
             )
         }))
         .await;
@@ -646,11 +659,13 @@ impl ResourceAdministration {
     }
 
     // None means the mount was already present before the call.
-    async fn mount(&self, registration: &mut Registration) -> Result<Option<NewMountAttempt>, ApiError> {
+    async fn mount(
+        &self, registration: &mut Registration, prepared_source: &str, persist_retry: bool,
+    ) -> Result<Option<NewMountAttempt>, ApiError> {
         let path = self.mount_path(&registration.id, Some(registration.path.clone()))?;
-        let mounts = read_mounts()?;
-        if let Some(existing) = mounts.get(&path) {
-            return if existing.as_deref() == Some(&registration.source) {
+        let mounts = read_mount_instances()?;
+        if let Some(existing) = lifecycle_mount(&path, &mounts)? {
+            return if existing.source.as_deref() == Some(&registration.source) {
                 Ok(None)
             } else {
                 Err(bad("挂载路径已占用"))
@@ -659,8 +674,10 @@ impl ResourceAdministration {
         // Resolve DNS before creating the mount. Verification after mount then
         // uses the same numeric sources without a second DNS lookup.
         let deadline = Instant::now() + MOUNT_WAIT;
-        let requested_source = registration.requested_source.as_deref().unwrap_or(&registration.source);
-        let prepared_source = prepare_mount_source(requested_source).await?;
+        let requested_source = registration
+            .requested_source
+            .clone()
+            .unwrap_or_else(|| registration.source.clone());
         let created_directory = match std::fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.is_dir() && !metadata.is_symlink() => {
                 if std::fs::read_dir(&path).map_err(system_error)?.next().is_some() {
@@ -675,7 +692,7 @@ impl ResourceAdministration {
             }
             Err(error) => return Err(system_error(error)),
         };
-        if read_mount_instances()?.contains_key(&path) {
+        if lifecycle_mount(&path, &read_mount_instances()?)?.is_some() {
             return Err(bad("挂载路径已占用"));
         }
         let options = ["nosuid", "nodev"]
@@ -692,38 +709,46 @@ impl ResourceAdministration {
                 "-o",
                 &options,
                 "--",
-                &prepared_source,
+                prepared_source,
             ])
             .arg(&path);
+        if persist_retry {
+            registration.pending_mount_source = Some(prepared_source.to_owned());
+            self.save(registration).await?;
+        }
         let attempt = run_mount_diagnostic_command(
             command,
             "mount",
-            &prepared_source,
+            prepared_source,
             deadline.saturating_duration_since(Instant::now()),
         )
         .await;
         let observed = read_mount_instances();
-        let matching_mount = observed.as_ref().ok().and_then(|mounts| {
-            let mount = mounts.get(&path).filter(|mount| !mount.is_stacked())?;
-            let source = mount.source.as_deref()?;
-            verified_mount_source(&prepared_source, source).then_some((mount.id, source))
-        });
+        let matching_mount = observed
+            .as_ref()
+            .ok()
+            .and_then(|mounts| verified_new_mount(&path, prepared_source, mounts).ok().flatten());
         if let Err(failure) = attempt {
             discard_new_mount(&path, matching_mount, created_directory).await;
-            return Err(diagnose_mount_failure(&prepared_source, failure).await);
+            if persist_retry
+                && observed.as_ref().is_ok_and(|mounts| {
+                    matches!(failure, MountCommandFailure::Exit(_))
+                        && matches!(lifecycle_mount(&path, mounts), Ok(None))
+                })
+            {
+                registration.pending_mount_source = None;
+            }
+            return Err(diagnose_mount_failure(prepared_source, failure).await);
         }
 
         if let Some((mount_id, source)) = matching_mount {
             // Keep the verified kernel source for exact checks and retain the
             // original request for retries and startup restoration.
             if source != requested_source && registration.requested_source.is_none() {
-                registration.requested_source = Some(requested_source.to_owned());
+                registration.requested_source = Some(requested_source);
             }
             registration.source = source.to_owned();
-            Ok(Some(NewMountAttempt {
-                mount_id,
-                created_directory,
-            }))
+            Ok(Some(NewMountAttempt { mount_id }))
         } else {
             if let Ok(mounts) = &observed
                 && let Some(mount) = mounts.get(&path)
@@ -742,12 +767,7 @@ impl ResourceAdministration {
         let path = self.mount_path(&resource.id, Some(resource.path.clone()))?;
         let mut tx = self.app.entry_store.pool().begin().await.map_err(database_error)?;
         let scans = self.require_idle(&resource.id, false, &mut tx).await?;
-        let mounts = read_mounts()?;
-        let is_mounted = mounted(resource, &mounts);
-        if !is_mounted && mounts.contains_key(&path) {
-            return Err(bad("挂载点来源已变化"));
-        }
-        if is_mounted {
+        if let Some(original) = self.removal_mount(resource)? {
             let previous = resource.clone();
             if !resource.unmount_pending {
                 // Commit intent independently of the guard transaction so startup can finish it.
@@ -755,11 +775,14 @@ impl ResourceAdministration {
                 resource.unmount_pending = true;
                 self.save(resource).await?;
             }
-            let mut command = Command::new("/usr/bin/umount");
-            command.args(["--no-canonicalize", "--"]).arg(path);
-            if let Err(error) = execute(command).await
-                && mounted(resource, &read_mounts()?)
-            {
+            if self.removal_mount(resource)?.as_ref() != Some(&original) {
+                return Err(bad("待卸载的挂载已变化，请核对后重试"));
+            }
+            let result = unmount(&path).await;
+            if self.removal_mount(resource)?.is_some() {
+                let error = result
+                    .err()
+                    .unwrap_or_else(|| ApiError::ServiceUnavailable("无法确认卸载结果，请重试".into()));
                 // A definitive failure, such as a busy mount, leaves the previous intent in place.
                 // A timeout may still be completing in the kernel. Keep that intent recoverable.
                 if !previous.unmount_pending && matches!(error, ApiError::BadRequest(_)) {
@@ -781,7 +804,7 @@ impl ResourceAdministration {
 
     fn removal_mount(&self, resource: &Registration) -> Result<Option<MountInstance>, ApiError> {
         let mounts = read_mount_instances()?;
-        let Some(mount) = mounts.get(&resource.path) else {
+        let Some(mount) = lifecycle_mount(&resource.path, &mounts)? else {
             return Ok(None);
         };
         if mount.source.as_deref() != Some(&resource.source) {
@@ -828,9 +851,7 @@ impl ResourceAdministration {
         let _scans = self.require_idle(&resource.id, true, &mut tx).await?;
 
         if resource.owner == Owner::Daemon && self.removal_mount(resource)?.is_some() {
-            let mut command = Command::new("/usr/bin/umount");
-            command.args(["--no-canonicalize", "--"]).arg(&resource.path);
-            let result = execute(command).await;
+            let result = unmount(&resource.path).await;
             if self.removal_mount(resource)?.is_some() {
                 if !was_pending && matches!(result, Err(ApiError::BadRequest(_))) {
                     // The command exited with a failure and the original mount is still present.
@@ -1121,6 +1142,7 @@ async fn list(State(admin): State<ResourceAdministration>) -> Result<impl IntoRe
                 owner: Owner::Deployment,
                 source: String::new(),
                 requested_source: None,
+                pending_mount_source: None,
                 options: Vec::new(),
                 auto_mount: false,
                 desired_mounted: false,
@@ -1229,7 +1251,25 @@ async fn register(
     } else {
         Ok(false)
     };
+    let prepared = if mount_now {
+        Some(prepare_mount_source(&resource.source).await?)
+    } else {
+        None
+    };
     let change_guard = admin.changes.clone().lock_owned().await;
+    if admin
+        .recover_mount_attempts(Some((
+            &cluster_name,
+            &resource,
+            prepared.as_deref().unwrap_or(&resource.source),
+        )))
+        .await
+        .map_err(database_error)?
+    {
+        return Err(ApiError::ServiceUnavailable(
+            "上一次挂载尚待核对，请检查守护进程日志".into(),
+        ));
+    }
     let records = admin.records().await.map_err(database_error)?;
     let catalog = admin
         .app
@@ -1258,13 +1298,18 @@ async fn register(
                 .iter()
                 .any(|r| r.removed && r.id == *fs_id && r.source == resource.source && r.path == resource.path)
     };
+    let source = prepared.as_deref().unwrap_or(&resource.source);
+    admin.require_remount_source_available(&resource, source).await?;
     if records
         .iter()
-        .any(|r| !r.removed && (r.path == resource.path || r.source == resource.source))
+        .any(|r| !r.removed && (r.path == resource.path || r.claims_mount_source(source)))
         || catalog.iter().any(|r| {
             (r.mount_path == resource.path && !retired_external(&r.id))
                 || (admin.observations.contains(&r.id)
-                    && mounts.get(&r.mount_path).and_then(Option::as_deref) == Some(resource.source.as_str()))
+                    && mounts
+                        .get(&r.mount_path)
+                        .and_then(Option::as_deref)
+                        .is_some_and(|observed| verified_mount_source(source, observed)))
         })
     {
         return Err(bad("挂载路径或挂载来源已注册"));
@@ -1272,29 +1317,47 @@ async fn register(
     // Finish mount, registration and cleanup even if the caller disconnects.
     let view = tokio::spawn(async move {
         let _change = change_guard;
-        let mounted_now = if mount_now {
-            admin.mount(&mut resource).await?
+        let mut journal = if let Some(prepared) = prepared {
+            Some(admin.begin_mount_attempt(&resource, &cluster_name, prepared).await?)
         } else {
             None
         };
-        if let Some(attempt) = mounted_now
-            && (records.iter().any(|r| !r.removed && r.source == resource.source)
-                || catalog.iter().any(|r| {
-                    admin.observations.contains(&r.id)
-                        && mounts.get(&r.mount_path).and_then(Option::as_deref) == Some(resource.source.as_str())
-                }))
-        {
-            discard_new_mount(
-                &resource.path,
-                Some((attempt.mount_id, &resource.source)),
-                attempt.created_directory,
+        let mounted_now = if let Some(pending) = &mut journal {
+            match admin.mount(&mut resource, &pending.prepared_source, false).await {
+                Ok(Some(attempt)) => {
+                    if let Err(error) = admin.record_mount_instance(pending, &resource, attempt).await {
+                        discard_new_mount(&resource.path, Some((attempt.mount_id, &resource.source)), false).await;
+                        admin.recover_failed_attempt(pending).await;
+                        return Err(error);
+                    }
+                    Some(attempt)
+                }
+                Ok(None) => return Err(bad("挂载路径已占用")),
+                Err(error) => {
+                    admin.recover_failed_attempt(pending).await;
+                    return Err(error);
+                }
+            }
+        } else {
+            None
+        };
+        let committed = admin
+            .persist_new_registration(
+                &mut resource,
+                cluster_name,
+                mounted_now,
+                journal.as_ref().map(|j| j.id.as_str()),
             )
             .await;
-            return Err(bad("挂载路径或挂载来源已注册"));
-        }
-        let (config, cluster) = admin
-            .persist_new_registration(&mut resource, cluster_name, mounted_now)
-            .await?;
+        let (config, cluster) = match committed {
+            Ok(saved) => saved,
+            Err(error) => {
+                if let Some(pending) = &journal {
+                    admin.recover_failed_attempt(pending).await;
+                }
+                return Err(error);
+            }
+        };
         admin.enable_runtime(&resource, config);
         admin.observations.management_changed(Some(resource.id.clone()));
         if let Err(error) = admin.start_baseline_if_mounted(&resource).await {
@@ -1323,7 +1386,8 @@ impl ResourceAdministration {
                 .get(&(id.to_string(), true))
                 .is_some_and(|cluster| cluster.name == cluster_name)
         });
-        let result = tokio::time::timeout(REGISTRATION_MOUNT_LOOKUP_WAIT, async {
+        let deadline = Instant::now() + REGISTRATION_MOUNT_LOOKUP_WAIT;
+        let result = tokio::time::timeout_at(deadline, async {
             // One cluster can only hold one worker at a time. A timed-out
             // worker keeps its filesystem slot, so retries cannot skip it.
             for id in members {
@@ -1331,8 +1395,8 @@ impl ResourceAdministration {
                     .observations
                     .current_mount(
                         id,
-                        Some(self.registration_mount_lookups.clone()),
-                        REGISTRATION_MOUNT_LOOKUP_WAIT,
+                        MountLookup::Registration(self.registration_mount_lookups.clone()),
+                        deadline,
                     )
                     .await
                     .ok()
@@ -1356,6 +1420,7 @@ impl ResourceAdministration {
 
     async fn persist_new_registration(
         &self, resource: &mut Registration, cluster_name: String, mounted_now: Option<NewMountAttempt>,
+        attempt_id: Option<&str>,
     ) -> Result<(FileSystemConfig, Cluster), ApiError> {
         let pool = self.app.entry_store.pool();
         let staged = async {
@@ -1366,10 +1431,14 @@ impl ResourceAdministration {
                 .await
                 .map_err(database_error)?;
             self.write_registration(resource, &mut *tx).await?;
+            if let Some(id) = attempt_id {
+                self.finish_mount_attempt(id, &mut tx).await.map_err(database_error)?;
+            }
+            verify_registration_mount(resource, mounted_now)?;
             Ok((tx, config, cluster))
         }
         .await;
-        let result = match staged {
+        match staged {
             Ok((tx, config, cluster)) => match tx.commit().await {
                 Ok(()) => Ok((config, cluster)),
                 Err(error) => {
@@ -1381,24 +1450,13 @@ impl ResourceAdministration {
                         Ok(false) => Err(database_error(error)),
                         Err(check_error) => {
                             tracing::error!(filesystem = %resource.id, path = %resource.path.display(), %check_error, "could not confirm Lustre registration commit");
-                            return Err(database_error(error));
+                            Err(database_error(error))
                         }
                     }
                 }
             },
             Err(error) => Err(error),
-        };
-        if result.is_err()
-            && let Some(attempt) = mounted_now
-        {
-            discard_new_mount(
-                &resource.path,
-                Some((attempt.mount_id, &resource.source)),
-                attempt.created_directory,
-            )
-            .await;
         }
-        result
     }
 
     async fn start_baseline_if_mounted(&self, registration: &Registration) -> Result<(), ApiError> {
@@ -1459,6 +1517,7 @@ async fn change(
                     path: config.mount_path,
                     source: String::new(),
                     requested_source: None,
+                    pending_mount_source: None,
                     options: Vec::new(),
                     auto_mount: false,
                     desired_mounted: false,
@@ -1489,11 +1548,16 @@ async fn change(
             admin.save_and_notify(&resource).await?;
         }
         Change::Mount if resource.owner == Owner::Daemon => {
-            resource.desired_mounted = true;
-            resource.unmount_pending = false;
-            admin.save(&resource).await?;
-            admin.mount_and_record(&mut resource).await?;
-            admin.start_baseline_if_mounted(&resource).await?;
+            tokio::spawn(async move {
+                let _change = change_guard;
+                resource.desired_mounted = true;
+                resource.unmount_pending = false;
+                admin.save(&resource).await?;
+                admin.mount_and_record(&mut resource, true).await?;
+                admin.start_baseline_if_mounted(&resource).await
+            })
+            .await
+            .map_err(|error| ApiError::Internal(format!("remount Lustre filesystem: {error}")))??;
         }
         Change::Remove if resource.owner == Owner::External => {
             remove_with_guard(admin, resource, change_guard).await?;
@@ -1610,6 +1674,7 @@ fn registration(
             path,
             source,
             requested_source: None,
+            pending_mount_source: None,
             options,
             auto_mount,
             desired_mounted,
@@ -1641,9 +1706,17 @@ fn decode_mount_field(value: &str) -> Option<String> {
 }
 
 fn read_mounts() -> Result<BTreeMap<PathBuf, Option<String>>, ApiError> {
-    Ok(read_mount_instances()?
-        .into_iter()
-        .map(|(path, mount)| (path, mount.source))
+    let mounts = read_mount_instances()?;
+    Ok(mounts
+        .keys()
+        .map(|path| {
+            // Keep occupied paths in the map even when no safe source can be used.
+            let source = lifecycle_mount(path, &mounts)
+                .ok()
+                .flatten()
+                .and_then(|entry| entry.source.clone());
+            (path.clone(), source)
+        })
         .collect())
 }
 
@@ -1717,6 +1790,63 @@ fn visible_exact_mount<'a>(path: &Path, mounts: &'a BTreeMap<PathBuf, MountEntry
     target.visible_layer(Some(current.id))
 }
 
+// Lifecycle operations require an unambiguous path all the way to the
+// namespace root. An invisible record is unsafe, not an absent mount.
+fn lifecycle_mount<'a>(
+    path: &Path, mounts: &'a BTreeMap<PathBuf, MountEntry>,
+) -> Result<Option<&'a MountEntry>, ApiError> {
+    if path
+        .ancestors()
+        .filter_map(|ancestor| mounts.get(ancestor))
+        .any(MountEntry::is_stacked)
+    {
+        return Err(bad("挂载路径存在叠挂，请核对实际挂载后重试"));
+    }
+    if !mounts.contains_key(path) {
+        return Ok(None);
+    }
+    visible_exact_mount(path, mounts)
+        .map(Some)
+        .ok_or_else(|| bad("挂载路径已被覆盖，请核对实际挂载后重试"))
+}
+
+fn verified_new_mount<'a>(
+    path: &Path, source: &str, mounts: &'a BTreeMap<PathBuf, MountEntry>,
+) -> Result<Option<(u64, &'a str)>, ApiError> {
+    let Some(entry) = lifecycle_mount(path, mounts)? else {
+        return Ok(None);
+    };
+    let actual = entry
+        .source
+        .as_deref()
+        .filter(|actual| verified_mount_source(source, actual))
+        .ok_or_else(|| bad("实际挂载来源与注册配置不符"))?;
+    Ok(Some((entry.id, actual)))
+}
+
+fn verify_registration_mount(resource: &Registration, attempt: Option<NewMountAttempt>) -> Result<(), ApiError> {
+    let mounts = read_mount_instances()?;
+    let current = verified_new_mount(&resource.path, &resource.source, &mounts)?;
+    if current.is_some_and(|(id, _)| attempt.is_none_or(|attempt| attempt.mount_id == id)) {
+        Ok(())
+    } else {
+        Err(bad("挂载在登记完成前已变化，请核对后重试"))
+    }
+}
+
+fn rollback_mount_present(
+    path: &Path, expected: Option<(u64, &str)>, mounts: &BTreeMap<PathBuf, MountEntry>,
+) -> Result<bool, ApiError> {
+    let Some(current) = lifecycle_mount(path, mounts)? else {
+        return Ok(false);
+    };
+    if expected.is_some_and(|(id, source)| current.id == id && current.source.as_deref() == Some(source)) {
+        Ok(true)
+    } else {
+        Err(bad("待清理的挂载已变化"))
+    }
+}
+
 fn read_mount_instances() -> Result<BTreeMap<PathBuf, MountEntry>, ApiError> {
     let input = std::fs::read_to_string("/proc/self/mountinfo").map_err(system_error)?;
     Ok(parse_mount_instances(&input))
@@ -1767,7 +1897,7 @@ fn parse_mount_instances(input: &str) -> BTreeMap<PathBuf, MountEntry> {
 }
 
 pub(crate) fn registered_mount_present(path: &Path, source: &str) -> Result<bool, ApiError> {
-    Ok(read_mounts()?.get(path).and_then(Option::as_deref) == Some(source))
+    Ok(lifecycle_mount(path, &read_mount_instances()?)?.and_then(|mount| mount.source.as_deref()) == Some(source))
 }
 
 fn mounted(resource: &Registration, mounts: &BTreeMap<PathBuf, Option<String>>) -> bool {
@@ -1776,15 +1906,11 @@ fn mounted(resource: &Registration, mounts: &BTreeMap<PathBuf, Option<String>>) 
 
 async fn discard_new_mount(path: &Path, mount: Option<(u64, &str)>, created_directory: bool) {
     let cleanup = async {
-        if let Some((id, source)) = mount
-            && let Some(current) = read_mount_instances()?.get(path)
-            && !current.is_stacked()
-            && current.id == id
-            && current.source.as_deref() == Some(source)
-        {
-            let mut command = Command::new("/usr/bin/umount");
-            command.args(["--no-canonicalize", "--"]).arg(path);
-            execute(command).await?;
+        if rollback_mount_present(path, mount, &read_mount_instances()?)? {
+            unmount(path).await?;
+            if rollback_mount_present(path, mount, &read_mount_instances()?)? {
+                return Err(bad("无法确认挂载清理结果，请重试"));
+            }
         }
         if !created_directory {
             return Ok(());
@@ -2141,28 +2267,18 @@ fn mount_failure_message(
     ))
 }
 
-async fn execute(mut command: Command) -> Result<(), ApiError> {
-    let output = tokio::time::timeout(Duration::from_secs(30), command.kill_on_drop(true).output())
+async fn unmount(path: &Path) -> Result<(), ApiError> {
+    let mut command = Command::new("/usr/bin/umount");
+    command.args(["--no-canonicalize", "--"]).arg(path);
+    run_mount_diagnostic_command(command, "umount", &path.to_string_lossy(), MOUNT_WAIT)
         .await
-        .map_err(|_| ApiError::ServiceUnavailable("挂载命令超时".into()))?
-        .map_err(system_error)?;
-    if output.status.code().is_none() {
-        return Err(ApiError::ServiceUnavailable("Lustre 挂载命令异常终止".into()));
-    }
-    if !output.status.success() {
-        let message = String::from_utf8_lossy(&output.stderr);
-        let diagnostic = message.lines().find(|line| !line.trim().is_empty());
-        return Err(bad(&format!(
-            "Lustre 命令失败：{}",
-            diagnostic
-                .unwrap_or("命令返回非零状态")
-                .trim()
-                .chars()
-                .take(300)
-                .collect::<String>()
-        )));
-    }
-    Ok(())
+        .map_err(|failure| match failure {
+            MountCommandFailure::Exit(_) => bad("卸载失败，请检查挂载点是否仍在使用"),
+            MountCommandFailure::Timeout => ApiError::ServiceUnavailable("卸载超时，请核对挂载状态后重试".into()),
+            MountCommandFailure::Io(_) | MountCommandFailure::Signaled => {
+                ApiError::ServiceUnavailable("无法完成卸载，请检查本机卸载服务后重试".into())
+            }
+        })
 }
 
 fn bad(message: &str) -> ApiError {
@@ -2185,10 +2301,14 @@ impl ResourceAdministration {
         let id = FileSystemId::new("pending").unwrap();
         let (mut resource, cluster_name, _) = registration(self, id, request).unwrap();
         resource.desired_mounted = false;
-        let (config, cluster) = self
-            .persist_new_registration(&mut resource, cluster_name, None)
+        let mut tx = self.app.entry_store.pool().begin().await.unwrap();
+        let config = self.claim_filesystem_id(&mut resource, &mut tx).await.unwrap();
+        let cluster = self
+            .assign_cluster(&resource.id, cluster_name, false, &mut tx)
             .await
             .unwrap();
+        self.write_registration(&resource, &mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
         self.enable_runtime(&resource, config);
         self.observations.management_changed(Some(resource.id.clone()));
         self.observations.refresh(Some(&resource.id)).await.unwrap();
@@ -2245,6 +2365,42 @@ mod mount_diagnostic_tests {
         ] {
             assert!(visible_exact_mount(Path::new(path), &mounts).is_none(), "{path}");
         }
+    }
+
+    #[test]
+    fn lifecycle_checks_reject_both_stack_orders_and_covered_children() {
+        let root = "1 0 0:1 / / rw - tmpfs tmpfs rw\n";
+        let a = "2 1 0:2 / /managed/fs rw - lustre a@tcp:/test rw\n";
+        let b = "3 2 0:3 / /managed/fs rw - lustre b@tcp:/test rw\n";
+        let path = Path::new("/managed/fs");
+        for table in [
+            format!("{root}{a}{b}"),
+            format!("{root}{b}{a}"),
+            format!("{root}{a}4 1 0:4 / /managed rw - tmpfs tmpfs rw\n"),
+        ] {
+            let mounts = parse_mount_instances(&table);
+            assert!(lifecycle_mount(path, &mounts).is_err());
+            assert!(verified_new_mount(path, "a@tcp:/test", &mounts).is_err());
+            assert!(rollback_mount_present(path, Some((2, "a@tcp:/test")), &mounts).is_err());
+        }
+        assert_eq!(
+            lifecycle_mount(path, &parse_mount_instances(&format!("{root}{a}")))
+                .unwrap()
+                .unwrap()
+                .id,
+            2
+        );
+        let visible = parse_mount_instances(&format!("{root}{a}"));
+        assert_eq!(
+            verified_new_mount(path, "a@tcp:/test", &visible).unwrap(),
+            Some((2, "a@tcp:/test"))
+        );
+        assert!(rollback_mount_present(path, Some((2, "a@tcp:/test")), &visible).unwrap());
+        assert!(rollback_mount_present(path, Some((9, "a@tcp:/test")), &visible).is_err());
+        assert!(rollback_mount_present(path, None, &visible).is_err());
+        let absent = parse_mount_instances(root);
+        assert!(lifecycle_mount(path, &absent).unwrap().is_none());
+        assert!(!rollback_mount_present(path, Some((2, "a@tcp:/test")), &absent).unwrap());
     }
 
     #[test]
@@ -2484,6 +2640,81 @@ mod mount_diagnostic_tests {
         assert!(complete);
         assert_eq!(high_water.get(), 4);
         assert!(probes.last().unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires isolated MariaDB"]
+    async fn interrupted_registration_reconciles_its_private_directory_before_retry() {
+        let entries = EntryStore::connect(&std::env::var("RBH_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let observer = uuid::Uuid::new_v4().to_string();
+        let make_admin = || {
+            let mut app = crate::handlers::scoped_api_tests::state_without_database_connection();
+            app.entry_store = entries.clone();
+            let observations = ResourceObservations::new(entries.pool().clone(), observer.clone(), vec![]);
+            ResourceAdministration::new(
+                app,
+                observations,
+                observer.clone(),
+                Some(root.path().canonicalize().unwrap()),
+            )
+            .unwrap()
+        };
+        let admin = make_admin();
+        let request = serde_json::from_value(serde_json::json!({
+            "clusterName":"test","mount":{"type":"managed","filesystem":"testfs","mgsNids":"192.0.2.1@tcp"}
+        }))
+        .unwrap();
+        let (resource, cluster, _) = registration(&admin, FileSystemId::new("pending").unwrap(), request).unwrap();
+        admin
+            .begin_mount_attempt(&resource, &cluster, resource.source.clone())
+            .await
+            .unwrap();
+        drop(admin);
+        let restarted = make_admin();
+
+        // A replacement at the path is outside this attempt's ownership. Keep it and
+        // reserve the cluster/filesystem even if a retry supplies another HA NID.
+        let original = root.path().join("original");
+        std::fs::rename(&resource.path, &original).unwrap();
+        std::fs::create_dir(&resource.path).unwrap();
+        restarted.restore().await.unwrap();
+        let mut retry = resource.clone();
+        retry.path = root.path().join("new");
+        retry.source = "192.0.2.2@tcp:/testfs".to_owned();
+        assert!(
+            restarted
+                .recover_mount_attempts(Some((&cluster, &retry, &retry.source)))
+                .await
+                .unwrap()
+        );
+        assert!(
+            restarted
+                .recover_mount_attempts(Some(("different-cluster", &retry, "192.0.2.1@tcp0:/testfs")))
+                .await
+                .unwrap()
+        );
+        assert!(
+            restarted
+                .require_unreserved_mount_source("192.0.2.1@tcp0:/testfs")
+                .await
+                .is_err()
+        );
+        assert!(resource.path.is_dir());
+
+        std::fs::remove_dir(&resource.path).unwrap();
+        std::fs::rename(original, &resource.path).unwrap();
+        restarted.restore().await.unwrap();
+        assert!(!resource.path.exists());
+        assert!(
+            !restarted
+                .recover_mount_attempts(Some((&cluster, &retry, &retry.source)))
+                .await
+                .unwrap()
+        );
+        assert!(restarted.records().await.unwrap().is_empty());
     }
 
     #[tokio::test]

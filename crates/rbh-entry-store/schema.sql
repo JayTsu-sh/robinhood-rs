@@ -275,6 +275,14 @@ CREATE TABLE `console_lustre_resources` (
   PRIMARY KEY (`observer_id`, `filesystem_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
 
+-- Private admission journal. Rows are never exposed as registered filesystems.
+CREATE TABLE console_lustre_mount_attempts (
+  observer_id varbinary(255) NOT NULL,
+  attempt_id char(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  metadata JSON NOT NULL,
+  PRIMARY KEY (observer_id, attempt_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
+
 CREATE TABLE `console_lustre_resource_ids` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   PRIMARY KEY (`id`)

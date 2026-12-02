@@ -51,11 +51,7 @@ packaging/live/build-release.sh --repository "$PWD" [revision]
 #    The Rust build uses -p robinhood-rs -p rbh-cli: rbh is the binary name,
 #    rbh-cli is the package that builds it.
 
-# 2. For an existing baseline version 1 database, have the DBA apply
-#    crates/rbh-entry-store/upgrades/console-filesystem-id-reservations.sql
-#    from the release checkout. Fresh installations already include the table.
-#
-# 3. Cut over. Aborts unless the deployment is idle, the cluster is
+# 2. Cut over. Aborts unless the deployment is idle, the cluster is
 #    daemon-managed with automatic restore, and the mount is present.
 cd <deployment>/releases/<full-sha>
 ./cutover.sh robinhood-rs:live-main-<sha12> [--deployment DIR] [--filesystem ID]
@@ -69,8 +65,9 @@ verifies health, the mount, gateway behaviour, API mount state and database
 rows. Any failed verification rolls back containers, paths and configs
 automatically. MariaDB is never recreated.
 
-The filesystem ID reservation upgrade adds a table and leaves the baseline
-marker at version 1. The previous image can start with this table present.
+This procedure applies to a deployment initialized with this release's fresh
+database schema. Reusing catalogs from previous versions is outside the supported
+installation scope.
 
 Stored paths live in `console_lustre_resources.metadata.path`,
 `filesystems.mount_path`, and `filesystem_resource_snapshots.observation`;

@@ -66,7 +66,7 @@ payload='{"clusterName":"Preflight","mount":{"type":"managed","filesystem":"test
 status() { curl --noproxy '*' -sS --max-time 5 -o "$scratch/body" -w '%{http_code}' "$@"; }
 [[ $(status "$loopback/api/filesystems/management" --json "$payload") == 405 ]]
 [[ $(status "$base/api/filesystems/management" -H 'Origin: http://different.invalid' --json "$payload") == 403 ]]
-registration_status=$(status "$base/api/filesystems/management" -H "Origin: $base" --json "$payload")
+registration_status=$(status --max-time 45 "$base/api/filesystems/management" -H "Origin: $base" --json "$payload")
 [[ $registration_status == 400 || $registration_status == 503 ]]
 jq -e '.error | type == "string"' "$scratch/body" >/dev/null
 curl --noproxy '*' -fsS --max-time 5 "$base/api/filesystems/management" | jq -e 'all(.resources[]; .cluster.name!="Preflight")' >/dev/null

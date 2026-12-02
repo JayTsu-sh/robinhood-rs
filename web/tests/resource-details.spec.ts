@@ -198,6 +198,7 @@ test('shows a restored mount and shares managed removal between the list and det
   await page.goto('/console/#/resources');
   await expect(row).toBeVisible();
   await row.getByRole('button', { name: '移除', exact: true }).click();
+  await expect(dialog).toContainText('已索引的目录和文件记录以及资源快照');
   const confirm = dialog.getByRole('button', { name: /卸载并移除$/ });
   await expect(confirm).toBeEnabled();
   blocked = true;
