@@ -1,10 +1,13 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use rbh_entry_store::{FileSystemConfig, FileSystemId};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use sqlx::{MySql, MySqlPool, QueryBuilder, types::Json};
 
-use crate::{capacity::CapacityHistory, observation::ResourceSnapshot};
+use crate::{
+    capacity::CapacityHistory,
+    observation::{CollectionStatus, MountStatus, ResourceSnapshot},
+};
 
 #[derive(Clone)]
 pub(crate) struct SnapshotRepository {
@@ -15,9 +18,25 @@ pub(crate) struct SnapshotRepository {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Observation {
     pub(crate) config: FileSystemConfig,
+    #[serde(serialize_with = "serialize_stored_resource")]
     pub(crate) resource: ResourceSnapshot,
     pub(crate) boot_id: Option<String>,
     pub(crate) history: CapacityHistory,
+}
+
+// The previous daemon must still be able to read snapshots during rollback.
+fn serialize_stored_resource<S: Serializer>(resource: &ResourceSnapshot, serializer: S) -> Result<S::Ok, S::Error> {
+    if matches!(resource.inventory.mount_status, MountStatus::Mounted) {
+        return resource.serialize(serializer);
+    }
+    let mut stored = serde_json::to_value(resource).map_err(serde::ser::Error::custom)?;
+    let legacy_status = if matches!(resource.inventory.collection_status, CollectionStatus::Unavailable) {
+        "unmounted"
+    } else {
+        "unknown"
+    };
+    stored["mountStatus"] = legacy_status.into();
+    stored.serialize(serializer)
 }
 
 impl SnapshotRepository {
@@ -90,5 +109,37 @@ impl SnapshotRepository {
             Err(sqlx::Error::Database(error)) if error.is_unique_violation() => Ok(false),
             Err(error) => Err(error),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::observation::{FilesystemInventory, ResourceView};
+    use rbh_entry_store::{BackendCapabilities, BackendKind};
+
+    #[test]
+    fn stores_mount_failures_in_a_rollback_compatible_format() {
+        let config = FileSystemConfig {
+            id: FileSystemId::new("snapshot-filesystem").unwrap(),
+            mount_path: "/mnt/testfs".into(),
+            backend: BackendKind::Lustre,
+            capabilities: BackendCapabilities::default(),
+        };
+        let mut resource = ResourceSnapshot::pending(&config);
+        resource.inventory =
+            FilesystemInventory::unavailable(CollectionStatus::Unavailable, "not_a_lustre_mount".into());
+        let stored = serde_json::to_value(Observation {
+            config: config.clone(),
+            resource,
+            boot_id: None,
+            history: CapacityHistory::default(),
+        })
+        .unwrap();
+        assert_eq!(stored["resource"]["mountStatus"], "unmounted");
+        let reloaded: Observation = serde_json::from_value(stored).unwrap();
+        let api = serde_json::to_value(ResourceView::new(reloaded.resource, &config)).unwrap();
+        assert_eq!(api["mountStatus"], "abnormal");
+        assert_eq!(api["reason"], "not_a_lustre_mount");
     }
 }

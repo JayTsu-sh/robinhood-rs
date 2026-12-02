@@ -5,6 +5,8 @@ import type { FilesystemResource, PoolResource } from './tiering';
 
 export const resourceReasons: Record<string, string> = {
   not_a_lustre_mount: '配置路径未挂载 Lustre',
+  mount_source_mismatch: '实际挂载来源与登记配置不符',
+  mount_info_unavailable: '无法读取实时挂载信息',
   read_only_mount: '挂载为只读',
   probe_failed: '采集任务失败',
   probe_timed_out: '采集超时，等待下次采集',
@@ -36,7 +38,11 @@ export function mountAbnormal(resource: FilesystemResource): boolean {
 }
 
 export function mountIssueDetail(resource: FilesystemResource): string | null {
-  if (resource.mountStatus !== 'mounted') return reasonText(resource.reason) ?? '挂载状态未知';
+  if (resource.mountStatus === 'abnormal') {
+    if (resource.reason === 'collection_pending') return '挂载探测尚未完成';
+    if (resource.reason === 'probe_timed_out') return '挂载探测超时';
+    return reasonText(resource.reason) ?? '无法验证挂载';
+  }
   return resource.mount?.readOnly ? reasonText('read_only_mount') : null;
 }
 
@@ -57,16 +63,11 @@ function poolCapacityFailed({ capacity, ostIndices }: PoolResource): boolean {
     || (capacity?.status === 'missing' && (ostIndices?.length ?? 0) > 0 && capacity.attemptedAt != null);
 }
 
-export type ClusterHealth = 'normal' | 'abnormal' | 'pending';
+export type ClusterHealth = 'normal' | 'abnormal';
 
 export function memberHealth(resource: FilesystemResource): ClusterHealth {
-  if (
-    resource.mountStatus === 'unmounted' || resource.mount?.readOnly === true
-    || (resource.mountStatus === 'unknown' && resource.collectionStatus !== 'pending')
-    || filesystemAbnormal(resource) || poolsAbnormal(resource)
-  ) return 'abnormal';
-  if (resource.mountStatus === 'unknown' || resource.collectionStatus === 'pending') return 'pending';
-  return 'normal';
+  return mountAbnormal(resource) || filesystemAbnormal(resource) || poolsAbnormal(resource)
+    ? 'abnormal' : 'normal';
 }
 
 export function PoolFailureList({ pools }: { pools: PoolResource[] }) {

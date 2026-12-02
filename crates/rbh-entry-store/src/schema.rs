@@ -25,6 +25,7 @@ const REQUIRED_TABLES: &[&str] = &[
     "policy_runs",
     "policy_worker_lock",
     "removed_entries",
+    "retired_console_filesystem_ids",
     "scoped_entries",
     "scoped_namespace_edges",
     "scoped_removed_entries",
@@ -100,7 +101,10 @@ mod tests {
     fn checks_schema_version_and_matches_schema_sql() {
         assert!(matches!(
             check_version(0),
-            Err(StoreError::SchemaVersion { actual: 0, expected: 1 })
+            Err(StoreError::SchemaVersion {
+                actual: 0,
+                expected: SCHEMA_VERSION
+            })
         ));
         assert!(check_version(SCHEMA_VERSION).is_ok());
         assert!(

@@ -19,7 +19,7 @@ rbh-lustre-resources = { path = "../rbh-lustre-resources" }
 axum = { version = "0.8", features = ["json"] }
 futures-util = { workspace = true }
 hex = "0.4"
-nix = { version = "0.29", features = ["user"] }
+nix = { version = "0.29", features = ["signal", "user"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.10"

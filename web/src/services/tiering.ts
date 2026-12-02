@@ -59,7 +59,7 @@ export interface MdtResource {
 export interface FilesystemResource {
   id: string;
   mountPath: string;
-  mountStatus: 'mounted' | 'unmounted' | 'unknown';
+  mountStatus: 'mounted' | 'abnormal';
   collectionStatus: 'pending' | 'collected' | 'partial' | 'unavailable' | 'error';
   observedAt: number | null;
   mount: { source: string; readOnly: boolean } | null;

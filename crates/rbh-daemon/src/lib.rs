@@ -496,6 +496,7 @@ pub async fn run() -> anyhow::Result<()> {
         console_resources.clone(),
         console_dir.clone(),
     )
+    .layer(axum::Extension(administration.clone()))
     .merge(administration.clone().routes(writers));
     let app = if trusted_gateway {
         app.layer(axum::middleware::from_fn(
@@ -522,6 +523,7 @@ pub async fn run() -> anyhow::Result<()> {
     let gateway = if let Some(path) = gateway_socket {
         let writers = rbh_api::PolicyWriters::trusted_gateway();
         let root = rbh_api::router_with_console(state, writers.clone(), console_resources.clone(), console_dir)
+            .layer(axum::Extension(administration.clone()))
             .merge(administration.routes(writers))
             .layer(axum::Extension(rbh_api::ConsoleGateway));
         Some((bind_gateway_socket(&path).await?, root))

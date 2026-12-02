@@ -64,6 +64,7 @@ const PROBE_LIMIT: Duration = Duration::from_secs(5);
 const OST_CONCURRENCY: usize = 8;
 
 pub(crate) struct FilesystemProbe {
+    mount_slot: Arc<Mutex<()>>,
     inventory_slot: Arc<Mutex<()>>,
     capacity_slot: Arc<Mutex<()>>,
     mdt_slot: Arc<Mutex<()>>,
@@ -74,6 +75,7 @@ pub(crate) struct FilesystemProbe {
 impl Default for FilesystemProbe {
     fn default() -> Self {
         Self {
+            mount_slot: Arc::default(),
             inventory_slot: Arc::default(),
             capacity_slot: Arc::default(),
             mdt_slot: Arc::default(),
@@ -111,22 +113,45 @@ impl ResourceCollection {
 impl FilesystemProbe {
     pub(crate) async fn observe(&self, config: Arc<FileSystemConfig>) -> ResourceCollection {
         let probe_config = config.clone();
-        let (mut inventory, mounted) = match run_probe(self.inventory_slot.clone(), "rbh-lustre-inventory", move || {
-            probe_filesystem(&probe_config)
+        let mut mount_identity = None;
+        let mut observed_targets = None;
+        let (mut inventory, mounted) = match run_probe(self.mount_slot.clone(), "rbh-lustre-mount", move || {
+            PoolMount::open(&probe_config.mount_path)
         })
         .await
         {
-            Ok(result) => result,
+            Ok(Ok(mount)) => {
+                let mount = Arc::new(mount);
+                let inventory_mount = mount.clone();
+                let result = run_probe(self.inventory_slot.clone(), "rbh-lustre-inventory", move || {
+                    // Pool inventory and fallback identity can block after the mount is verified.
+                    (inventory_mount.ost_pools(), inventory_mount.identity())
+                })
+                .await;
+                let pools = match result {
+                    Ok((pools, identity)) => {
+                        mount_identity = identity;
+                        pools.map_err(|error| lustre_error_message(&error))
+                    }
+                    Err(reason) => Err(reason.code().to_owned()),
+                };
+                (filesystem_inventory(&config, &mount, pools), Some(mount))
+            }
+            Ok(Err(LustreApiError::NotALustreMount(_))) => (
+                FilesystemInventory::unavailable(CollectionStatus::Unavailable, "not_a_lustre_mount".to_owned()),
+                None,
+            ),
+            Ok(Err(error)) => (
+                FilesystemInventory::unavailable(CollectionStatus::Error, lustre_error_message(&error)),
+                None,
+            ),
             Err(reason) => (
-                FilesystemInventory::unavailable(MountStatus::Unknown, reason.code().to_owned()),
+                FilesystemInventory::unavailable(CollectionStatus::Error, reason.code().to_owned()),
                 None,
             ),
         };
         let observed_at = unix_now();
-        let mut mount_identity = None;
-        let mut observed_targets = None;
-        if let Some((mount, mount_id)) = mounted {
-            mount_identity = mount_id;
+        if let Some(mount) = mounted {
             let indices = inventory
                 .pools
                 .iter()
@@ -135,7 +160,6 @@ impl FilesystemProbe {
                 .flatten()
                 .copied()
                 .collect();
-            let mount = Arc::new(mount);
             let mdt_mount = mount.clone();
             let (measurements, (mdts, mdt_reason)) = tokio::join!(
                 self.measure_capacity(mount, indices),
@@ -369,47 +393,31 @@ async fn blocking_probe<T: Send + 'static>(
     receive.await.map_err(|_| ProbeFailure::Failed)
 }
 
-fn probe_filesystem(config: &FileSystemConfig) -> (FilesystemInventory, Option<(PoolMount, Option<MountIdentity>)>) {
-    let mounted = match PoolMount::open(&config.mount_path) {
-        Ok(mounted) => mounted,
-        Err(LustreApiError::NotALustreMount(_)) => {
-            return (
-                FilesystemInventory::unavailable(MountStatus::Unmounted, "not_a_lustre_mount".to_owned()),
-                None,
-            );
-        }
-        Err(error) => {
-            return (
-                FilesystemInventory::unavailable(MountStatus::Unknown, lustre_error_message(&error)),
-                None,
-            );
-        }
-    };
+fn filesystem_inventory(
+    config: &FileSystemConfig, mounted: &PoolMount, pools: Result<Vec<OstPool>, String>,
+) -> FilesystemInventory {
     let mount = MountResource {
         source: mounted.source().to_owned(),
         read_only: mounted.read_only(),
+        mount_info_id: mounted.mount_info_id(),
     };
-    let mount_id = mounted.identity();
-    let mut pools: Vec<_> = match mounted.ost_pools() {
+    let mut pools: Vec<_> = match pools {
         Ok(pools) => pools.into_iter().map(PoolResource::from).collect(),
-        Err(error) => {
-            return (
-                FilesystemInventory {
-                    mount_status: MountStatus::Mounted,
-                    mount: Some(mount),
-                    capacity: Capacity::pending(),
-                    collection_status: CollectionStatus::Error,
-                    pools: None,
-                    ost_indices: None,
-                    osts: None,
-                    mdt_names: None,
-                    mdts: None,
-                    mdt_reason: None,
-                    tiering_available: false,
-                    reason: Some(lustre_error_message(&error)),
-                },
-                Some((mounted, mount_id)),
-            );
+        Err(reason) => {
+            return FilesystemInventory {
+                mount_status: MountStatus::Mounted,
+                mount: Some(mount),
+                capacity: Capacity::pending(),
+                collection_status: CollectionStatus::Error,
+                pools: None,
+                ost_indices: None,
+                osts: None,
+                mdt_names: None,
+                mdts: None,
+                mdt_reason: None,
+                tiering_available: false,
+                reason: Some(reason),
+            };
         }
     };
     pools.sort_by(|a, b| a.name.cmp(&b.name));
@@ -429,23 +437,20 @@ fn probe_filesystem(config: &FileSystemConfig) -> (FilesystemInventory, Option<(
     } else {
         None
     };
-    (
-        FilesystemInventory {
-            mount_status: MountStatus::Mounted,
-            mount: Some(mount),
-            capacity: Capacity::pending(),
-            collection_status,
-            pools: Some(pools),
-            ost_indices: None,
-            osts: None,
-            mdt_names: None,
-            mdts: None,
-            mdt_reason: None,
-            tiering_available: reason.is_none(),
-            reason: reason.map(str::to_owned),
-        },
-        Some((mounted, mount_id)),
-    )
+    FilesystemInventory {
+        mount_status: MountStatus::Mounted,
+        mount: Some(mount),
+        capacity: Capacity::pending(),
+        collection_status,
+        pools: Some(pools),
+        ost_indices: None,
+        osts: None,
+        mdt_names: None,
+        mdts: None,
+        mdt_reason: None,
+        tiering_available: reason.is_none(),
+        reason: reason.map(str::to_owned),
+    }
 }
 
 fn lustre_error_message(error: &LustreApiError) -> String {
@@ -463,7 +468,8 @@ mod tests {
     #[test]
     fn incomplete_mdt_query_keeps_targets_from_the_same_mount() {
         let collection = |mount, observed_at, names: &[&str], error: Option<&str>| {
-            let mut inventory = FilesystemInventory::unavailable(MountStatus::Mounted, String::new());
+            let mut inventory = FilesystemInventory::unavailable(CollectionStatus::Error, String::new());
+            inventory.mount_status = MountStatus::Mounted;
             inventory.mdts = Some(
                 names
                     .iter()

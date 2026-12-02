@@ -14,7 +14,7 @@ import {
   getPolicy, policyDetailsPath, savePolicy, writeError, writerTransportAllowed,
   type SavedRevision,
 } from '@/services/policies';
-import { withLiveMountStatus, type PolicyFilesystem, type ResourceRegistration } from '@/services/resourceManagement';
+import { type PolicyFilesystem, type ResourceRegistration } from '@/services/resourceManagement';
 import { useResourceEvents } from '@/services/useResourceEvents';
 import { listFilesystems } from '@/services/tiering';
 import { requestError, useInventory } from '@/services/useInventory';
@@ -469,7 +469,7 @@ function PolicyWizardDrawer({ id, onClose, registrations, filesystemNames, membe
             base={row && { id: row.idExact, revision: row.revisionExact }}
             filesystems={inventory.data.map((fs) => {
               const registration = byId.get(fs.id);
-              return { ...withLiveMountStatus(fs, registration), registration };
+              return { ...fs, registration };
             })}
             filesystemNames={filesystemNames} membershipError={membershipError || inventory.refreshError} reload={reload} reloadResources={reloadResources} onClose={onClose} />
         )

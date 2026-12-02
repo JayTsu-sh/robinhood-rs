@@ -190,6 +190,13 @@ impl PolicyStore {
             .insert(filesystem.clone(), source);
     }
 
+    pub fn clear_console_mount_source(&self, filesystem: &FileSystemId) {
+        self.console_mount_sources
+            .write()
+            .expect("console mount sources lock")
+            .remove(filesystem);
+    }
+
     /// Expected mount source for a registration managed by the console.
     pub fn console_mount_source(&self, filesystem: &FileSystemId) -> Option<String> {
         self.console_mount_sources
@@ -497,6 +504,23 @@ impl PolicyStore {
         .ok_or(PolicyError::NotFound(id))
     }
 
+    /// Active runs may still use a filesystem selected by an earlier policy revision.
+    #[tracing::instrument(skip(tx), fields(filesystem = %filesystem))]
+    pub async fn active_run_ids_for_filesystem(
+        filesystem: &FileSystemId, tx: &mut sqlx::MySqlTransaction<'_>,
+    ) -> Result<Vec<u64>, sqlx::Error> {
+        sqlx::query_scalar(&format!(
+            "SELECT r.id FROM policy_runs r
+             JOIN policy_revisions p ON p.policy_id = r.policy_id AND p.revision = r.revision
+             WHERE r.state IN ({ACTIVE_RUN_STATES})
+             AND BINARY JSON_VALUE(p.definition, '$.spec.target.filesystem') = ?
+             ORDER BY r.id",
+        ))
+        .bind(filesystem.as_str())
+        .fetch_all(&mut **tx)
+        .await
+    }
+
     #[tracing::instrument(skip(self))]
     pub async fn delete_policy(&self, id: u64, expected_revision: Option<u64>) -> Result<(), PolicyError> {
         // Enqueueing takes the same lock. An idle policy cannot gain work before retirement.
@@ -520,6 +544,19 @@ impl PolicyStore {
         if let Some(run_id) = blocking_run {
             return Err(PolicyError::ActiveRun { id: run_id });
         }
+        // Keep the policy retirement and execution history removal atomic.
+        sqlx::query("DELETE o FROM policy_runs r JOIN policy_operations o ON o.run_id = r.id WHERE r.policy_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE c FROM policy_runs r JOIN policy_run_controls c ON c.run_id = r.id WHERE r.policy_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM policy_runs WHERE policy_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("UPDATE policies SET name = NULL, enabled = FALSE, next_run = NULL WHERE id = ?")
             .bind(id)
             .execute(&mut *tx)

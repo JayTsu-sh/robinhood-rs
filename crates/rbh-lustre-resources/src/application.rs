@@ -39,6 +39,7 @@ struct RegisteredResource {
     config: Arc<FileSystemConfig>,
     probe: FilesystemProbe,
     refresh: Mutex<Option<RefreshResult>>,
+    save_snapshot: Mutex<bool>,
 }
 
 impl RegisteredResource {
@@ -47,6 +48,7 @@ impl RegisteredResource {
             config: Arc::new(config),
             probe: FilesystemProbe::default(),
             refresh: Mutex::new(None),
+            save_snapshot: Mutex::new(true),
         })
     }
 
@@ -123,6 +125,14 @@ impl ResourceObservations {
         probes
             .entry(config.id.clone())
             .or_insert_with(|| RegisteredResource::new(config));
+    }
+
+    /// Change the write permission after any in-flight snapshot write completes.
+    #[tracing::instrument(skip(self), fields(filesystem = %id))]
+    pub async fn set_snapshot_writes(&self, id: &FileSystemId, enabled: bool) {
+        if let Some(probe) = self.probe(id) {
+            *probe.save_snapshot.lock().await = enabled;
+        }
     }
 
     pub fn unregister(&self, id: &FileSystemId) {
@@ -227,6 +237,10 @@ impl ResourceObservations {
     async fn observe_and_save(&self, probe: &RegisteredResource) -> Result<(), String> {
         let config = &probe.config;
         let collection = probe.probe.observe(config.clone()).await;
+        let save_snapshot = probe.save_snapshot.lock().await;
+        if !*save_snapshot {
+            return Ok(());
+        }
         // Retry the database write against the latest complete samples. The
         // Lustre calls have already finished and need not be repeated.
         tokio::time::timeout(Duration::from_secs(8), async {

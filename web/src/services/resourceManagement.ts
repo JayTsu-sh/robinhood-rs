@@ -59,32 +59,6 @@ export function policyFilesystemLabel(names: Record<string, string> | undefined,
   return Object.hasOwn(names, id) ? names[id] : `未注册 / ${id}`;
 }
 
-export function withLiveMountStatus(resource: FilesystemResource, registration?: ResourceRegistration): FilesystemResource {
-  if (registration?.mounted === undefined || registration.path !== resource.mountPath) return resource;
-  const mountStatus = registration.mounted ? 'mounted' : 'unmounted';
-  if (mountStatus === resource.mountStatus) return resource;
-  // Mount info can confirm the mount even when the collection attempt timed out.
-  if (registration.mounted && resource.mountStatus === 'unknown') return { ...resource, mountStatus };
-
-  const reason = registration.mounted ? 'collection_pending' : 'not_a_lustre_mount';
-  return {
-    ...resource,
-    mountStatus,
-    collectionStatus: registration.mounted ? 'pending' : 'unavailable',
-    observedAt: null,
-    mount: null,
-    capacity: { status: 'missing', attemptedAt: null, sample: null, reason: null },
-    pools: null,
-    ostIndices: null,
-    osts: null,
-    mdtNames: null,
-    mdts: null,
-    mdtReason: null,
-    tieringAvailable: false,
-    reason,
-  };
-}
-
 const endpoint = '/api/filesystems/management';
 
 export function listResourceManagement(signal: AbortSignal) {

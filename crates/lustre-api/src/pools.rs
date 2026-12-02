@@ -100,6 +100,11 @@ impl PoolMount {
         self.mount.read_only
     }
 
+    /// Mount ID reported by /proc/self/mountinfo for this client.
+    pub fn mount_info_id(&self) -> Option<u64> {
+        self.mount.id.parse().ok()
+    }
+
     pub fn source(&self) -> &str {
         &self.mount.source
     }

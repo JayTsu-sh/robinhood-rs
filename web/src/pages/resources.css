@@ -61,7 +61,6 @@
   text-align: start;
   font: inherit;
   cursor: pointer;
-  /* 数字默认主色，待确认项改中性灰；语义色只用于图标与左竖线强调。 */
   --lustre-metric-text: var(--rbh-color-primary);
 }
 
@@ -76,12 +75,6 @@
 
 .lustre-metric-amber {
   --lustre-metric-accent: var(--rbh-color-warning);
-}
-
-/* 待确认是「信息尚不完整」而非异常，用中性灰，避免和琥珀/主色混淆。 */
-.lustre-metric-gray {
-  --lustre-metric-accent: var(--rbh-pill-muted-text);
-  --lustre-metric-text: var(--rbh-pill-muted-text);
 }
 
 .lustre-metric-value {

@@ -300,7 +300,7 @@ and reports missing parents and stale catalog paths as distinct typed errors.
 | DELETE | `/api/removed/{object}?filesystem=ID` | Forget one typed backend object |
 | GET / POST | `/api/policies`  | CRUD |
 | GET / PUT | `/api/policies/{id}` | Read or update a policy |
-| DELETE | `/api/policies/{id}` | Retire the policy and preserve its history. Supports `If-Match`. Returns `409` for active runs or pending operations. |
+| DELETE | `/api/policies/{id}` | Retire the policy and delete its runs, file operations, and run controls. Supports `If-Match`. Returns `409` for active runs or pending operations. |
 | POST   | `/api/policies/{id}/run` | Manual one-shot run |
 | POST   | `/api/policies/{id}/preview` | Read-only candidate totals |
 | POST   | `/api/scans`         | Start an async scan |
@@ -312,6 +312,10 @@ are retained only under `/api/compat/lustre/` as an explicit migration boundary.
 ### Database and policy configuration
 
 Initialize a new MariaDB database with [schema.sql](crates/rbh-entry-store/schema.sql).
+For an existing baseline version 1 database that lacks the ID reservation table, apply
+[the filesystem ID reservation upgrade](crates/rbh-entry-store/upgrades/console-filesystem-id-reservations.sql)
+before starting the daemon. The upgrade preserves existing rows and keeps the
+schema marker at version 1 so the previous daemon can still start.
 Compose imports it when its database volume is created. The daemon checks the
 schema version at startup. For an incompatible development database, create
 a separate empty database and point `RBH_DATABASE_URL` at it.
@@ -395,8 +399,8 @@ separate governance resources or per-run approval.
   cross-run policy-level circuit breakers are not supported.
 - Set `spec.enabled` to `false` with `PUT` to stop new submissions. Pending requests
   continue reconciling against their bound revision. Use `DELETE` after all runs
-  have ended and pending requests have been reconciled. Operation history remains
-  available by policy ID after deletion.
+  have ended and pending requests have been reconciled. Deletion also removes
+  the policy's execution history and operation records.
 
 ### Policy execution history
 

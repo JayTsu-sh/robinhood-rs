@@ -199,8 +199,6 @@ async fn run_history_filters_before_paging_and_reads_pinned_revisions() {
     assert_eq!(row["idExact"], policy.to_string());
     assert_eq!(row["revisionExact"], "9007199254740993");
 
-    let response = server.delete(&format!("/api/policies/{policy}")).await;
-    response.assert_status(StatusCode::NO_CONTENT);
     let response = server.get(&format!("/api/runs/{old}")).await;
     response.assert_status_ok();
     let run = response.json::<Value>();
@@ -216,6 +214,24 @@ async fn run_history_filters_before_paging_and_reads_pinned_revisions() {
     assert!(run.get("requestedBy").is_none());
     assert_eq!(run["estimatedBytesExact"], "9007199254740993");
     assert!(run["startedAt"].is_null());
+    sqlx::query("INSERT INTO policy_run_controls (run_id, action) VALUES (?, 'pause')")
+        .bind(old)
+        .execute(entries.pool())
+        .await
+        .unwrap();
+    let response = server.delete(&format!("/api/policies/{policy}")).await;
+    response.assert_status(StatusCode::NO_CONTENT);
+    for id in [old, recent] {
+        server.get(&format!("/api/runs/{id}")).await.assert_status_not_found();
+    }
+    assert_eq!(server.get(&list).await.json::<Value>()["items"], json!([]));
+    let controls: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM policy_run_controls WHERE run_id = ?")
+        .bind(old)
+        .fetch_one(entries.pool())
+        .await
+        .unwrap();
+    assert_eq!(controls, 0);
+    server.get(&format!("/api/runs/{unrelated}")).await.assert_status_ok();
     let revision = server.get(&format!("/api/policies/{policy}/revisions/1")).await;
     revision.assert_status_ok();
     assert_eq!(

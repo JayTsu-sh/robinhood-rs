@@ -2363,6 +2363,7 @@ dependencies = [
  "lustre-api",
  "rbh-entry-store",
  "serde",
+ "serde_json",
  "sqlx",
  "tokio",
  "tracing",

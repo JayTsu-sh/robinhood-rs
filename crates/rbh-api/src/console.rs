@@ -3,7 +3,7 @@
 use std::{convert::Infallible, path::PathBuf};
 
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{Query, State},
     http::{HeaderValue, StatusCode, header},
     middleware,
@@ -19,7 +19,7 @@ use rbh_lustre_resources::{ResourceObservations, ResourceUpdate};
 use serde::Deserialize;
 use tower_http::{services::ServeDir, trace::TraceLayer};
 
-use crate::handlers::ApiError;
+use crate::{ResourceAdministration, handlers::ApiError};
 
 pub(crate) fn router(resources: ResourceObservations, assets_dir: PathBuf) -> Router {
     let resources = Router::new()
@@ -58,8 +58,13 @@ async fn resource_events(State(resources): State<ResourceObservations>) -> impl 
 }
 
 #[tracing::instrument(skip_all)]
-async fn list_filesystems(State(resources): State<ResourceObservations>) -> Result<Response, ApiError> {
-    let rows = resources.list().await.map_err(snapshot_error)?;
+async fn list_filesystems(
+    State(resources): State<ResourceObservations>, admin: Option<Extension<ResourceAdministration>>,
+) -> Result<Response, ApiError> {
+    let mut rows = resources.list().await.map_err(snapshot_error)?;
+    if let Some(Extension(admin)) = admin {
+        admin.apply_live_mounts(&mut rows);
+    }
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(rows)).into_response())
 }
 
@@ -68,15 +73,19 @@ struct FilesystemQuery {
     filesystem: FileSystemId,
 }
 
-#[tracing::instrument(skip(resources), fields(filesystem = %query.filesystem))]
+#[tracing::instrument(skip(resources, admin), fields(filesystem = %query.filesystem))]
 async fn get_filesystem(
-    State(resources): State<ResourceObservations>, Query(query): Query<FilesystemQuery>,
+    State(resources): State<ResourceObservations>, admin: Option<Extension<ResourceAdministration>>,
+    Query(query): Query<FilesystemQuery>,
 ) -> Result<Response, ApiError> {
-    let resource = resources
+    let mut resource = resources
         .get(&query.filesystem)
         .await
         .map_err(snapshot_error)?
         .ok_or_else(|| ApiError::NotFound(format!("Lustre 文件系统 {} 未注册", query.filesystem)))?;
+    if let Some(Extension(admin)) = admin {
+        admin.apply_live_mounts(std::slice::from_mut(&mut resource));
+    }
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(resource)).into_response())
 }
 

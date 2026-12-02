@@ -2,8 +2,10 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
+    io,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
+    process::Stdio,
     sync::Arc,
     time::Duration,
 };
@@ -18,10 +20,11 @@ use axum::{
 use rbh_entry_store::{
     BackendCapabilities, BackendKind, FileSystemConfig, FileSystemId, error::StoreError, store::EntryStore,
 };
-use rbh_lustre_resources::ResourceObservations;
+use rbh_lustre_resources::{ResourceObservations, ResourceView};
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json as Stored;
 use tokio::{
+    io::AsyncReadExt,
     process::Command,
     sync::{Mutex, MutexGuard},
 };
@@ -31,6 +34,11 @@ use crate::{
     handlers::{ApiError, StartScanRequest, start_scan},
     state::{ScanRecord, ScanState},
 };
+
+const MOUNT_WAIT: Duration = Duration::from_secs(30);
+const NID_DIAGNOSTIC_WAIT: Duration = Duration::from_secs(5);
+const MAX_DIAGNOSTIC_NIDS: usize = 4;
+const MAX_COMMAND_DIAGNOSTIC_BYTES: usize = 4096;
 
 /// Marks requests received through the dedicated console gateway socket.
 #[derive(Clone, Copy)]
@@ -105,6 +113,8 @@ struct Registration {
     owner: Owner,
     path: PathBuf,
     source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    requested_source: Option<String>,
     options: Vec<String>,
     auto_mount: bool,
     desired_mounted: bool,
@@ -124,6 +134,12 @@ struct MountInstance {
     boot_id: String,
     namespace: u64,
     mount_id: u64,
+}
+
+#[derive(Clone, Copy)]
+struct NewMountAttempt {
+    mount_id: u64,
+    created_directory: bool,
 }
 
 impl Registration {
@@ -198,9 +214,13 @@ enum NewMount {
         options: Vec<String>,
         #[serde(default)]
         auto_mount: bool,
-        #[serde(default)]
+        #[serde(default = "default_mount_now")]
         mount_now: bool,
     },
+}
+
+fn default_mount_now() -> bool {
+    true
 }
 
 #[derive(Deserialize)]
@@ -219,10 +239,14 @@ struct RegisterRequest {
     deny_unknown_fields
 )]
 enum Change {
-    Rename { name: String },
-    SetAutoMount { enabled: bool },
+    Rename {
+        name: String,
+    },
+    SetAutoMount {
+        enabled: bool,
+    },
     Mount,
-    Unmount,
+    #[serde(alias = "unmount")]
     UnmountAndRemove,
     Remove,
 }
@@ -378,12 +402,18 @@ impl ResourceAdministration {
     }
 
     async fn mount_and_record(&self, resource: &mut Registration) -> Result<(), ApiError> {
-        let result = self.mount(resource).await;
+        let result = self.mount(resource).await.map(|_| ());
         resource.last_mount_error = result.as_ref().err().map(|error| match error {
             ApiError::BadRequest(message) | ApiError::ServiceUnavailable(message) => message.clone(),
             _ => "无法挂载文件系统".into(),
         });
-        self.save_and_notify(resource).await?;
+        self.save(resource).await?;
+        if result.is_ok() {
+            self.app
+                .policy_store
+                .set_console_mount_source(&resource.id, resource.source.clone());
+        }
+        self.observations.management_changed(Some(resource.id.clone()));
         result
     }
 
@@ -394,6 +424,53 @@ impl ResourceAdministration {
             .route("/api/filesystems/management/{id}", get(removal_check).post(change))
             .layer(Extension(writers))
             .with_state(self)
+    }
+
+    /// Apply exact mount information where the daemon knows the expected source.
+    pub(crate) fn apply_live_mounts(&self, views: &mut [ResourceView]) {
+        if views.is_empty() {
+            return;
+        }
+        let mounts = match read_mount_instances() {
+            Ok(mounts) => mounts,
+            Err(error) => {
+                tracing::warn!(?error, "could not read live Lustre mounts");
+                for view in views {
+                    view.mark_mount_abnormal("mount_info_unavailable");
+                }
+                return;
+            }
+        };
+        for view in views {
+            let current = mounts.get(Path::new(view.mount_path()));
+            if let Some(expected) = self.app.policy_store.console_mount_source(view.id()) {
+                match current {
+                    Some(mount) if mount.source.as_deref() == Some(expected.as_str()) => {
+                        view.confirm_live_mount(&expected, mount.read_only, mount.id);
+                    }
+                    Some(_) => view.mark_mount_abnormal("mount_source_mismatch"),
+                    None => view.mark_mount_abnormal("not_a_lustre_mount"),
+                }
+            } else {
+                // The last probe found the actual mount ID even for a subdirectory
+                // or a path reached through a symlink.
+                let observed = view.observed_mount();
+                let mount = current.or_else(|| {
+                    let (source, mount_id) = observed?;
+                    mounts.values().find(|mount| {
+                        mount.lustre_source.as_deref() == Some(source) && mount_id.is_none_or(|id| mount.id == id)
+                    })
+                });
+                match mount {
+                    Some(mount) => match mount.lustre_source.as_deref() {
+                        Some(source) => view.confirm_live_mount(source, mount.read_only, mount.id),
+                        None => view.mark_mount_abnormal("not_a_lustre_mount"),
+                    },
+                    None if observed.is_some() => view.mark_mount_abnormal("not_a_lustre_mount"),
+                    None => {}
+                }
+            }
+        }
     }
 
     async fn records(&self) -> Result<Vec<Registration>, sqlx::Error> {
@@ -522,28 +599,32 @@ impl ResourceAdministration {
         Ok(path)
     }
 
-    async fn mount(&self, registration: &Registration) -> Result<(), ApiError> {
+    // None means the mount was already present before the call.
+    async fn mount(&self, registration: &mut Registration) -> Result<Option<NewMountAttempt>, ApiError> {
         let path = self.mount_path(&registration.id, Some(registration.path.clone()))?;
         let mounts = read_mounts()?;
         if let Some(existing) = mounts.get(&path) {
             return if existing.as_deref() == Some(&registration.source) {
-                Ok(())
+                Ok(None)
             } else {
                 Err(bad("挂载路径已占用"))
             };
         }
-        match std::fs::symlink_metadata(&path) {
+        let created_directory = match std::fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.is_dir() && !metadata.is_symlink() => {
                 if std::fs::read_dir(&path).map_err(system_error)?.next().is_some() {
                     return Err(bad("挂载目录必须为空"));
                 }
+                false
             }
             Ok(_) => return Err(bad("挂载路径必须是普通目录")),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 std::fs::create_dir(&path).map_err(system_error)?;
+                true
             }
             Err(error) => return Err(system_error(error)),
-        }
+        };
+        let requested_source = registration.requested_source.as_deref().unwrap_or(&registration.source);
         let options = ["nosuid", "nodev"]
             .into_iter()
             .chain(registration.options.iter().map(String::as_str))
@@ -558,14 +639,41 @@ impl ResourceAdministration {
                 "-o",
                 &options,
                 "--",
-                &registration.source,
+                requested_source,
             ])
             .arg(&path);
-        execute(command).await?;
-        if !mounted(registration, &read_mounts()?) {
-            return Err(bad("实际挂载来源与注册配置不符"));
+        let attempt = run_mount_diagnostic_command(command, "mount", requested_source, MOUNT_WAIT).await;
+        let observed = read_mount_instances();
+        let matching_mount = if let Ok(mounts) = &observed
+            && let Some(mount) = mounts.get(&path)
+            && let Some(source) = mount.source.as_deref()
+            && verified_mount_source(requested_source, source).await
+        {
+            Some((mount.id, source))
+        } else {
+            None
+        };
+        if let Err(failure) = attempt {
+            discard_new_mount(&path, matching_mount, created_directory).await;
+            return Err(diagnose_mount_failure(requested_source, failure).await);
         }
-        Ok(())
+
+        if let Some((mount_id, source)) = matching_mount {
+            // Keep the verified kernel source for exact checks and retain the
+            // original request for retries and startup restoration.
+            if source != requested_source && registration.requested_source.is_none() {
+                registration.requested_source = Some(requested_source.to_owned());
+            }
+            registration.source = source.to_owned();
+            Ok(Some(NewMountAttempt {
+                mount_id,
+                created_directory,
+            }))
+        } else {
+            discard_new_mount(&path, None, created_directory).await;
+            observed?;
+            Err(bad("实际挂载来源与注册配置不符"))
+        }
     }
 
     async fn finish_unmount(&self, resource: &mut Registration) -> Result<(), ApiError> {
@@ -676,16 +784,92 @@ impl ResourceAdministration {
             }
         }
 
-        resource.removed = true;
-        resource.remove_pending = false;
-        resource.removal_mount = None;
-        resource.unmount_pending = false;
-        resource.desired_mounted = false;
-        self.write_registration(resource, &mut *tx).await?;
         self.remove_cluster_membership(&resource.id, &mut tx).await?;
-        tx.commit().await.map_err(database_error)?;
+        if resource.owner == Owner::External {
+            resource.removed = true;
+            resource.remove_pending = false;
+            resource.removal_mount = None;
+            resource.unmount_pending = false;
+            resource.desired_mounted = false;
+            self.write_registration(resource, &mut *tx).await?;
+            tx.commit().await.map_err(database_error)?;
+            self.observations.unregister(&resource.id);
+            self.observations.management_changed(Some(resource.id.clone()));
+            return Ok(());
+        }
+
+        self.observations.set_snapshot_writes(&resource.id, false).await;
+        if let Err(error) = self.delete_managed_registration(resource, &mut tx).await {
+            self.observations.set_snapshot_writes(&resource.id, true).await;
+            return Err(error);
+        }
+        if let Err(error) = tx.commit().await {
+            let catalog_exists = async {
+                let mut tx = self.app.entry_store.pool().begin().await?;
+                // A locking read waits for the original transaction to finish
+                // even if its connection failed while committing.
+                let row: Option<String> =
+                    sqlx::query_scalar("SELECT CAST(id AS CHAR) FROM filesystems WHERE id = ? FOR UPDATE")
+                        .bind(resource.id.as_str())
+                        .fetch_optional(&mut *tx)
+                        .await?;
+                tx.commit().await?;
+                Ok::<_, sqlx::Error>(row.is_some())
+            }
+            .await;
+            match catalog_exists {
+                Ok(false) => {}
+                Ok(true) => {
+                    self.observations.set_snapshot_writes(&resource.id, true).await;
+                    return Err(database_error(error));
+                }
+                Err(check_error) => {
+                    tracing::error!(filesystem = %resource.id, %check_error, "could not confirm Lustre removal commit");
+                    return Err(database_error(error));
+                }
+            }
+        }
         self.observations.unregister(&resource.id);
+        self.app.policy_store.clear_console_mount_source(&resource.id);
         self.observations.management_changed(Some(resource.id.clone()));
+        Ok(())
+    }
+
+    async fn delete_managed_registration(
+        &self, resource: &Registration, tx: &mut sqlx::MySqlTransaction<'_>,
+    ) -> Result<(), ApiError> {
+        sqlx::query("DELETE FROM console_lustre_resources WHERE observer_id = ? AND filesystem_id = ?")
+            .bind(self.observer.as_bytes())
+            .bind(resource.id.as_str())
+            .execute(&mut **tx)
+            .await
+            .map_err(database_error)?;
+        sqlx::query("DELETE FROM filesystem_resource_snapshots WHERE filesystem_id = ?")
+            .bind(resource.id.as_str())
+            .execute(&mut **tx)
+            .await
+            .map_err(database_error)?;
+        sqlx::query("DELETE FROM changelog_cursor WHERE filesystem_id = ?")
+            .bind(resource.id.as_str())
+            .execute(&mut **tx)
+            .await
+            .map_err(database_error)?;
+        let deleted = sqlx::query("DELETE FROM filesystems WHERE id = ? AND registration_origin = 'console'")
+            .bind(resource.id.as_str())
+            .execute(&mut **tx)
+            .await
+            .map_err(database_error)?;
+        if deleted.rows_affected() != 1 {
+            return Err(ApiError::Internal(format!(
+                "console catalog record missing for {}",
+                resource.id
+            )));
+        }
+        sqlx::query("INSERT INTO retired_console_filesystem_ids (filesystem_id) VALUES (?)")
+            .bind(resource.id.as_str())
+            .execute(&mut **tx)
+            .await
+            .map_err(database_error)?;
         Ok(())
     }
 
@@ -756,6 +940,9 @@ impl ResourceAdministration {
         .fetch_all(&mut **tx)
         .await
         .map_err(database_error)?;
+        let active_runs = rbh_policy::PolicyStore::active_run_ids_for_filesystem(id, tx)
+            .await
+            .map_err(database_error)?;
         let operations: Vec<(u64, String)> = sqlx::query_as(
             "SELECT id, action FROM policy_operations
              WHERE filesystem = ? AND BINARY filesystem = ? AND pending_fid IS NOT NULL ORDER BY id",
@@ -780,6 +967,10 @@ impl ResourceAdministration {
         }
         if !running.is_empty() {
             reasons.push(format!("正在运行的扫描：{}", running.join("、")));
+        }
+        if !active_runs.is_empty() {
+            let ids = active_runs.iter().map(|id| format!("#{id}")).collect::<Vec<_>>();
+            reasons.push(format!("进行中的策略运行：{}", ids.join("、")));
         }
         if !operations.is_empty() {
             let operations: Vec<_> = operations
@@ -867,6 +1058,7 @@ async fn list(State(admin): State<ResourceAdministration>) -> Result<impl IntoRe
                 path: config.mount_path,
                 owner: Owner::Deployment,
                 source: String::new(),
+                requested_source: None,
                 options: Vec::new(),
                 auto_mount: false,
                 desired_mounted: false,
@@ -934,13 +1126,29 @@ async fn check(
     let placeholder = FileSystemId::new("check-pending").expect("valid placeholder filesystem id");
     let (registration, _, _) = registration(&admin, placeholder, request)?;
     if registration.owner == Owner::Daemon {
-        let (nids, _) = registration.source.split_once(":/").expect("validated Lustre source");
-        let (host, networks) = nids.split_once('@').ok_or_else(|| bad("无法从 MGS 配置提取 NID"))?;
-        let network = networks.split([',', ':']).next().unwrap_or_default();
-        let nid = format!("{host}@{network}");
-        let mut command = Command::new("/usr/sbin/lctl");
-        command.args(["ping", &nid]);
-        execute(command).await?;
+        let mut nids = configured_nids(&registration.source);
+        let probes = futures_util::future::join_all(
+            nids.by_ref()
+                .take(MAX_DIAGNOSTIC_NIDS)
+                .map(|nid| ping_nid(nid, MOUNT_WAIT)),
+        )
+        .await;
+        if !probes.iter().any(Result::is_ok) {
+            let (configured, _) = registration.source.rsplit_once(":/").expect("managed Lustre source");
+            if probes.is_empty() {
+                return Err(bad("无法从 MGS 配置提取 NID"));
+            }
+            if nids.next().is_some() {
+                return Err(ApiError::ServiceUnavailable("未能确认所有 MGS NID 的连接状态".into()));
+            }
+            let failure = probes
+                .iter()
+                .filter_map(|result| result.as_ref().err())
+                .find(|failure| matches!(failure, MountCommandFailure::Timeout))
+                .or_else(|| probes[0].as_ref().err())
+                .expect("no probe succeeded");
+            return Err(nid_error(configured, failure));
+        }
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -965,6 +1173,31 @@ async fn register(
         .await
         .map_err(|error| ApiError::Internal(error.to_string()))?;
     let mounts = read_mounts()?;
+    if let Some(filesystem) = lustre_filesystem_name(&resource.source) {
+        let clusters = admin.cluster_memberships().await.map_err(database_error)?;
+        let already_registered = records
+            .iter()
+            .filter(|r| !r.removed && r.owner != Owner::Deployment)
+            .any(|r| {
+                lustre_filesystem_name(&r.source) == Some(filesystem)
+                    && clusters
+                        .get(&(r.id.to_string(), false))
+                        .is_some_and(|cluster| cluster.name == cluster_name)
+            })
+            || catalog.iter().any(|r| {
+                clusters
+                    .get(&(r.id.to_string(), true))
+                    .is_some_and(|cluster| cluster.name == cluster_name)
+                    && mounts
+                        .get(&r.mount_path)
+                        .and_then(Option::as_deref)
+                        .and_then(lustre_filesystem_name)
+                        == Some(filesystem)
+            });
+        if already_registered {
+            return Err(bad(&format!("该集群下的 Lustre 文件系统 {filesystem} 已登记")));
+        }
+    }
     let retired_external = |fs_id: &FileSystemId| {
         resource.owner == Owner::External
             && records
@@ -982,22 +1215,34 @@ async fn register(
     {
         return Err(bad("挂载路径或挂载来源已注册"));
     }
-    // Complete activation even if the caller disconnects during the registration commit.
+    // Finish mount, registration and cleanup even if the caller disconnects.
     let view = tokio::spawn(async move {
         let _change = change_guard;
-        let mut tx = admin.app.entry_store.pool().begin().await.map_err(database_error)?;
-        let config = admin.claim_filesystem_id(&mut resource, &mut tx).await?;
-        let cluster = admin
-            .assign_cluster(&resource.id, cluster_name, false, &mut tx)
-            .await
-            .map_err(database_error)?;
-        admin.write_registration(&resource, &mut *tx).await?;
-        tx.commit().await.map_err(database_error)?;
+        let mounted_now = if mount_now {
+            admin.mount(&mut resource).await?
+        } else {
+            None
+        };
+        if let Some(attempt) = mounted_now
+            && (records.iter().any(|r| !r.removed && r.source == resource.source)
+                || catalog.iter().any(|r| {
+                    admin.observations.contains(&r.id)
+                        && mounts.get(&r.mount_path).and_then(Option::as_deref) == Some(resource.source.as_str())
+                }))
+        {
+            discard_new_mount(
+                &resource.path,
+                Some((attempt.mount_id, &resource.source)),
+                attempt.created_directory,
+            )
+            .await;
+            return Err(bad("挂载路径或挂载来源已注册"));
+        }
+        let (config, cluster) = admin
+            .persist_new_registration(&mut resource, cluster_name, mounted_now)
+            .await?;
         admin.enable_runtime(&resource, config);
         admin.observations.management_changed(Some(resource.id.clone()));
-        if mount_now && let Err(error) = admin.mount_and_record(&mut resource).await {
-            tracing::warn!(filesystem = %resource.id, ?error, "registered Lustre mount is pending");
-        }
         if let Err(error) = admin.start_baseline_if_mounted(&resource).await {
             tracing::warn!(filesystem = %resource.id, ?error, "could not refresh new Lustre registration");
         }
@@ -1015,6 +1260,59 @@ async fn register(
 }
 
 impl ResourceAdministration {
+    async fn persist_new_registration(
+        &self, resource: &mut Registration, cluster_name: String, mounted_now: Option<NewMountAttempt>,
+    ) -> Result<(FileSystemConfig, Cluster), ApiError> {
+        let pool = self.app.entry_store.pool();
+        let staged = async {
+            let mut tx = pool.begin().await.map_err(database_error)?;
+            let config = self.claim_filesystem_id(resource, &mut tx).await?;
+            let cluster = self
+                .assign_cluster(&resource.id, cluster_name, false, &mut tx)
+                .await
+                .map_err(database_error)?;
+            self.write_registration(resource, &mut *tx).await?;
+            Ok((tx, config, cluster))
+        }
+        .await;
+        let result = match staged {
+            Ok((tx, config, cluster)) => match tx.commit().await {
+                Ok(()) => Ok((config, cluster)),
+                Err(error) => {
+                    // The connection can fail after the commit reached MariaDB.
+                    // Confirm the outcome before unmounting a possible live registration.
+                    let saved = sqlx::query_scalar::<_, bool>(
+                        "SELECT EXISTS(SELECT 1 FROM console_lustre_resources WHERE observer_id = ? AND filesystem_id = ?)",
+                    )
+                    .bind(self.observer.as_bytes())
+                    .bind(resource.id.as_str())
+                    .fetch_one(pool)
+                    .await;
+                    match saved {
+                        Ok(true) => Ok((config, cluster)),
+                        Ok(false) => Err(database_error(error)),
+                        Err(check_error) => {
+                            tracing::error!(filesystem = %resource.id, path = %resource.path.display(), %check_error, "could not confirm Lustre registration commit");
+                            return Err(database_error(error));
+                        }
+                    }
+                }
+            },
+            Err(error) => Err(error),
+        };
+        if result.is_err()
+            && let Some(attempt) = mounted_now
+        {
+            discard_new_mount(
+                &resource.path,
+                Some((attempt.mount_id, &resource.source)),
+                attempt.created_directory,
+            )
+            .await;
+        }
+        result
+    }
+
     async fn start_baseline_if_mounted(&self, registration: &Registration) -> Result<(), ApiError> {
         if mounted(registration, &read_mounts()?) {
             self.start_baseline(registration).await;
@@ -1042,7 +1340,7 @@ async fn change(
             r.id == id && !r.removed && (r.owner == Owner::Deployment || !admin.deployment_ids.contains(&r.id))
         }) {
             Some(resource) => resource,
-            None if admin.observations.contains(&id) => {
+            None if admin.deployment_ids.contains(&id) => {
                 let config = admin
                     .app
                     .entry_store
@@ -1056,6 +1354,7 @@ async fn change(
                     owner: Owner::Deployment,
                     path: config.mount_path,
                     source: String::new(),
+                    requested_source: None,
                     options: Vec::new(),
                     auto_mount: false,
                     desired_mounted: false,
@@ -1091,19 +1390,6 @@ async fn change(
             admin.save(&resource).await?;
             admin.mount_and_record(&mut resource).await?;
             admin.start_baseline_if_mounted(&resource).await?;
-        }
-        Change::Unmount if resource.owner == Owner::Daemon => {
-            tokio::spawn(async move {
-                let _change = change_guard;
-                admin.finish_unmount(&mut resource).await?;
-                admin
-                    .observations
-                    .refresh(Some(&resource.id))
-                    .await
-                    .map_err(ApiError::ServiceUnavailable)
-            })
-            .await
-            .map_err(|error| ApiError::Internal(format!("unmount Lustre registration: {error}")))??;
         }
         Change::Remove if resource.owner == Owner::External => {
             remove_with_guard(admin, resource, change_guard).await?;
@@ -1199,6 +1485,9 @@ fn registration(
                     "挂载参数仅支持 flock、localflock、noflock、noatime、relatime、lazystatfs、verbose",
                 ));
             }
+            if !mount_now {
+                return Err(bad("新增文件系统必须立即挂载"));
+            }
             let source = format!("{mgs_nids}:/{filesystem}");
             let path = admin.default_mount_path()?;
             let mounts = read_mounts()?;
@@ -1208,12 +1497,7 @@ fn registration(
             (path, source, Owner::Daemon, options, auto_mount, mount_now, mount_now)
         }
     };
-    let name = source
-        .rsplit_once(":/")
-        .map(|(_, filesystem)| filesystem.split('/').next().unwrap_or(filesystem))
-        .filter(|name| !name.is_empty())
-        .unwrap_or(id.as_str())
-        .to_owned();
+    let name = lustre_filesystem_name(&source).unwrap_or(id.as_str()).to_owned();
     Ok((
         Registration {
             id,
@@ -1221,6 +1505,7 @@ fn registration(
             owner,
             path,
             source,
+            requested_source: None,
             options,
             auto_mount,
             desired_mounted,
@@ -1261,11 +1546,18 @@ fn read_mounts() -> Result<BTreeMap<PathBuf, Option<String>>, ApiError> {
 struct MountEntry {
     id: u64,
     source: Option<String>,
+    read_only: bool,
+    lustre_source: Option<String>,
 }
 
 fn read_mount_instances() -> Result<BTreeMap<PathBuf, MountEntry>, ApiError> {
     let input = std::fs::read_to_string("/proc/self/mountinfo").map_err(system_error)?;
-    Ok(input
+    Ok(parse_mount_instances(&input))
+}
+
+fn parse_mount_instances(input: &str) -> BTreeMap<PathBuf, MountEntry> {
+    let read_only = |flags: &str| flags.split(',').any(|option| option == "ro");
+    input
         .lines()
         .filter_map(|line| {
             let (left, right) = line.split_once(" - ")?;
@@ -1273,21 +1565,26 @@ fn read_mount_instances() -> Result<BTreeMap<PathBuf, MountEntry>, ApiError> {
             let id = fields.next()?.parse().ok()?;
             let root = fields.nth(2)?;
             let path = decode_mount_field(fields.next()?)?;
+            let mount_flags = fields.next()?;
             let mut parts = right.split_ascii_whitespace();
-            let fs = parts.next()?;
-            let source = if fs == "lustre" {
-                // A subtree bind can share the same source; register full roots only.
-                if root == "/" {
-                    parts.next().and_then(decode_mount_field)
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            Some((PathBuf::from(path), MountEntry { id, source }))
+            let is_lustre = parts.next()? == "lustre";
+            let source = parts.next()?;
+            let superblock_flags = parts.next()?;
+            let read_only = read_only(mount_flags) || read_only(superblock_flags);
+            // A subtree bind can share the same source; register full roots only.
+            let lustre_source = is_lustre.then(|| decode_mount_field(source)).flatten();
+            let source = if root == "/" { lustre_source.clone() } else { None };
+            Some((
+                PathBuf::from(path),
+                MountEntry {
+                    id,
+                    source,
+                    read_only,
+                    lustre_source,
+                },
+            ))
         })
-        .collect())
+        .collect()
 }
 
 pub(crate) fn registered_mount_present(path: &Path, source: &str) -> Result<bool, ApiError> {
@@ -1296,6 +1593,283 @@ pub(crate) fn registered_mount_present(path: &Path, source: &str) -> Result<bool
 
 fn mounted(resource: &Registration, mounts: &BTreeMap<PathBuf, Option<String>>) -> bool {
     mounts.get(&resource.path).and_then(Option::as_deref) == Some(resource.source.as_str())
+}
+
+async fn discard_new_mount(path: &Path, mount: Option<(u64, &str)>, created_directory: bool) {
+    let cleanup = async {
+        if let Some((id, source)) = mount
+            && let Some(current) = read_mount_instances()?.get(path)
+            && current.id == id
+            && current.source.as_deref() == Some(source)
+        {
+            let mut command = Command::new("/usr/bin/umount");
+            command.args(["--no-canonicalize", "--"]).arg(path);
+            execute(command).await?;
+        }
+        if !created_directory {
+            return Ok(());
+        }
+        match std::fs::remove_dir(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(system_error(error)),
+        }
+    }
+    .await;
+    if let Err(error) = cleanup {
+        tracing::warn!(path = %path.display(), ?error, "could not clean up newly created Lustre mount");
+    }
+}
+
+async fn verified_mount_source(requested: &str, actual: &str) -> bool {
+    if requested == actual {
+        return true;
+    }
+    if requested.rsplit_once(":/").map(|(_, path)| path) != actual.rsplit_once(":/").map(|(_, path)| path) {
+        return false;
+    }
+    let requested: Vec<_> = configured_nids(requested).collect();
+    let actual: Vec<_> = configured_nids(actual).collect();
+    if requested.is_empty() || requested.len() != actual.len() {
+        return false;
+    }
+    let checks = requested
+        .into_iter()
+        .zip(actual)
+        .map(|(expected, observed)| matching_nid(expected, observed));
+    tokio::time::timeout(NID_DIAGNOSTIC_WAIT, futures_util::future::join_all(checks))
+        .await
+        .is_ok_and(|matches| matches.into_iter().all(std::convert::identity))
+}
+
+async fn matching_nid(expected: &str, observed: &str) -> bool {
+    use std::net::IpAddr;
+    if expected == observed {
+        return true;
+    }
+    let (expected_address, expected_network) = expected.rsplit_once('@').expect("parsed NID");
+    let (actual_address, actual_network) = observed.rsplit_once('@').expect("parsed NID");
+    if normalized_network(expected_network) != normalized_network(actual_network) {
+        return false;
+    }
+    let parse_ip = |address: &str| -> Option<IpAddr> {
+        address
+            .strip_prefix('[')
+            .and_then(|address| address.strip_suffix(']'))
+            .unwrap_or(address)
+            .parse()
+            .ok()
+    };
+    let Some(actual_ip) = parse_ip(actual_address) else {
+        return expected_address == actual_address;
+    };
+    if let Some(expected_ip) = parse_ip(expected_address) {
+        return expected_ip == actual_ip;
+    }
+    match tokio::net::lookup_host((expected_address, 0)).await {
+        Ok(mut addresses) => addresses.any(|address| address.ip() == actual_ip),
+        Err(_) => false,
+    }
+}
+
+fn normalized_network(network: &str) -> (&str, Option<u32>) {
+    let kind = network.trim_end_matches(|character: char| character.is_ascii_digit());
+    let number = &network[kind.len()..];
+    (
+        kind,
+        if number.is_empty() {
+            Some(0)
+        } else {
+            number.parse().ok()
+        },
+    )
+}
+
+fn lustre_filesystem_name(source: &str) -> Option<&str> {
+    source
+        .rsplit_once(":/")?
+        .1
+        .split('/')
+        .next()
+        .filter(|name| !name.is_empty())
+}
+
+fn configured_nids(source: &str) -> impl Iterator<Item = &str> {
+    let mut remaining = source.rsplit_once(":/").map_or("", |(nids, _)| nids);
+    std::iter::from_fn(move || {
+        let at = remaining.find('@')?;
+        // A separator follows the network name. The address can itself contain
+        // colons, including in a non-bracketed IPv6 NID.
+        let separator = remaining[at + 1..].find([',', ':']).map(|index| at + 1 + index);
+        let (nid, next) = separator.map_or((remaining, ""), |index| (&remaining[..index], &remaining[index + 1..]));
+        remaining = next;
+        Some(nid)
+    })
+}
+
+#[derive(Debug, thiserror::Error)]
+enum MountCommandFailure {
+    #[error("command timed out")]
+    Timeout,
+    #[error("command exited with status {0}")]
+    Exit(i32),
+    #[error("command was terminated by a signal")]
+    Signaled,
+    #[error("command I/O failed: {0}")]
+    Io(#[source] io::Error),
+}
+
+async fn read_mount_diagnostic(
+    mut stream: impl tokio::io::AsyncRead + Unpin, diagnostic: &mut Vec<u8>,
+) -> io::Result<()> {
+    let mut buffer = [0; 1024];
+    loop {
+        let count = stream.read(&mut buffer).await?;
+        if count == 0 {
+            return Ok(());
+        }
+        let retained = count.min(MAX_COMMAND_DIAGNOSTIC_BYTES - diagnostic.len());
+        diagnostic.extend_from_slice(&buffer[..retained]);
+    }
+}
+
+async fn run_mount_diagnostic_command(
+    mut command: Command, operation: &'static str, target: &str, wait: Duration,
+) -> Result<(), MountCommandFailure> {
+    use nix::{
+        errno::Errno,
+        sys::signal::{Signal, killpg},
+        unistd::Pid,
+    };
+
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .process_group(0)
+        .spawn()
+        .map_err(|error| {
+            tracing::warn!(operation, target, %error, "could not start Lustre command");
+            MountCommandFailure::Io(error)
+        })?;
+    let group = child.id().map(|pid| Pid::from_raw(pid as i32));
+    let stdout = child.stdout.take().expect("stdout was piped");
+    let stderr = child.stderr.take().expect("stderr was piped");
+    let mut stdout_diagnostic = Vec::new();
+    let mut stderr_diagnostic = Vec::new();
+    let output = tokio::time::timeout(wait, async {
+        tokio::try_join!(
+            child.wait(),
+            read_mount_diagnostic(stdout, &mut stdout_diagnostic),
+            read_mount_diagnostic(stderr, &mut stderr_diagnostic),
+        )
+    })
+    .await;
+    if !matches!(output, Ok(Ok(_)))
+        && let Some(group) = group
+        && let Err(error) = killpg(group, Signal::SIGKILL)
+        && error != Errno::ESRCH
+    {
+        tracing::warn!(operation, target, %error, "could not stop Lustre command group");
+    }
+    let failure = match output {
+        Ok(Ok((status, (), ()))) if status.success() => return Ok(()),
+        Ok(Ok((status, (), ()))) => status
+            .code()
+            .map_or(MountCommandFailure::Signaled, MountCommandFailure::Exit),
+        Ok(Err(error)) => MountCommandFailure::Io(error),
+        Err(_) => MountCommandFailure::Timeout,
+    };
+    let exit_code = match &failure {
+        MountCommandFailure::Exit(code) => Some(*code),
+        _ => None,
+    };
+    let io_error = match &failure {
+        MountCommandFailure::Io(error) => Some(error),
+        _ => None,
+    };
+    tracing::warn!(operation, target, ?failure, ?exit_code, ?io_error,
+        stdout = %String::from_utf8_lossy(&stdout_diagnostic),
+        stderr = %String::from_utf8_lossy(&stderr_diagnostic), "Lustre command failed");
+    Err(failure)
+}
+
+async fn ping_nid(nid: &str, wait: Duration) -> Result<(), MountCommandFailure> {
+    let mut command = Command::new("/usr/sbin/lctl");
+    command.arg("ping").arg(nid);
+    match run_mount_diagnostic_command(command, "ping", nid, wait).await {
+        Err(MountCommandFailure::Exit(code)) if code == nix::errno::Errno::ETIMEDOUT as i32 => {
+            Err(MountCommandFailure::Timeout)
+        }
+        result => result,
+    }
+}
+
+fn nid_error(nid: &str, failure: &MountCommandFailure) -> ApiError {
+    match failure {
+        MountCommandFailure::Timeout => ApiError::ServiceUnavailable(format!("连接文件系统 NID 超时：{nid}")),
+        MountCommandFailure::Exit(_) => bad(&format!("连接文件系统 NID 失败：{nid}，未能确认 LNet 可达")),
+        MountCommandFailure::Signaled | MountCommandFailure::Io(_) => {
+            ApiError::ServiceUnavailable(format!("无法完成文件系统 NID 探测：{nid}"))
+        }
+    }
+}
+
+async fn diagnose_mount_failure(source: &str, failure: MountCommandFailure) -> ApiError {
+    let filesystem = lustre_filesystem_name(source).unwrap_or(source);
+    // Local execution failures cannot be diagnosed with network reachability.
+    if matches!(failure, MountCommandFailure::Io(_) | MountCommandFailure::Signaled) {
+        return ApiError::ServiceUnavailable(format!(
+            "Lustre 文件系统 {filesystem} 挂载失败。请检查本机 Lustre 客户端服务。"
+        ));
+    }
+    let mut nids = configured_nids(source);
+    let probes = futures_util::future::join_all(
+        nids.by_ref()
+            .take(MAX_DIAGNOSTIC_NIDS)
+            .map(|nid| ping_nid(nid, NID_DIAGNOSTIC_WAIT)),
+    )
+    .await;
+    mount_failure_message(filesystem, &failure, &probes, nids.next().is_none())
+}
+
+fn mount_failure_message(
+    filesystem: &str, failure: &MountCommandFailure, probes: &[Result<(), MountCommandFailure>], checked_all: bool,
+) -> ApiError {
+    if probes.iter().any(Result::is_ok) {
+        let message = format!("Lustre 文件系统 {filesystem} 挂载失败。请核对文件系统名称，并确认 MGS 服务状态。");
+        return if matches!(failure, MountCommandFailure::Timeout) {
+            ApiError::ServiceUnavailable(message)
+        } else {
+            bad(&message)
+        };
+    }
+
+    if checked_all
+        && !probes.is_empty()
+        && probes.iter().all(|result| match result {
+            Err(MountCommandFailure::Timeout) => true,
+            Err(MountCommandFailure::Exit(code)) => matches!(
+                nix::errno::Errno::from_raw(*code),
+                nix::errno::Errno::EHOSTUNREACH | nix::errno::Errno::ENETUNREACH | nix::errno::Errno::EHOSTDOWN
+            ),
+            _ => false,
+        })
+    {
+        let message = format!("Lustre 文件系统 {filesystem} 挂载失败，MGS NID 不可达。");
+        if probes
+            .iter()
+            .any(|result| matches!(result, Err(MountCommandFailure::Timeout)))
+        {
+            return ApiError::ServiceUnavailable(message);
+        }
+        return bad(&message);
+    }
+
+    ApiError::ServiceUnavailable(format!(
+        "Lustre 文件系统 {filesystem} 挂载失败。无法确认 MGS NID 是否可达。"
+    ))
 }
 
 async fn execute(mut command: Command) -> Result<(), ApiError> {
@@ -1308,10 +1882,11 @@ async fn execute(mut command: Command) -> Result<(), ApiError> {
     }
     if !output.status.success() {
         let message = String::from_utf8_lossy(&output.stderr);
-        let last = message.lines().rev().find(|line| !line.trim().is_empty());
+        let diagnostic = message.lines().find(|line| !line.trim().is_empty());
         return Err(bad(&format!(
             "Lustre 命令失败：{}",
-            last.unwrap_or("命令返回非零状态")
+            diagnostic
+                .unwrap_or("命令返回非零状态")
                 .trim()
                 .chars()
                 .take(300)
@@ -1331,4 +1906,111 @@ fn database_error(error: sqlx::Error) -> ApiError {
 
 fn system_error(error: std::io::Error) -> ApiError {
     ApiError::ServiceUnavailable(format!("本机挂载服务失败：{error}"))
+}
+
+#[cfg(test)]
+impl ResourceAdministration {
+    // Seed an existing managed registration for tests that do not require a live Lustre server.
+    pub(crate) async fn seed_managed_registration(&self, request: serde_json::Value) -> serde_json::Value {
+        let request = serde_json::from_value(request).unwrap();
+        let id = FileSystemId::new("pending").unwrap();
+        let (mut resource, cluster_name, _) = registration(self, id, request).unwrap();
+        resource.desired_mounted = false;
+        let (config, cluster) = self
+            .persist_new_registration(&mut resource, cluster_name, None)
+            .await
+            .unwrap();
+        self.enable_runtime(&resource, config);
+        self.observations.management_changed(Some(resource.id.clone()));
+        self.observations.refresh(Some(&resource.id)).await.unwrap();
+        serde_json::to_value(RegistrationView {
+            registration: resource,
+            mounted: Some(false),
+            cluster: Some(cluster),
+        })
+        .unwrap()
+    }
+}
+
+#[cfg(test)]
+mod mount_diagnostic_tests {
+    use super::*;
+
+    #[test]
+    fn mountinfo_detects_mount_and_superblock_read_only_flags() {
+        let mounts = parse_mount_instances(concat!(
+            "10 1 0:1 / /mnt/a rw - lustre mgs@tcp:/test ro,flock\n",
+            "11 1 0:1 / /mnt/b ro - lustre mgs@tcp:/test rw,flock\n",
+            "12 1 0:1 / /mnt/c rw - lustre mgs@tcp:/test rw,flock",
+        ));
+        assert!(mounts[Path::new("/mnt/a")].read_only);
+        assert!(mounts[Path::new("/mnt/b")].read_only);
+        assert!(!mounts[Path::new("/mnt/c")].read_only);
+    }
+
+    #[tokio::test]
+    async fn validates_normalized_nids_and_filesystem_for_new_mounts() {
+        let request = "192.0.2.1@tcp0:[2001:0db8::1]@tcp:/testfs";
+        assert!(verified_mount_source(request, "192.0.2.1@tcp:2001:db8::1@tcp:/testfs").await);
+        assert!(!verified_mount_source(request, "192.0.2.9@tcp:2001:db8::1@tcp:/testfs").await);
+        assert!(!verified_mount_source(request, "192.0.2.1@tcp:2001:db8::1@tcp:/otherfs").await);
+
+        let dns_request = "localhost@tcp:/testfs";
+        assert!(verified_mount_source(dns_request, "127.0.0.1@tcp:/testfs").await);
+        assert!(!verified_mount_source(dns_request, "192.0.2.1@tcp:/testfs").await);
+    }
+
+    #[test]
+    fn recognizes_multiple_nids_and_ipv6() {
+        let source = "192.0.2.1@tcp,192.0.2.2@tcp:[2001:db8::1]@tcp:2001:db8::2@tcp:/testfs";
+        assert_eq!(lustre_filesystem_name(source), Some("testfs"));
+        assert_eq!(
+            configured_nids(source).collect::<Vec<_>>(),
+            ["192.0.2.1@tcp", "192.0.2.2@tcp", "[2001:db8::1]@tcp", "2001:db8::2@tcp"]
+        );
+    }
+
+    #[test]
+    fn distinguishes_mount_failures_by_nid_reachability() {
+        let responsive = mount_failure_message(
+            "testfs",
+            &MountCommandFailure::Timeout,
+            &[Err(MountCommandFailure::Timeout), Ok(())],
+            true,
+        );
+        assert!(matches!(responsive, ApiError::ServiceUnavailable(message)
+            if message == "Lustre 文件系统 testfs 挂载失败。请核对文件系统名称，并确认 MGS 服务状态。"));
+        let unreachable = mount_failure_message(
+            "testfs",
+            &MountCommandFailure::Exit(32),
+            &[Err(MountCommandFailure::Timeout), Err(MountCommandFailure::Exit(113))],
+            true,
+        );
+        assert!(matches!(unreachable, ApiError::ServiceUnavailable(message)
+            if message == "Lustre 文件系统 testfs 挂载失败，MGS NID 不可达。"));
+        let inconclusive = mount_failure_message(
+            "testfs",
+            &MountCommandFailure::Timeout,
+            &[Err(MountCommandFailure::Exit(nix::errno::Errno::EINVAL as i32))],
+            true,
+        );
+        assert!(matches!(inconclusive, ApiError::ServiceUnavailable(message)
+            if message == "Lustre 文件系统 testfs 挂载失败。无法确认 MGS NID 是否可达。"));
+    }
+
+    #[tokio::test]
+    async fn bounds_a_hung_command_and_reports_a_plain_exit_separately() {
+        let mut stalled = Command::new("/bin/sh");
+        stalled.args(["-c", "printf 'internal diagnostic' >&2; sleep 60"]);
+        assert!(matches!(
+            run_mount_diagnostic_command(stalled, "test", "fixture", Duration::from_millis(200)).await,
+            Err(MountCommandFailure::Timeout)
+        ));
+        let mut exited = Command::new("/bin/sh");
+        exited.args(["-c", "printf 'internal diagnostic' >&2; exit 32"]);
+        assert!(matches!(
+            run_mount_diagnostic_command(exited, "test", "fixture", Duration::from_secs(2)).await,
+            Err(MountCommandFailure::Exit(32))
+        ));
+    }
 }

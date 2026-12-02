@@ -229,9 +229,9 @@ if [[ "${RBH_TEST_CONSOLE:-0}" == 1 ]]; then
         sleep 1
     done
     [[ -n "$first" && -n "$current" && "$current" != "$first" ]] || die 'scheduler did not advance the resource snapshot'
-    assert_contains "$(curl -fsS "$API/api/filesystems")" '"mountStatus":"unmounted"' "Lustre inventory"
+    assert_contains "$(curl -fsS "$API/api/filesystems")" '"mountStatus":"abnormal"' "Lustre inventory"
     detail="$(curl -fsS "$API/api/filesystems/detail?filesystem=$FILESYSTEM")"
-    assert_contains "$detail" '"mountStatus":"unmounted"' "Lustre resource detail"
+    assert_contains "$detail" '"mountStatus":"abnormal"' "Lustre resource detail"
     assert_contains "$detail" '"capacity":{"status":"missing"' "missing Lustre capacity"
     curl -fsS -X POST "$API/api/filesystems/refresh?filesystem=$FILESYSTEM" >/dev/null
 fi

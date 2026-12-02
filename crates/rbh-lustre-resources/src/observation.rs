@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub(crate) enum MountStatus {
     Mounted,
-    Unmounted,
-    Unknown,
+    #[serde(alias = "unmounted", alias = "unknown")]
+    Abnormal,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -54,6 +54,65 @@ impl ResourceView {
             preview_available,
         }
     }
+
+    pub fn id(&self) -> &FileSystemId {
+        &self.snapshot.id
+    }
+
+    pub fn mount_path(&self) -> &str {
+        &self.snapshot.mount_path
+    }
+
+    pub fn mark_mount_abnormal(&mut self, reason: &str) {
+        let inventory = &self.snapshot.inventory;
+        if matches!(inventory.mount_status, MountStatus::Abnormal) && inventory.reason.as_deref() == Some(reason) {
+            return;
+        }
+        self.snapshot.observed_at = None;
+        self.snapshot.inventory = FilesystemInventory::unavailable(CollectionStatus::Unavailable, reason.to_owned());
+        self.preview_available = false;
+    }
+
+    pub fn observed_mount(&self) -> Option<(&str, Option<u64>)> {
+        self.snapshot
+            .inventory
+            .mount
+            .as_ref()
+            .map(|mount| (mount.source.as_str(), mount.mount_info_id))
+    }
+
+    pub fn confirm_live_mount(&mut self, source: &str, read_only: bool, mount_info_id: u64) {
+        let inventory = &mut self.snapshot.inventory;
+        // The mount table proves presence, while a failed mount probe can still
+        // report that the client cannot access this mount.
+        if matches!(inventory.mount_status, MountStatus::Abnormal)
+            && matches!(inventory.collection_status, CollectionStatus::Error)
+        {
+            return;
+        }
+        if let Some(mount) = inventory
+            .mount
+            .as_mut()
+            .filter(|mount| mount.source == source && mount.mount_info_id.is_none_or(|id| id == mount_info_id))
+        {
+            mount.read_only = read_only;
+            mount.mount_info_id = Some(mount_info_id);
+        } else {
+            self.snapshot.observed_at = None;
+            *inventory = FilesystemInventory::pending();
+            inventory.mount_status = MountStatus::Mounted;
+            inventory.mount = Some(MountResource {
+                source: source.to_owned(),
+                read_only,
+                mount_info_id: Some(mount_info_id),
+            });
+            self.preview_available = false;
+        }
+        if read_only {
+            inventory.tiering_available = false;
+            self.preview_available = false;
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -83,6 +142,8 @@ pub(crate) struct FilesystemInventory {
 pub(crate) struct MountResource {
     pub(crate) source: String,
     pub(crate) read_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) mount_info_id: Option<u64>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -134,32 +195,37 @@ impl ResourceSnapshot {
             id: config.id.clone(),
             mount_path: config.mount_path.display().to_string(),
             observed_at: None,
-            inventory: FilesystemInventory {
-                mount_status: MountStatus::Unknown,
-                collection_status: CollectionStatus::Pending,
-                mount: None,
-                capacity: Capacity::pending(),
-                pools: None,
-                ost_indices: None,
-                osts: None,
-                mdt_names: None,
-                mdts: None,
-                mdt_reason: None,
-                tiering_available: false,
-                reason: Some("collection_pending".to_owned()),
-            },
+            inventory: FilesystemInventory::pending(),
         }
     }
 }
 
 impl FilesystemInventory {
-    pub(crate) fn unavailable(mount_status: MountStatus, reason: String) -> Self {
-        let (collection_status, capacity_status) = match mount_status {
-            MountStatus::Unmounted => (CollectionStatus::Unavailable, CapacityStatus::Missing),
-            _ => (CollectionStatus::Error, CapacityStatus::Error),
+    fn pending() -> Self {
+        Self {
+            mount_status: MountStatus::Abnormal,
+            collection_status: CollectionStatus::Pending,
+            mount: None,
+            capacity: Capacity::pending(),
+            pools: None,
+            ost_indices: None,
+            osts: None,
+            mdt_names: None,
+            mdts: None,
+            mdt_reason: None,
+            tiering_available: false,
+            reason: Some("collection_pending".to_owned()),
+        }
+    }
+
+    pub(crate) fn unavailable(collection_status: CollectionStatus, reason: String) -> Self {
+        let capacity_status = if matches!(collection_status, CollectionStatus::Unavailable) {
+            CapacityStatus::Missing
+        } else {
+            CapacityStatus::Error
         };
         Self {
-            mount_status,
+            mount_status: MountStatus::Abnormal,
             collection_status,
             mount: None,
             capacity: Capacity::unavailable(capacity_status, reason.clone()),
@@ -171,6 +237,20 @@ impl FilesystemInventory {
             mdt_reason: None,
             tiering_available: false,
             reason: Some(reason),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_snapshot_mount_states_deserialize_as_abnormal() {
+        for legacy in ["unmounted", "unknown"] {
+            let value = serde::de::value::StrDeserializer::<serde::de::value::Error>::new(legacy);
+            let status = MountStatus::deserialize(value).unwrap();
+            assert!(matches!(status, MountStatus::Abnormal));
         }
     }
 }

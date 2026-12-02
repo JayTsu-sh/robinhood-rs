@@ -34,21 +34,25 @@ async function expectSettledCount(read: () => number, expected: number) {
   expect(read()).toBe(expected);
 }
 
-test('creates a Lustre mount even when a background read fails during editing', async ({ page }) => {
+test('keeps the add form open on mount failure and can retry after a background read fails', async ({ page }) => {
   const send = await controlResourceEvents(page);
   let registered = false;
   let managementFails = false;
+  let mountFails = true;
   const path = '/mnt/new-fs';
   const record = {
     id: 'new-fs', name: 'labfs', cluster: { id: 'cluster-a', name: '测试集群' }, path, source: '192.0.2.1@tcp:/labfs', owner: 'daemon',
     options: [], autoMount: true, desiredMounted: true,
   } satisfies ResourceRegistration;
+  await page.route('**/api/filesystems/management/check', (route) =>
+    route.fulfill({ status: 400, json: { error: 'MGS NID 不可达' } }));
   await page.route('**/api/filesystems/management', (route) => {
     if (route.request().method() === 'POST') {
       expect(route.request().postDataJSON()).toEqual({
         clusterName: record.cluster.name,
-        mount: { type: 'managed', filesystem: 'labfs', mgsNids: '192.0.2.1@tcp', autoMount: true, mountNow: true },
+        mount: { type: 'managed', filesystem: 'labfs', mgsNids: '192.0.2.1@tcp', autoMount: true },
       });
+      if (mountFails) return route.fulfill({ status: 400, json: { error: 'Lustre 文件系统 labfs 挂载失败。请核对文件系统名称，并确认 MGS 服务状态。' } });
       registered = true;
       return route.fulfill({ status: 201, json: record });
     }
@@ -74,11 +78,20 @@ test('creates a Lustre mount even when a background read fails during editing', 
   await expect(form.getByLabel('接入方式')).toHaveCount(0);
   await form.getByLabel('Lustre 文件系统名称').fill('labfs');
   await form.getByLabel('MGS NID').fill('192.0.2.1@tcp');
+  await form.getByRole('button', { name: '测试连接', exact: true }).click();
+  await expect(form.getByText('MGS NID 不可达', { exact: true })).toBeVisible();
+  await expect(form.getByLabel('MGS NID')).toHaveValue('192.0.2.1@tcp');
+  await expect(page.getByRole('link', { name: record.name })).toHaveCount(0);
   managementFails = true;
   await send('management', '*');
   await expect(page.getByText('挂载信息暂时不可用')).toBeAttached();
   await expect(form.getByLabel('MGS NID')).toHaveValue('192.0.2.1@tcp');
   managementFails = false;
+  await form.getByRole('button', { name: '添加', exact: true }).click();
+  await expect(form.getByText('Lustre 文件系统 labfs 挂载失败。请核对文件系统名称，并确认 MGS 服务状态。', { exact: true })).toBeVisible();
+  await expect(form.getByLabel('MGS NID')).toHaveValue('192.0.2.1@tcp');
+  await expect(page.getByRole('link', { name: record.name })).toHaveCount(0);
+  mountFails = false;
   await form.getByRole('button', { name: '添加', exact: true }).click();
   await expect(page.getByRole('link', { name: record.name })).toBeVisible();
   await page.getByRole('button', { name: '添加文件系统' }).click();
@@ -101,13 +114,13 @@ test('shows a restored mount and shares managed removal between the list and det
   let submitted = 0;
   const blocker = '关联策略：冷池迁移（已停用）';
   const managementReady = Promise.withResolvers<void>();
-  const staleSnapshot = {
-    id, mountPath: path, mountStatus: 'unmounted', mount: null, collectionStatus: 'unavailable',
-    observedAt: 1795852800, tieringAvailable: false, reason: 'not_a_lustre_mount',
-    capacity: { status: 'missing', attemptedAt: 1795852800, sample: null, reason: 'not_a_lustre_mount' }, pools: null,
+  const snapshotAfterMount = {
+    id, mountPath: path, mountStatus: 'mounted', mount: { source, readOnly: false }, collectionStatus: 'pending',
+    observedAt: null, tieringAvailable: false, reason: 'collection_pending',
+    capacity: { status: 'missing', attemptedAt: null, sample: null, reason: null }, pools: null,
   };
-  await page.route('**/api/filesystems', (route) => route.fulfill({ json: registered ? [staleSnapshot] : [] }));
-  await page.route('**/api/filesystems/detail?filesystem=restored-fs', (route) => route.fulfill({ json: staleSnapshot }));
+  await page.route('**/api/filesystems', (route) => route.fulfill({ json: registered ? [snapshotAfterMount] : [] }));
+  await page.route('**/api/filesystems/detail?filesystem=restored-fs', (route) => route.fulfill({ json: snapshotAfterMount }));
   await page.route('**/api/filesystems/management', async (route) => {
     await managementReady.promise;
     await route.fulfill({ json: {
@@ -139,11 +152,10 @@ test('shows a restored mount and shares managed removal between the list and det
     managementReady.resolve();
   }
   await expect(row).toContainText('已挂载');
-  await expect(row).toContainText('正在等待首次资源快照');
+  await expect(row.getByRole('cell').nth(6)).toContainText('--');
   const metrics = page.locator('.lustre-metric-value');
-  // 注册态 mounted=true 经 withLiveMountStatus 归一为 mounted + collection pending，
-  // 该集群落「待确认集群」，未归属挂载点为空，故只有待确认项为 1。
-  await expect(metrics).toHaveText(['0', '0', '1', '0']);
+  // 挂载已确认，等待容量采集不改变挂载健康。
+  await expect(metrics).toHaveText(['1', '0', '0']);
   const label = '卸载并移除';
   // 操作列去掉「详情」后全部平铺展示，不再折叠到「⋮」下拉菜单；移除按钮简写为「移除」。
   await expect(row.getByRole('link', { name: '详情' })).toHaveCount(0);
@@ -194,7 +206,7 @@ test('shows a restored mount and shares managed removal between the list and det
   await expect(confirm).toBeEnabled();
   await confirm.click();
   await expect(page).toHaveURL(/resources$/);
-  await expect(metrics).toHaveText(['0', '0', '0', '0']);
+  await expect(metrics).toHaveText(['0', '0', '0']);
   await expect(row).toHaveCount(0);
 });
 
@@ -206,13 +218,14 @@ test('filters whole clusters, retains the filter on return, and retries the fail
   const resources = () => [
     { id: 'first', name: longName, path: longPath, mounted, cluster: { id: 'shared', name } },
     { id: 'second', name: '等待采集的成员', path: '/mnt/second', mounted: true, cluster: { id: 'shared', name } },
-    { id: 'waiting', name: '待确认集群成员', path: '/mnt/waiting', mounted: true, cluster: { id: 'pending', name: '待确认集群' } },
+    { id: 'waiting', name: '探测超时成员', path: '/mnt/waiting', mounted: true, cluster: { id: 'timeout', name: '异常集群' } },
     { id: 'healthy', name: '正常集群成员', path: '/mnt/healthy', mounted: true, cluster: { id: 'healthy', name: '独立集群' } },
   ];
-  const snapshot = ({ id, path }: ReturnType<typeof resources>[number]) => ({
-    id, mountPath: path, mountStatus: id === 'healthy' ? 'mounted' : 'unknown',
-    collectionStatus: id === 'healthy' ? 'collected' : 'pending',
-    observedAt: null, tieringAvailable: false, reason: null, mount: null,
+  const snapshot = ({ id, path, mounted }: ReturnType<typeof resources>[number]) => ({
+    id, mountPath: path, mountStatus: mounted && id !== 'waiting' ? 'mounted' : 'abnormal',
+    collectionStatus: id === 'healthy' ? 'collected' : id === 'waiting' ? 'error' : 'pending',
+    observedAt: null, tieringAvailable: false,
+    reason: id === 'waiting' ? 'probe_timed_out' : mounted ? null : 'collection_pending', mount: null,
     capacity: { status: 'missing', attemptedAt: null, sample: null, reason: null }, pools: null,
   });
   await page.route('**/api/filesystems', (route) => route.fulfill({ json: resources().map(snapshot) }));
@@ -234,24 +247,25 @@ test('filters whole clusters, retains the filter on return, and retries the fail
   await page.setViewportSize({ width: 390, height: 850 });
   await page.goto('/console/#/resources');
   const metrics = page.locator('.lustre-metric-value');
-  await expect(metrics).toHaveText(['1', '1', '1', '1']);
-  await expect(page.getByText('待确认集群成员')).toBeVisible();
+  await expect(metrics).toHaveText(['1', '2', '1']);
+  const timeoutRow = page.getByRole('row').filter({ hasText: '探测超时成员' });
+  await expect(timeoutRow).toContainText('挂载探测超时');
+  await expect(timeoutRow.getByRole('cell').nth(6)).toHaveText('--');
   const normalButton = page.getByRole('button', { name: '筛选正常集群' });
   const abnormalButton = page.getByRole('button', { name: '筛选异常集群' });
-  const pendingButton = page.getByRole('button', { name: '筛选待确认集群' });
   // 直接点击统计卡：URL 与 aria-pressed 同步，表格按整集群保留该集群的全部成员行。
   await abnormalButton.click();
   await expect(page).toHaveURL(/#\/resources\?health=abnormal$/);
   await expect(abnormalButton).toHaveAttribute('aria-pressed', 'true');
   await expect(normalButton).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByRole('row').filter({ hasText: name })).toHaveCount(2);
-  await expect(page.getByText('待确认集群成员')).toHaveCount(0);
+  await expect(timeoutRow).toBeVisible();
   await expect(page.getByRole('row').filter({ hasText: '正常集群成员' })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
   const row = page.getByRole('row').filter({ hasText: longName });
   await expect(row.getByRole('cell').nth(3)).toHaveText(longPath);
-  await row.getByRole('button', { name: '挂载异常' }).press('Enter');
+  await row.getByRole('button', { name: '错误详情' }).press('Enter');
   await expect(page.getByText('连接超时', { exact: true })).toBeVisible();
   // 关闭挂载失败 Popover，避免它浮在抽屉页签上拦截点击。
   await page.keyboard.press('Escape');
@@ -269,29 +283,22 @@ test('filters whole clusters, retains the filter on return, and retries the fail
   await expect(page.getByRole('row').filter({ hasText: name })).toHaveCount(2);
   await row.getByRole('button', { name: '重试挂载', exact: true }).click();
   await page.getByRole('dialog', { name: '重试挂载' }).getByRole('button', { name: '确认' }).click();
-  await expect(metrics).toHaveText(['1', '0', '2', '1']);
+  await expect(metrics).toHaveText(['2', '1', '1']);
   await expect(row).toHaveCount(0);
   await page.goto('/console/#/resources');
   await expect(row).toContainText('已挂载');
-  // 再次点击已激活的统计按钮：清除筛选、行恢复全量；正常/待确认按钮同样可点可清。
+  // 再次点击已激活的统计按钮后恢复全部成员。
   await normalButton.click();
   await expect(page).toHaveURL(/#\/resources\?health=normal$/);
   await expect(normalButton).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('row').filter({ hasText: '正常集群成员' })).toHaveCount(1);
-  await expect(row).toHaveCount(0);
+  await expect(row).toHaveCount(1);
   await normalButton.click();
   await expect(page).toHaveURL(/#\/resources$/);
   await expect(normalButton).toHaveAttribute('aria-pressed', 'false');
   await expect(row).toHaveCount(1);
-  await pendingButton.click();
-  await expect(page).toHaveURL(/#\/resources\?health=pending$/);
-  await expect(pendingButton).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('row').filter({ hasText: name })).toHaveCount(2);
-  await expect(page.getByRole('row').filter({ hasText: '待确认集群成员' })).toHaveCount(1);
-  await expect(page.getByRole('row').filter({ hasText: '正常集群成员' })).toHaveCount(0);
-  await pendingButton.click();
-  await expect(page).toHaveURL(/#\/resources$/);
-  await expect(page.getByRole('row').filter({ hasText: '正常集群成员' })).toHaveCount(1);
+  await expect(timeoutRow).toBeVisible();
+  await expect(page.getByRole('button', { name: '筛选待确认集群' })).toHaveCount(0);
 });
 
 test('shows -- statistics and disables cluster filters when mount ownership is unavailable', async ({ page }) => {
@@ -304,10 +311,10 @@ test('shows -- statistics and disables cluster filters when mount ownership is u
   await page.route('**/api/filesystems/management', (route) => route.fulfill({ status: 503, json: { error: '挂载信息暂时不可用' } }));
   await page.goto('/console/#/resources');
   const metrics = page.locator('.lustre-metric-value');
-  // 从未成功读取归属：四项统计显示 --，四个按钮禁用且点击不改 URL、不过滤行。
-  await expect(metrics).toHaveText(['--', '--', '--', '--']);
+  // 归属尚未读取成功时，统计显示 --，筛选按钮禁用。
+  await expect(metrics).toHaveText(['--', '--', '--']);
   const buttons = page.locator('.lustre-metric');
-  await expect(buttons).toHaveCount(4);
+  await expect(buttons).toHaveCount(3);
   for (const button of await buttons.all()) {
     await expect(button).toBeDisabled();
     await expect(button).toHaveAttribute('aria-disabled', 'true');
@@ -650,15 +657,13 @@ test('updates the open resource on notification and follows an associated policy
   await expect(detail.getByRole('button', { name: '刷新', exact: true })).toHaveCount(0);
   const previousReads = detailRequests;
   const listReads = listRequests;
-  const mountsRead = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/filesystems/management');
   newerSnapshot = true;
   await send('snapshot', 'lab-b');
-  await send('management', '*');
-  await mountsRead;
+  await expectSettledCount(() => detailRequests, previousReads);
   await expect(pool('cold')).toContainText('未取得容量');
   await Promise.all([
     page.waitForResponse('**/api/filesystems/management'),
-    send('snapshot', 'lab-a'),
+    send('management', '*'),
   ]);
   await expect(pool('cold').locator('.rbh-status-pill-error')).toHaveText('采集失败');
   await expect(pool('cold')).toContainText('OST 查询失败');
@@ -1011,7 +1016,7 @@ test('drawer clicks never replace the navigation that triggered them', async ({ 
   // 文件系统归属筛选：抽屉关闭且 URL 归一为列表路由 + 新筛选。
   const listReadsBeforeClose = listReads;
   const managementReadsBeforeClose = managementReads;
-  // 第 4 项统计卡右半被 1000px 抽屉压住：点按钮左侧未被遮挡的区域，
+  // 统计卡可能部分被 1000px 抽屉压住：点按钮左侧未被遮挡的区域，
   // 这里断言的是点击语义而不是遮罩几何。
   const unassignedButton = page.getByRole('button', { name: '筛选未归属文件系统' });
   const [unassignedBox, drawerBox] = await Promise.all([

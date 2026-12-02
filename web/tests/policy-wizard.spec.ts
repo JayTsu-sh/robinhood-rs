@@ -664,7 +664,7 @@ test('wizard refreshes mounted filesystems and pools while preserving unsaved fi
   let mounted = false;
   let names = ['hot', 'cold'];
   await page.route('**/api/filesystems', (route) => route.fulfill({ json: [{
-    id: 'lab-a', mountPath: '/mnt/lab-a', mountStatus: mounted ? 'mounted' : 'unmounted',
+    id: 'lab-a', mountPath: '/mnt/lab-a', mountStatus: mounted ? 'mounted' : 'abnormal',
     collectionStatus: mounted ? 'collected' : 'pending', tieringAvailable: mounted, capacity,
     pools: names.map((name, index) => ({ name, eligible: true, ostIndices: [index], capacity })),
   }] }));

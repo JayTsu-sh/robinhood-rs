@@ -14,10 +14,10 @@ import { statisticIcon } from '@/components/Statistic';
 import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { CapacityStatus, MountStatus, STALE_AFTER_SECONDS, staleLabel, useObservationClock } from '@/components/ResourceStatus';
 import {
-  HealthWarning, PoolFailureList, failedPools, filesystemAbnormal, memberHealth, mountIssueDetail, reasonText,
+  HealthWarning, PoolFailureList, failedPools, filesystemAbnormal, memberHealth, mountAbnormal, mountIssueDetail, reasonText,
   type ClusterHealth,
 } from '@/services/resourceHealth';
-import { withLiveMountStatus, type ResourceRegistration } from '@/services/resourceManagement';
+import { type ResourceRegistration } from '@/services/resourceManagement';
 import { filesystemDetailsPath, listFilesystems, type FilesystemResource } from '@/services/tiering';
 import { useInventory } from '@/services/useInventory';
 import { useResourceEvents } from '@/services/useResourceEvents';
@@ -33,7 +33,7 @@ type ClusterRow = {
   health: ClusterHealth;
 };
 
-type ResourceFilter = 'normal' | 'abnormal' | 'pending' | 'unassigned';
+type ResourceFilter = 'normal' | 'abnormal'  | 'unassigned';
 
 /** LISA 列表分页：右下、每页 10、不可改页大小，单页也展示总数文案。 */
 const pagination: TablePaginationConfig = {
@@ -86,7 +86,7 @@ function resourceColumns(
             node: <Button type="link" size="small" danger className="lustre-table-button lustre-removal-button"
               onClick={() => selectRemoval(registration)}>移除</Button>,
           });
-          if (mountStatus !== 'mounted' && registration.lastMountError && !registration.removePending) {
+          if (mountStatus === 'abnormal' && !registration.removePending) {
             actions.push({
               key: 'retry',
               title: '重试挂载',
@@ -120,9 +120,9 @@ function resourceColumns(
         return (
           <div className="lustre-status-cell">
             <MountStatus status={mountStatus} />
-            {mountStatus !== 'mounted' && error && (
+            {mountStatus === 'abnormal' && error && (
               <Popover title="最近挂载失败" trigger="click" content={<div className="lustre-mount-error">{error}</div>}>
-                <Button type="link" size="small" className="lustre-table-button">挂载异常</Button>
+                <Button type="link" size="small" className="lustre-table-button">错误详情</Button>
               </Popover>
             )}
           </div>
@@ -141,13 +141,12 @@ function resourceColumns(
             </div>
           );
         }
-        const labels = { normal: '正常', abnormal: '异常', pending: '待确认' };
+        const labels = { normal: '正常', abnormal: '异常' };
         return (
           <div className="lustre-status-cell">
             <Tag color={health === 'normal' ? 'success' : health === 'abnormal' ? 'error' : 'default'}>{labels[health]}</Tag>
             {resource.observedAt !== null && now - resource.observedAt >= STALE_AFTER_SECONDS
               && <Tag color="warning">{staleLabel('快照')}</Tag>}
-            {health === 'pending' && <div className="lustre-cell-note">{reasonText(resource.reason) ?? '正在等待首次资源快照'}</div>}
             {health === 'abnormal' && mountIssueDetail(resource) &&
               <div className="lustre-cell-note lustre-long-value">{mountIssueDetail(resource)}</div>}
             {filesystemAbnormal(resource) && (
@@ -164,7 +163,7 @@ function resourceColumns(
       title: '容量使用',
       width: 340,
       render: (_, { resource }) => {
-        if (!resource) return '--';
+        if (!resource || mountAbnormal(resource)) return EMPTY_TEXT;
         const { capacity } = resource;
         const sample = capacity.sample;
         return <>
@@ -225,7 +224,7 @@ export default function Resources() {
   const navigate = useNavigate();
   const location = useLocation();
   const filter = params.get('health');
-  const healthFilter = filter === 'normal' || filter === 'abnormal' || filter === 'pending' || filter === 'unassigned'
+  const healthFilter = filter === 'normal' || filter === 'abnormal' || filter === 'unassigned'
     ? filter : null;
   const detailId = params.get('filesystem');
   const missingFilesystem = location.pathname === '/resources/detail' && !detailId;
@@ -252,9 +251,8 @@ export default function Resources() {
     wasDetailOpen.current = Boolean(detailId);
   }, [detailId, refresh, reloadManagement]);
 
-  const allRows: ClusterRow[] = (state.status === 'ready' ? state.data : []).map((snapshot) => {
-    const registration = registrations.get(snapshot.id);
-    const resource = withLiveMountStatus(snapshot, registration);
+  const allRows: ClusterRow[] = (state.status === 'ready' ? state.data : []).map((resource) => {
+    const registration = registrations.get(resource.id);
     return {
       key: resource.id, resource, registration, mountPath: resource.mountPath, mountStatus: resource.mountStatus,
       source: resource.mount?.source || registration?.source, health: memberHealth(resource),
@@ -273,12 +271,11 @@ export default function Resources() {
       continue;
     }
     const previous = clusters.get(id);
-    if (!previous || health === 'abnormal' || (previous === 'normal' && health === 'pending')) {
+    if (!previous || health === 'abnormal') {
       clusters.set(id, health);
     }
   }
-  // pending 也是已归属集群的一种状态，单独计数展示；不并入异常。
-  const healthCounts = { normal: 0, abnormal: 0, pending: 0 };
+  const healthCounts = { normal: 0, abnormal: 0 };
   for (const health of clusters.values()) healthCounts[health] += 1;
   const rows = allRows.filter(({ registration }) => {
     const id = registration?.cluster?.id;
@@ -293,8 +290,6 @@ export default function Resources() {
   const metrics = [
     { label: '正常集群', value: healthCounts.normal, color: 'green', filter: 'normal' as const },
     { label: '异常集群', value: healthCounts.abnormal, color: 'amber', filter: 'abnormal' as const },
-    // 新注册且已挂载、但还没拿到首份快照的集群落 pending：单独成项，不并入异常。
-    { label: '待确认集群', value: healthCounts.pending, color: 'gray', filter: 'pending' as const },
     { label: '未归属文件系统', value: unassigned, color: 'blue', filter: 'unassigned' as const },
   ];
 
@@ -369,7 +364,6 @@ export default function Resources() {
                 <span className="lustre-metric-label">
                   {filter === 'normal' && statisticIcon('success')}
                   {filter === 'abnormal' && statisticIcon('error')}
-                  {filter === 'pending' && statisticIcon('loading')}
                   <span>{label}{active && ' · 已筛选'}</span>
                 </span>
               </button>
