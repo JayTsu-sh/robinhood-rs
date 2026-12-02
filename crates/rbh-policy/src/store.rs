@@ -18,9 +18,11 @@ use crate::policy::{
 };
 use rbh_entry_store::{EntryStore, FileSystemConfig, FileSystemId};
 
+mod migration_alerts;
 mod policy_execution;
 mod policy_resources;
 mod read_heat;
+pub use migration_alerts::MigrationAlert;
 pub use policy_execution::history::{
     HistoryOperation, HistoryPage, LatestRun, OperationFilter, OperationResults, OperationSearch, OperationState,
     OperationSummary, RunActivationMode, RunHistory, RunReportSnapshot, RunSearch, RunState,
@@ -59,6 +61,7 @@ pub struct PolicyStore {
     native_submissions: Arc<tokio::sync::Mutex<BTreeMap<u64, policy_execution::NativeSubmissionJob>>>,
     pool_preflights: policy_execution::Preflights<policy_execution::PoolPreflight>,
     native_preflights: policy_execution::Preflights<policy_execution::NativePreflight>,
+    migration_alerts: Arc<tokio::sync::Mutex<Option<migration_alerts::CachedMigrationAlerts>>>,
     updates: tokio::sync::broadcast::Sender<PolicyUpdate>,
 }
 
@@ -142,6 +145,7 @@ impl PolicyStore {
             native_submissions: Arc::default(),
             pool_preflights: policy_execution::Preflights::default(),
             native_preflights: policy_execution::Preflights::default(),
+            migration_alerts: Arc::default(),
             updates: tokio::sync::broadcast::channel(128).0,
         }
     }
@@ -553,7 +557,22 @@ impl PolicyStore {
         if let Some(run_id) = blocking_run {
             return Err(PolicyError::ActiveRun { id: run_id });
         }
-        // Keep the policy retirement and execution history removal atomic.
+        // Preserve adjacency for surviving policies without retaining deleted
+        // runs, policy identities, or operation details in their history.
+        sqlx::query("DELETE FROM migration_alert_barriers WHERE finished_at < UTC_TIMESTAMP(6) - INTERVAL 24 HOUR")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO migration_alert_barriers (operation_id, filesystem, fid, finished_at)
+             SELECT o.id, o.filesystem, o.fid, o.finished_at FROM policy_operations o
+             JOIN policy_runs r ON r.id = o.run_id
+             WHERE r.policy_id = ? AND o.action = 'lustre.pool_migrate' AND o.state = 'completed'
+               AND o.finished_at >= UTC_TIMESTAMP(6) - INTERVAL 24 HOUR",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+
         sqlx::query("DELETE o FROM policy_runs r JOIN policy_operations o ON o.run_id = r.id WHERE r.policy_id = ?")
             .bind(id)
             .execute(&mut *tx)
@@ -571,6 +590,7 @@ impl PolicyStore {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        *self.migration_alerts.lock().await = None;
         self.notify_update(PolicyUpdate::Policy(id));
         Ok(())
     }

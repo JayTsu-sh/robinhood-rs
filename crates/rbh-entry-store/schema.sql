@@ -363,7 +363,18 @@ CREATE TABLE `policy_operations` (
   KEY `idx_policy_operations_pending` (`pending_fid`,`checked_at`,`id`),
   KEY `idx_policy_operations_run_id` (`run_id`,`id`),
   KEY `idx_policy_operations_run_state_id` (`run_id`,`state`,`id`),
+  KEY `idx_policy_operations_migration_history` (`action`,`state`,`finished_at`),
   CONSTRAINT `policy_operations_ibfk_1` FOREIGN KEY (`run_id`) REFERENCES `policy_runs` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
+
+-- Keep deleted moves as anonymous sequence breaks for migration alerts.
+CREATE TABLE `migration_alert_barriers` (
+  `operation_id` bigint unsigned NOT NULL,
+  `filesystem` varchar(64) NOT NULL,
+  `fid` binary(16) NOT NULL,
+  `finished_at` datetime(6) NOT NULL,
+  PRIMARY KEY (`operation_id`),
+  KEY `idx_migration_alert_barriers_finished` (`finished_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
 
 CREATE TABLE `policy_run_controls` (

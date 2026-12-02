@@ -527,8 +527,13 @@ test('the built console reads a recorded run and file evidence from the daemon',
   await detail.getByRole('tab', { name: '异常明细' }).click();
   await expect(detail.getByRole('row').filter({ hasText: '[0x200000401:0x66:0x0]' })).toContainText('失败');
   await expect(detail.getByRole('row').filter({ hasText: '[0x200000401:0x1:0x0]' })).toHaveCount(0);
-  const reason = detail.getByRole('row').filter({ hasText: 'layout_swap_failed' }).filter({ hasNotText: 'lustre.pool_migrate' });
-  await expect(reason).toContainText('1');
+  const reasonSummary = detail.getByRole('table').filter({
+    has: page.getByRole('columnheader', { name: '操作数', exact: true }),
+  });
+  const reason = reasonSummary.getByRole('row').filter({
+    has: page.getByRole('cell', { name: 'layout_swap_failed', exact: true }),
+  });
+  await expect(reason.getByRole('cell', { name: '1', exact: true })).toBeVisible();
   await detail.getByLabel('原因码包含').fill('layout_swap');
   await detail.getByRole('button', { name: '查询', exact: true }).click();
   const anomalyDownload = page.waitForEvent('download');
@@ -569,10 +574,6 @@ test('the built console reads a recorded run and file evidence from the daemon',
   await revision.getByRole('link', { name: '查看当前修订' }).click();
   const current = drawerTitle(page, `${record.policyName}-current`);
   await expect(current).toBeVisible();
-  await expect(current.getByRole('link', { name: `#${record.idExact}`, exact: true })).toBeVisible();
-  await current.getByRole('button', { name: '查看执行历史' }).click();
-  await expect(current.getByRole('link', { name: '在执行记录中查看' }))
-    .toHaveAttribute('href', `#/runs?policyId=${record.policyIdExact}`);
   await expect(current.getByRole('link', { name: `#${record.idExact}`, exact: true })).toBeVisible();
 });
 

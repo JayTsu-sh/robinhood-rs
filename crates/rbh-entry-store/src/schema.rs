@@ -15,6 +15,7 @@ const REQUIRED_TABLES: &[&str] = &[
     "filesystem_resource_snapshots",
     "filesystems",
     "lustre_read_heat",
+    "migration_alert_barriers",
     "names",
     "policies",
     "policy_configuration_lock",

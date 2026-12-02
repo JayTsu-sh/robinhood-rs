@@ -1,5 +1,7 @@
 import { Link, useNavigate } from '@umijs/max';
 import { Alert, Button, Flex, Input, Modal, Tooltip, Typography } from 'antd';
+import { MigrationRiskAlert } from '@/components/PolicyMigrationAlerts';
+import type { MigrationRisk } from '@/domain/migrationAlerts';
 import { useEffect, useRef, useState } from 'react';
 import { runDetailsPath, type LatestRun } from '@/services/executions';
 import { deletePolicy, requestPolicyRun, setPolicyEnabled, writeError, writerTransportAllowed } from '@/services/policies';
@@ -27,10 +29,11 @@ interface Props {
   showDelete?: boolean;
   onRefresh: () => void;
   compact?: boolean;
+  enablingRisks?: readonly MigrationRisk[];
 }
 
 export default function PolicyExecutionActions(
-  { id, revision, name, enabled, mode, latestRun, showToggle, showDelete, onRefresh, compact = false }: Props,
+  { id, revision, name, enabled, mode, latestRun, showToggle, showDelete, onRefresh, compact = false, enablingRisks }: Props,
 ) {
   const [action, setAction] = useState<Action>();
   const [saving, setSaving] = useState(false);
@@ -134,6 +137,7 @@ export default function PolicyExecutionActions(
         <Flex vertical gap={12}>
           <Typography.Text strong>{name} · 修订 {revision}</Typography.Text>
           {action && <Typography.Text>{action === 'run' ? runExplanation : explanations[action]}</Typography.Text>}
+          {action === 'enable' && enablingRisks && <MigrationRiskAlert risks={enablingRisks} onFollow={close} />}
           {requiresToken && <label>
             策略写入令牌
             <Input.Password autoComplete="off" disabled={saving} value={token}

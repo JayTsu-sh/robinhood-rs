@@ -159,6 +159,7 @@ async fn clear_schema(pool: &Pool<MySql>) {
         "console_lustre_mount_attempts",
         "console_lustre_resources",
         "console_lustre_resource_ids",
+        "migration_alert_barriers",
         "policy_operations",
         "policy_run_controls",
         "policy_runs",

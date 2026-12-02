@@ -611,6 +611,8 @@ test('updates the open resource on notification and follows an associated policy
   await expect(zeroCell).toContainText('0%');
   await expect(zeroCell.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
   await expect(zeroCell.locator('.rbh-capacity-fill')).toHaveCount(0);
+  await expect(zeroCell).toContainText('不可用 0 B');
+  await expect(zeroCell.locator('.rbh-capacity-segment-unavailable')).toHaveCount(0);
   // 百分比是独立节点、位于进度条右侧，不再混进容量文字或压在条上。
   const zeroRatio = zeroCell.locator('.rbh-capacity-ratio');
   await expect(zeroRatio).toHaveText('0%');
@@ -841,9 +843,9 @@ test('sorts MDT inode usage and distinguishes missing samples from zero on narro
 test('merges OST capacity into one bar and fits a 390px drawer without horizontal scroll', async ({ page }) => {
   await controlResourceEvents(page);
   const now = Math.floor(Date.now() / 1000);
-  const capacity = (totalBytes: number, usedBytes: number, usedRatio: number): Capacity => ({
+  const capacity = (totalBytes: number, usedBytes: number, usedRatio: number, availableBytes = totalBytes - usedBytes): Capacity => ({
     status: 'collected', attemptedAt: now, reason: null,
-    sample: { observedAt: now, totalBytes, usedBytes, availableBytes: totalBytes - usedBytes, usedRatio },
+    sample: { observedAt: now, totalBytes, usedBytes, availableBytes, usedRatio },
   });
   const resource: FilesystemResource = {
     id: 'lab-ost', mountPath: '/mnt/lab', mountStatus: 'mounted', collectionStatus: 'collected',
@@ -854,7 +856,7 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
       // 极小占比：文案 <0.01%，aria-valuenow 用百分数 0.005 保留精度。
       { index: 0, capacity: capacity(102400, 5, 0.00005) },
       // 90% 边界：已用段切成错误色。
-      { index: 1, capacity: capacity(1000, 900, 0.9) },
+      { index: 1, capacity: capacity(1000, 900, 0.9, 50) },
     ],
   };
   await page.route('**/api/filesystems/detail?filesystem=lab-ost', (route) => route.fulfill({ json: resource }));
@@ -898,6 +900,7 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
   });
   const tiny = row('OST0000').getByRole('cell').nth(2);
   await expect(tiny).toContainText('可用 100 KiB'); // 102395 B 保留 2 位小数后四舍五入到 100 KiB
+  await expect(tiny).toContainText('不可用 0 B');
   await expect(tiny).toContainText('<0.01%');
   const tinyBar = tiny.getByRole('progressbar');
   await expect(tinyBar).toHaveAttribute('aria-valuenow', '0.005');
@@ -908,7 +911,7 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
   await expectRatioRightOfTrack(tiny);
 
   const high = row('OST0001').getByRole('cell').nth(2);
-  await expect(high).toContainText('可用 100 B');
+  await expect(high).toContainText('可用 50 B');
   await expect(high).toContainText('90%');
   const highBar = high.getByRole('progressbar');
   await expect(highBar).toHaveAttribute('aria-valuenow', '90');
@@ -920,15 +923,16 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
   await expect(highRatio).toHaveText('90%');
   await expectRatioRightOfTrack(high);
 
-  // OST 两维：内联数据只有总量 / 已用 / 可用，严禁出现「不可用」。
+  // OST 内联数据包含按总量减已用减可用计算的不可用容量。
   await expect(high).toContainText('总量 1,000 B');
   await expect(high).toContainText('已用 900 B');
-  await expect(high).toContainText('可用 100 B');
-  await expect(high).not.toContainText('不可用');
+  await expect(high).toContainText('可用 50 B');
+  await expect(high).toContainText('不可用 50 B');
+  await expect(highBar).toHaveAttribute('aria-valuetext', '总量 1,000 B · 已用 900 B · 可用 50 B · 不可用 50 B');
   await expect(high.getByRole('button', { name: '容量详情' })).toHaveCount(0);
-  // OST 条只画已用 + 可用两段，不出现灰色不可用段。
+  // OST 条展示已用、可用和灰色不可用三段。
   await expect(high.locator('.rbh-capacity-segment-available')).toHaveCount(1);
-  await expect(high.locator('.rbh-capacity-segment-unavailable')).toHaveCount(0);
+  await expect(high.locator('.rbh-capacity-segment-unavailable')).toHaveCount(1);
   // 容量列宽 >= 400：390 视口下在抽屉内横向滚动，而不是压缩列。
   // 列宽按亚像素分配（CI 实测 399.99997），取整后再比较，避免浮点尾数造成偶发失败。
   const ostCapacityBox = await ostTable.getByRole('columnheader', { name: '容量使用' }).boundingBox();

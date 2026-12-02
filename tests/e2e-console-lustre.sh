@@ -238,6 +238,7 @@ start_daemon() {
     cat > "$work/$mode.yml" <<YAML
 services:
   rbh-daemon:
+    init: true
     environment:
       RBH_HSM_POLL_SECS: "0"
     volumes:
@@ -308,7 +309,7 @@ browser execution migration policy-execution.spec.ts --workers=1
 
 origin=http://127.0.0.1:${ports[execution]}
 get() { curl --noproxy '*' -fsS --max-time 15 "$origin$1"; }
-runs=$(get '/api/runs?state=finished' | jq -er '.items | select(length == 4) | sort_by(.id) | .[].idExact')
+runs=$(get '/api/runs?state=finished' | jq -er '.items | select(length == 5) | sort_by(.id) | .[].idExact')
 while IFS= read -r run; do
     get "/api/runs/$run/reports/run" > "$output/migration-report-$run.json"
 done <<< "$runs"
@@ -316,7 +317,8 @@ jq -s 'map({run:.run.idExact, trigger:(if .run.triggerSource == "scheduled" then
     state:.run.state, completedBytes:.operationResults.completedLogicalBytes,
     completedPools:[.operations[] | select(.state == "completed") | .completionEvidence.pool]})' \
     "$output"/migration-report-*.json > "$output/migration-summary.json"
-jq -e 'length == 4 and (map(.completedPools) | flatten | length == 5 and all(.[]; . == "cold"))' \
+jq -e '(map(select(.trigger == "manual" and .completedPools == ["hot", "hot"])) | length == 1) and
+    (map(.completedPools) | flatten | sort) == ["cold", "cold", "cold", "cold", "cold", "hot", "hot"]' \
     "$output/migration-summary.json" >/dev/null
 
 policy=$(jq -er '.run.policyIdExact' "$output/migration-report-${runs%%$'\n'*}.json")
@@ -379,7 +381,7 @@ wait_api managed /api/health '.status == "ok"'
 get "$management" | jq -e --arg id "$managed_id" 'all(.resources[]; .id != $id and .cluster.name != "容器验收集群")' \
     > "$output/removed-after-restart.json" || fail 'The removed mount or its empty cluster returned after a restart.'
 
-status=$(post "$management" '{"name":"Registration race","clusterName":"QA race","mount":{"type":"existing","path":"/mnt/qa-existing"}}' \
+status=$(post "$management" '{"clusterName":"QA race","mount":{"type":"existing","path":"/mnt/qa-existing"}}' \
     "$output/race-register.json")
 [[ $status == 201 ]] || fail "Could not register the external mount, got HTTP $status."
 race_id=$(jq -er '.id' "$output/race-register.json")
