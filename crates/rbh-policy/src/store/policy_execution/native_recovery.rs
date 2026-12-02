@@ -17,7 +17,7 @@ use crate::{
     PolicyError,
     policy::{
         self, ActionKind, Invocation,
-        execution::{FidObservation, Generation, LustreHsm, NativeHsm},
+        execution::{FidObservation, Generation, LustreHsm},
         invalid,
     },
 };
@@ -119,10 +119,7 @@ impl PolicyStore {
             }
             Err(error) => return Err(error),
         };
-        let backend = self.runtime.as_ref().map_or_else(
-            || Arc::new(LustreHsm) as Arc<dyn NativeHsm>,
-            |runtime| Arc::clone(&runtime.hsm),
-        );
+        let backend = self.execution_backend.clone().unwrap_or_else(|| Arc::new(LustreHsm));
         let mount = config.mount_path;
         let observation_mount = mount.clone();
         let operation_id = operation.id;

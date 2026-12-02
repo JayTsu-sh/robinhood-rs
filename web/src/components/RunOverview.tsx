@@ -19,7 +19,7 @@ const schedulingReasons: Record<string, string> = {
   migration_preflight_tick_budget: '正在等待下一批文件检查。',
   filesystem_hsm_outstanding_limit: '正在等待其他 Lustre 操作完成。',
   native_hsm_reconciliation_pending: '正在确认此前的 Lustre 操作结果。',
-  workload_identity_unavailable: '服务未配置执行身份，本轮暂缓。',
+  execution_backend_unavailable: 'Lustre 执行器不可用，本轮暂缓。',
   registered_mount_source_changed: '文件系统挂载来源已变化，本轮暂缓。',
   filesystem_not_configured: '服务未配置此文件系统，本轮暂缓。',
   permit_store_requires_synchronous_commit: '数据库未开启同步提交，暂时无法处理文件。',

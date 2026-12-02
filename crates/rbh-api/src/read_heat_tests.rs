@@ -15,10 +15,7 @@ use rbh_entry_store::{
     BackendCapabilities, BackendKind, EntryKey, EntryKind, EntryStore, FileSystemConfig, FileSystemId, ObjectId,
     ScopedEntryRow, fid_codec,
 };
-use rbh_policy::policy::{
-    execution::{LustreHsm, Principal, Runtime},
-    heat::HeatSampler,
-};
+use rbh_policy::policy::{execution::LustreHsm, heat::HeatSampler};
 use serde_json::{Value, json};
 
 use crate::handlers::scoped_api_tests::{
@@ -172,13 +169,7 @@ async fn policy_periodic_read_heat_warms_only_eligible_cold_files() {
             [config.mount_path.clone()].into(),
         )
         .unwrap()
-        .with_execution_runtime(Runtime {
-            principal: Principal {
-                service_account: "tiering-daemon".into(),
-                roles: vec![],
-            },
-            hsm: Arc::new(LustreHsm),
-        });
+        .with_execution_backend(Arc::new(LustreHsm));
     let mut state = state_without_database_connection();
     state.entry_store = entries.clone();
     state.policy_store = store.clone();

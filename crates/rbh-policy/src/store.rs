@@ -48,7 +48,7 @@ pub enum PolicyUpdate {
 pub struct PolicyStore {
     pool: MySqlPool,
     cluster_observer: Option<Arc<str>>,
-    runtime: Option<policy::execution::Runtime>,
+    execution_backend: Option<Arc<dyn policy::execution::NativeHsm>>,
     native_hsm_outstanding_limit: u64,
     read_heat: Arc<BTreeMap<FileSystemId, HeatProfile>>,
     configured_filesystems: Option<Arc<RwLock<BTreeSet<FileSystemId>>>>,
@@ -126,7 +126,7 @@ impl PolicyStore {
         Self {
             pool,
             cluster_observer: None,
-            runtime: None,
+            execution_backend: None,
             native_hsm_outstanding_limit: DEFAULT_NATIVE_HSM_OUTSTANDING_LIMIT,
             read_heat: Arc::default(),
             configured_filesystems: None,
@@ -155,8 +155,8 @@ impl PolicyStore {
         let _ = self.updates.send(update);
     }
 
-    pub fn with_execution_runtime(mut self, runtime: policy::execution::Runtime) -> Self {
-        self.runtime = Some(runtime);
+    pub fn with_execution_backend(mut self, backend: Arc<dyn policy::execution::NativeHsm>) -> Self {
+        self.execution_backend = Some(backend);
         self
     }
 
@@ -274,10 +274,10 @@ impl PolicyStore {
                     "enforced activation requires MariaDB innodb_flush_log_at_trx_commit=1",
                 ));
             }
-            let runtime = self.runtime.as_ref().ok_or_else(|| {
-                PolicyError::InvalidPolicy("enforced activation requires a daemon HSM workload identity".into())
+            let backend = self.execution_backend.as_ref().ok_or_else(|| {
+                PolicyError::InvalidPolicy("enforced activation requires a Lustre execution backend".into())
             })?;
-            runtime.hsm.filesystem_name(&config.mount_path).await.map_err(|error| {
+            backend.filesystem_name(&config.mount_path).await.map_err(|error| {
                 PolicyError::InvalidPolicy(format!(
                     "enforced activation requires an accessible Lustre mount: {error}"
                 ))

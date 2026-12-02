@@ -206,12 +206,10 @@ RBH_TEST_LUSTRE_MOUNT=/mnt/lustre \
 ```
 
 For the bundled console test, register the full Lustre mount with HSM,
-stripe and OST capabilities in a daemon with a disposable database. Set
-`RBH_HSM_PRINCIPAL_FILE` to a workload identity with service account
-`tiering-daemon` and configure a test writer. Give Playwright a new empty
-test directory beneath the mount in `RBH_CONSOLE_EXECUTION_TEST_ROOT`,
-the mount in `RBH_CONSOLE_EXECUTION_TEST_MOUNT`, the registration ID in
-`RBH_CONSOLE_EXECUTION_TEST_FS`, and the test writer token in
+stripe and OST capabilities in a daemon with a disposable database. Configure
+a test writer. Give Playwright a new empty test directory beneath the mount in
+`RBH_CONSOLE_EXECUTION_TEST_ROOT`, the mount in `RBH_CONSOLE_EXECUTION_TEST_MOUNT`,
+the registration ID in `RBH_CONSOLE_EXECUTION_TEST_FS`, and the test writer token in
 `RBH_CONSOLE_EXECUTION_TEST_TOKEN`. Point `RBH_CONSOLE_TEST_URL` to the test
 daemon and run `npm --prefix web run test:e2e -- policy-execution.spec.ts`.
 The test creates fixtures, previews and saves a policy through the

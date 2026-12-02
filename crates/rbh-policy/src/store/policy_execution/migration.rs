@@ -116,7 +116,7 @@ impl PolicyStore {
             tick_deadline,
             run_deadline: deadline,
         };
-        let backend = Arc::clone(&self.runtime.as_ref().expect("dispatch requires a runtime").hsm);
+        let backend = Arc::clone(self.execution_backend.as_ref().expect("dispatch requires a backend"));
         let scope = dispatch.policy.directory_scope();
         let (source, deadline) = match self
             .pool_preflights
@@ -254,21 +254,20 @@ impl PolicyStore {
             .checked_add_signed(lease)
             .filter(|date| chrono::Datelike::year(date) <= 9999)
             .ok_or_else(|| invalid("migration deadline exceeds the database time range"))?;
-        let operation = self
-            .reserve_operation(
-                dispatch,
-                candidate,
-                invocation,
-                &generation,
-                Some(MigrationReservation {
-                    plan: &plan,
-                    paths: &paths,
-                    attempts: attempt_limit,
-                    lease_until,
-                }),
-                &self.pool,
-            )
-            .await?;
+        let operation = Self::reserve_operation(
+            dispatch,
+            candidate,
+            invocation,
+            &generation,
+            Some(MigrationReservation {
+                plan: &plan,
+                paths: &paths,
+                attempts: attempt_limit,
+                lease_until,
+            }),
+            &self.pool,
+        )
+        .await?;
         let job = PoolJob {
             run: dispatch.run.clone(),
             policy: dispatch.policy.clone(),

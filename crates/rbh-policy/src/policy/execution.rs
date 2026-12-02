@@ -23,21 +23,6 @@ use sha2::{Digest, Sha256};
 use super::{ActionKind, Invocation};
 pub(crate) use window::{Window, window_check, window_open};
 
-/// Identity supplied by the daemon deployment for its own workload.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Principal {
-    pub service_account: String,
-    #[serde(default)]
-    pub roles: Vec<String>,
-}
-
-#[derive(Clone)]
-pub struct Runtime {
-    pub principal: Principal,
-    pub hsm: Arc<dyn NativeHsm>,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Generation {
