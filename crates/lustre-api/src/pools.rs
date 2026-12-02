@@ -104,9 +104,12 @@ impl PoolMount {
         &self.mount.source
     }
 
+    pub(crate) fn pinned_path(&self) -> PathBuf {
+        PathBuf::from(format!("/proc/self/fd/{}", self.descriptor.as_raw_fd()))
+    }
+
     pub fn active_mdt_names(&self) -> Result<Vec<String>> {
-        let anchored = PathBuf::from(format!("/proc/self/fd/{}", self.descriptor.as_raw_fd()));
-        crate::LustreApi.active_mdt_names(&anchored)
+        crate::LustreApi.active_mdt_names(&self.pinned_path())
     }
 
     /// Report per-MDT inode counters from this pinned client as each query finishes.
@@ -188,7 +191,7 @@ impl PoolMount {
     }
 
     fn open_pinned_directory(&self) -> io::Result<File> {
-        open_directory(Path::new(&format!("/proc/self/fd/{}", self.descriptor.as_raw_fd())))
+        open_directory(&self.pinned_path())
     }
 
     fn pool_location(&self) -> Result<(PathBuf, String)> {

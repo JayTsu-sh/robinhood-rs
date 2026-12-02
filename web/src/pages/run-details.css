@@ -8,6 +8,145 @@
   gap: 12px 16px;
 }
 
+.rbh-run-overview .rbh-run-section-title {
+  margin: 0;
+  font: inherit;
+}
+
+.rbh-run-meta,
+.rbh-run-meta > div {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.rbh-run-meta {
+  gap: 4px 16px;
+  margin: 0;
+}
+
+.rbh-run-meta > div {
+  gap: 4px 8px;
+}
+
+.rbh-run-meta dt {
+  color: #595959;
+}
+
+.rbh-run-meta dd {
+  margin: 0;
+}
+
+.rbh-run-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.rbh-run-metrics > div {
+  min-width: 0;
+  padding: 12px;
+  border-radius: var(--rbh-radius);
+  background: #f7f7f7;
+}
+
+.rbh-run-metrics-summary > div:first-child {
+  background: var(--rbh-menu-selected-bg);
+}
+
+.rbh-run-metrics dt {
+  color: #595959;
+}
+
+.rbh-run-metrics dd {
+  margin: 4px 0 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.rbh-run-metrics-summary > div:first-child dd {
+  color: var(--rbh-color-primary);
+}
+
+.rbh-run-byte-value {
+  cursor: help;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.rbh-run-reason {
+  padding: 8px 12px;
+  border-inline-start: 2px solid var(--rbh-color-primary);
+  background: var(--rbh-menu-selected-bg);
+  overflow-wrap: anywhere;
+}
+
+.rbh-run-reason summary {
+  cursor: pointer;
+  min-height: 24px;
+}
+
+.rbh-run-scope {
+  display: grid;
+  gap: 8px;
+  overflow: clip;
+}
+
+.rbh-run-scope > h3 {
+  font-weight: 600;
+}
+
+.rbh-run-dispatch-counts dd {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.rbh-run-issue-counts {
+  font-size: 15px;
+}
+
+.rbh-run-link {
+  border: 0;
+  padding: 0;
+  min-height: 36px;
+  background: none;
+  color: var(--rbh-color-primary);
+  cursor: pointer;
+  font: inherit;
+}
+
+.rbh-run-link:hover {
+  text-decoration: underline;
+}
+
+.rbh-run-telemetry {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  align-items: start;
+  gap: 16px;
+}
+
+.rbh-run-telemetry .ant-timeline-item:last-child {
+  padding-bottom: 0;
+}
+
+.rbh-run-chart {
+  height: 96px;
+}
+
+.rbh-run-chart > div {
+  flex: 1;
+  border-radius: 2px 2px 0 0;
+  background: var(--rbh-color-primary);
+}
+
+.rbh-run-chart > div:only-child {
+  max-width: 24px;
+}
+
 /* 逐文件明细的筛选区：字段按可用宽度自动分列，操作区贴右 */
 .rbh-run-details .console-controls {
   display: grid;
@@ -39,6 +178,18 @@
 }
 
 @media (max-width: 575px) {
+  .rbh-run-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .rbh-run-metrics dd {
+    font-size: 16px;
+  }
+
+  .rbh-run-link {
+    min-height: 44px;
+  }
+
   .rbh-run-details .console-controls {
     padding: 12px;
   }

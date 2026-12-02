@@ -30,6 +30,9 @@ const stateOptions = (states: Record<string, { label: string }>) =>
 
 export const runStateOptions = stateOptions(runStates);
 export const operationStateOptions = stateOptions(operationStates);
+export const exceptionStateOptions = operationStateOptions.filter(({ value }) =>
+  ['failed', 'deferred', 'unknown'].includes(value),
+);
 
 export function ExecutionStatus({ state, operation = false }: { state: string; operation?: boolean }) {
   const states: Record<string, { label: string; color: string }> = operation ? operationStates : runStates;

@@ -233,7 +233,7 @@ fn pool_migration_preserves_the_fid_hard_link_and_sparse_data() {
         stripe_count: 1,
         stripe_size: 1024 * 1024,
         max_bytes_per_second: None,
-        min_target_free_percent: None,
+        min_target_free_percent: Some(1),
         filesystem_concurrency: None,
         expected_mount_source: None,
     };
@@ -245,7 +245,51 @@ fn pool_migration_preserves_the_fid_hard_link_and_sparse_data() {
         ))
     ));
     assert_eq!(api.migration_source_layout(mount, &fid).unwrap(), stripe);
+    let strict_capacity = MigrationPlan {
+        min_target_free_percent: Some(100),
+        ..plan.clone()
+    };
+    assert!(matches!(
+        api.migrate_pool(
+            mount,
+            &fid,
+            &strict_capacity,
+            generation,
+            Instant::now() + Duration::from_secs(15)
+        ),
+        Err(lustre_api::migration::MigrationError::Deferred(
+            "target_pool_free_space_below_minimum"
+        ))
+    ));
+    assert_eq!(api.migration_source_layout(mount, &fid).unwrap(), stripe);
+
     let fsname = api.hsm_filesystem(mount).unwrap();
+    let alias = std::env::temp_dir().join(unique_name("rbh_migration_mount"));
+    std::os::unix::fs::symlink(mount, &alias).unwrap();
+    let _cleanup_alias = Cleanup(alias.clone());
+    let limits = MigrationLimits {
+        deadline: Instant::now() + Duration::from_secs(15),
+        expected_access: None,
+        check_links: |_: &fs::File| {
+            fs::remove_file(&alias)?;
+            std::os::unix::fs::symlink(std::env::temp_dir(), &alias)?;
+            Ok(())
+        },
+        before_swap: || panic!("a changed mount must defer before the swap"),
+    };
+    assert!(matches!(
+        api.migrate_reserved_pool(
+            &alias,
+            &fid,
+            &plan,
+            generation,
+            limits,
+            &MigrationOwnership::acquire(&fsname, fid).unwrap()
+        ),
+        Err(lustre_api::migration::MigrationError::Deferred("source_mount_changed"))
+    ));
+    assert_eq!(api.migration_source_layout(mount, &fid).unwrap(), stripe);
+
     let limits = MigrationLimits {
         deadline: Instant::now() + Duration::from_secs(15),
         expected_access: None,
@@ -295,8 +339,27 @@ fn pool_migration_preserves_the_fid_hard_link_and_sparse_data() {
     assert!(entered.get(), "the final check must have crossed the deadline");
     assert_eq!(api.migration_source_layout(mount, &fid).unwrap(), stripe);
 
+    fs::remove_file(&alias).unwrap();
+    std::os::unix::fs::symlink(mount, &alias).unwrap();
+    let limits = MigrationLimits {
+        deadline: Instant::now() + Duration::from_secs(15),
+        expected_access: None,
+        check_links: |_: &fs::File| Ok(()),
+        before_swap: || {
+            fs::remove_file(&alias).unwrap();
+            std::os::unix::fs::symlink(std::env::temp_dir(), &alias).unwrap();
+            true
+        },
+    };
     let target = api
-        .migrate_pool(mount, &fid, &plan, generation, Instant::now() + Duration::from_secs(15))
+        .migrate_reserved_pool(
+            &alias,
+            &fid,
+            &plan,
+            generation,
+            limits,
+            &MigrationOwnership::acquire(&fsname, fid).unwrap(),
+        )
         .unwrap();
     assert_eq!(target.layout.pool_name.as_deref(), Some("cold"));
     assert_eq!(target.layout.stripe_items.len(), 1);

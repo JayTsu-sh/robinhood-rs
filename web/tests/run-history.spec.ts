@@ -68,8 +68,14 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await page.route(`**/api/runs/${run.idExact}`, (route) => {
     runQueries++;
     if (failMetadata) return route.fulfill({ status: 503, json: { error: '暂时无法读取运行' } });
-    return route.fulfill({ json: { ...run, hasPendingOperations: !reconciled, operationResults: results() } });
+    return route.fulfill({ json: {
+      ...run, candidateCount: 1, reason: 'policy_run_budget', hasPendingOperations: !reconciled, operationResults: results(),
+      directoryScope: { excludedByReason: { link_outside_scope: 3 }, deferredByReason: { incomplete_link_evidence: 1 } },
+    } });
   });
+  await page.route(`**/api/runs/${run.idExact}/telemetry`, (route) => route.fulfill({
+    json: { controls: [], completions: [] },
+  }));
   await page.route((url) => url.pathname === `/api/runs/${run.idExact}/operations/summary`, (route) =>
     route.fulfill({ json: { ...results(), byReason: [] } }),
   );
@@ -181,8 +187,28 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await expect(detail.getByText('仍有文件操作待核对')).toBeVisible();
   await expect(detail.getByRole('link', { name: '执行时的策略 · 修订 3' }))
     .toHaveAttribute('href', '#/policies/42/revisions/3');
-  await expect(detail.getByText('9,007,199,254,740,993 B')).toBeVisible();
-  await detail.getByRole('tab', { name: '逐文件明细' }).click();
+  const logicalSize = detail.getByText('8 PiB', { exact: true });
+  await expect(logicalSize).toBeVisible();
+  await logicalSize.focus();
+  await expect(page.getByRole('tooltip')).toHaveText('9,007,199,254,740,993 B');
+  await expect(runContent.getByRole('heading', { level: 2 })).toHaveText(['本轮结果', '候选评估', '文件处理', '运行时间线']);
+  const runMetadata = runContent.locator('.ant-descriptions')
+    .filter({ has: page.getByRole('heading', { name: '运行信息', exact: true }) });
+  for (const [label, value] of [['执行模式', '正式执行'], ['触发来源', '手动提交'], ['策略模式', '持续运行']]) {
+    await expect(runInfoCard.getByText(label, { exact: true })).toHaveCount(0);
+    await expect(runMetadata.getByRole('cell', { name: `${label} : ${value}`, exact: true })).toBeVisible();
+  }
+  await expect(runInfoCard.getByText('已完成文件', { exact: true }).locator('..')).toHaveText('已完成文件0');
+  await expect(runInfoCard.getByText('结果未知 1', { exact: true })).toBeVisible();
+  await expect(runInfoCard.getByText('已达到本轮执行预算。')).toBeVisible();
+  await expect(runContent.getByText('链接位于范围外')).toBeVisible();
+  await expect.poll(() => detail.getByRole('tabpanel', { name: '执行总览' })
+    .evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await expect(runContent.getByText('已记录操作', { exact: true }).locator('..')).toHaveText('已记录操作2');
+  await expect(runContent.getByText('初始候选', { exact: true }).locator('..')).toHaveText('初始候选1');
+  await expect(runContent.getByText('操作记录也包含复核后暂缓的文件', { exact: false })).toBeVisible();
+  await expect(runContent.getByRole('progressbar')).toHaveCount(0);
+  await detail.getByRole('button', { name: '查看逐文件明细' }).click();
   await expect(page).toHaveURL(new RegExp(`#/runs/${run.idExact}\\?policyName=.*tab=operations`));
   // 任务 38：逐文件明细表操作列前移到第二列，与 FID 列一起冻结。
   const operationTable = detail.locator('.console-table .ant-table');
@@ -202,7 +228,13 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await expect(detail).toBeVisible();
   await expect(detail.getByRole('tab', { name: '逐文件明细' })).toHaveAttribute('aria-selected', 'true');
   await expect(detail.getByLabel('文件 FID')).toHaveValue(file.fid);
-  await detail.getByRole('button', { name: '重置筛选' }).click();
+  await detail.getByRole('tab', { name: '执行总览' }).click();
+  await expect(page).toHaveURL(/[?&]fid=/);
+  await detail.getByRole('button', { name: '查看异常明细' }).click();
+  await expect(detail.getByRole('tab', { name: '异常明细' })).toHaveAttribute('aria-selected', 'true');
+  await expect(detail.getByLabel('文件 FID')).toHaveValue('');
+  await expect(page).toHaveURL(new RegExp(`#/runs/${run.idExact}\\?policyName=[^&]+&tab=exceptions$`));
+  await detail.getByRole('tab', { name: '逐文件明细' }).click();
   await detail.getByRole('button', { name: '下一页' }).click();
   await expect(detail.getByRole('row').filter({ hasText: file.fid })).toContainText('结果未知');
   const initialReads = runQueries;
@@ -234,6 +266,52 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await expect(page).toHaveURL(/#\/runs\?policyName=[^&]+$/);
   // 关闭详情统一补偿一次列表刷新（页头刷新之外不重复），稳定窗口内不得再有迟到请求。
   await expectSettledCount(() => listQueries, listReadsBeforeClose + 1);
+});
+
+test('a preview run shows evaluation without dispatch on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.route(/\/api\/runs(?:\?|$)/, (route) => route.fulfill({
+    json: { items: [], nextCursor: null },
+  }));
+  await page.route('**/api/runs/summary', (route) => route.fulfill({ json: {
+    total: 0, queued: 0, running: 0, paused: 0, ended: 0, exceptionRuns: 0,
+    completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
+  } }));
+  await page.route('**/api/runs/502', (route) => route.fulfill({ json: {
+    ...run, idExact: '502', state: 'previewed', activationMode: 'preview', hasPendingOperations: false,
+    startedAt: '2026-11-28T06:16:00Z', finishedAt: '2026-11-28T06:16:00Z',
+    operationResults: { matchedCount: 0, pendingCount: 0, completedLogicalBytes: '0', byState: {} },
+    directoryScope: { excludedByReason: { link_outside_scope: 3 }, deferredByReason: { incomplete_link_evidence: 1 } },
+  } }));
+  await page.route('**/api/runs/502/telemetry', (route) => route.fulfill({ json: { controls: [], completions: [] } }));
+
+  await page.goto('/console/#/runs/502');
+  const detail = drawerTitle(page, '运行 #502');
+  await expect(detail.getByText('本轮没有派发文件操作', { exact: false })).toBeVisible();
+  await expect(detail.getByRole('heading', { name: '候选评估' })).toBeVisible();
+  await expect(detail.getByText('初始候选 FID')).toBeVisible();
+  await expect(detail.getByRole('progressbar')).toHaveCount(0);
+  await expect(detail.getByRole('heading', { name: '文件处理' })).toHaveCount(0);
+  const panel = detail.getByRole('tabpanel', { name: '执行总览' });
+  expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+});
+
+test('an enforced run deferred before evaluation reports zero operations', async ({ page }) => {
+  await page.route(/\/api\/runs(?:\?|$)/, (route) => route.fulfill({ json: { items: [], nextCursor: null } }));
+  await page.route('**/api/runs/503', (route) => route.fulfill({ json: {
+    ...run, idExact: '503', state: 'deferred', triggerSource: 'scheduled', candidateCount: null,
+    estimatedBytesExact: null, reason: 'source_pool_below_high_watermark', hasPendingOperations: false,
+    operationResults: { matchedCount: 0, pendingCount: 0, completedLogicalBytes: '0', byState: {} },
+  } }));
+  await page.route('**/api/runs/503/telemetry', (route) => route.fulfill({ json: { controls: [], completions: [] } }));
+
+  await page.goto('/console/#/runs/503');
+  const detail = drawerTitle(page, '运行 #503');
+  await expect(detail.getByText('源池未达到高水位，本轮暂缓。')).toBeVisible();
+  await expect(detail.getByText('本轮未取得候选评估结果。')).toBeVisible();
+  await expect(detail.getByText('已完成文件', { exact: true }).locator('..')).toHaveText('已完成文件0');
+  await expect(detail.getByText('已记录操作', { exact: true }).locator('..')).toHaveText('已记录操作0');
+  await expect(detail.getByText('初始候选', { exact: true }).locator('..')).toHaveText('初始候选—');
 });
 
 test('clicking a run row opens the detail drawer once and keeps inline links intact', async ({ page }) => {
@@ -350,7 +428,9 @@ test('runs page and active run controls omit operator approval UI while keeping 
     json: { items: [{ ...run, idExact: '501', state }], nextCursor: null },
   }));
   await page.route('**/api/runs/501', (route) => route.fulfill({
-    json: { ...run, idExact: '501', state, hasPendingOperations: false },
+    json: { ...run, idExact: '501', state, hasPendingOperations: false, operationResults: {
+      matchedCount: 1, pendingCount: 0, completedLogicalBytes: '1024', byState: { completed: 1 },
+    } },
   }));
   await page.route('**/api/runs/501/telemetry', (route) => route.fulfill({
     json: {
@@ -378,6 +458,9 @@ test('runs page and active run controls omit operator approval UI while keeping 
   await expect(runDrawer.getByText('请求人')).toHaveCount(0);
   await expect(runDrawer.getByText('触发来源')).toBeVisible();
   await expect(runDrawer.getByText('手动提交')).toBeVisible();
+  await expect(runDrawer.getByText('已记录操作', { exact: true }).locator('..')).toHaveText('已记录操作1');
+  await expect(runDrawer.getByText('初始候选', { exact: true }).locator('..')).toHaveText('初始候选105');
+  await expect(runDrawer.getByRole('progressbar')).toHaveCount(0);
   await expect(runDrawer.getByText('本次批准人')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '批准本次运行' })).toHaveCount(0);
   await page.getByRole('button', { name: '暂停', exact: true }).click();
