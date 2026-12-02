@@ -9,9 +9,11 @@ const mountLabels = {
   unknown: ['warning', '未知'],
 } as const;
 
+/* 采集状态属于信息型 tag（评审决定）：已采集不再占用 success 语义绿，
+ * 统一中性灰；异常 / 部分采集仍保留语义色。仅详情抽屉使用。 */
 const collectionLabels = {
   pending: ['default', '等待采集'],
-  collected: ['success', '已采集'],
+  collected: ['default', '已采集'],
   partial: ['warning', '部分采集'],
   unavailable: ['default', '不可采集'],
   error: ['error', '采集失败'],
@@ -59,7 +61,7 @@ export function formatObservationTime(time: number | null) {
   return time === null ? '—' : observationTime.format(time * 1000);
 }
 
-/**「最近成功采集」列统一短横线格式：2026-12-01 13:31:18（本地时区，单行展示）。 */
+/**「最近一次采集时间」列统一短横线格式：2026-12-01 13:31:18（本地时区，单行展示）。 */
 export function formatCollectionTime(time: number | null | undefined) {
   if (time === null || time === undefined) return '—';
   const date = new Date(time * 1000);
@@ -181,7 +183,7 @@ export function CapacityState({ capacity, now, metric = '容量' }: {
   return <Tooltip title={<>{details.map((line) => <div key={line}>{line}</div>)}</>}>{state}</Tooltip>;
 }
 
-/**「最近成功采集」列：单行时间，无样本显示 —。 */
+/**「最近一次采集时间」列：单行时间，无样本显示 —。 */
 export function CollectionTime({ time }: { time: number | null | undefined }) {
   return <span className="rbh-collection-time">{formatCollectionTime(time)}</span>;
 }

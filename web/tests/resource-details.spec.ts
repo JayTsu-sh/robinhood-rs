@@ -8,7 +8,7 @@ import { controlResourceEvents } from './resource-events';
 const settle = () => new Promise((resolve) => setTimeout(resolve, 500));
 
 /**
- * 独立 oracle：「最近成功采集」列按 sv-SE 的 YYYY-MM-DD HH:mm:ss 格式换算，
+ * 独立 oracle：「最近一次采集时间」列按 sv-SE 的 YYYY-MM-DD HH:mm:ss 格式换算，
  * 不复用实现里的 formatCollectionTime，避免测试与实现同构而失去校验意义。
  */
 function collectionTime(time: number) {
@@ -442,7 +442,7 @@ test('updates the open resource on notification and follows an associated policy
   const poolTable = page.getByRole('region', { name: '存储池容量' });
   const pool = (name: string) => poolTable.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }) });
   await expect(poolTable.getByRole('columnheader'))
-    .toHaveText(['池名称', 'OST 数量', '容量构成', '采集状态', '最近成功采集']);
+    .toHaveText(['池名称', 'OST 数量', '容量构成', '采集状态', '最近一次采集时间']);
   // 任务 37：OST / MDT 小节标题与分区卡标题同口径（15px/600 + 1px 分隔线）。
   const storageHeadings = detail.locator('.storage-ost-heading');
   await expect(storageHeadings).toHaveCount(2);
@@ -464,7 +464,7 @@ test('updates the open resource on notification and follows an associated policy
   expect(poolRatioBox).not.toBeNull();
   // 百分比节点宽度按设备像素取整，允许 0.1px 的亚像素误差。
   expect(poolRatioBox!.width).toBeGreaterThanOrEqual(71.9);
-  // 采集状态与最近成功采集拆成两列：pill 颜色由 tokens.css 变量驱动，测试按 token 语义断言。
+  // 采集状态与最近一次采集时间拆成两列：pill 颜色由 tokens.css 变量驱动，测试按 token 语义断言。
   const pillTokens = await page.evaluate(() => {
     const style = getComputedStyle(document.documentElement);
     return ['--rbh-pill-success-bg', '--rbh-pill-success-text', '--rbh-pill-danger-bg', '--rbh-pill-danger-text',
@@ -569,7 +569,7 @@ test('updates the open resource on notification and follows an associated policy
   await page.mouse.move(0, 0);
   await expect(page.locator('.ant-tooltip:visible')).toHaveCount(0);
   await expect(ostTable.getByRole('columnheader'))
-    .toHaveText(['编号', '所属池', '容量使用', '采集状态', '最近成功采集']);
+    .toHaveText(['编号', '所属池', '容量使用', '采集状态', '最近一次采集时间']);
   for (const name of ['总容量', '已用容量', '可用容量', '使用率']) {
     await expect(ostTable.getByRole('columnheader', { name })).toHaveCount(0);
   }
@@ -754,7 +754,7 @@ test('sorts MDT inode usage and distinguishes missing samples from zero on narro
   const mdts = page.getByRole('region', { name: 'MDT inode 用量' });
   const row = (name: string) => mdts.getByRole('row').filter({ hasText: name });
   await expect(mdts.getByRole('columnheader'))
-    .toHaveText(['目标名称', '容量使用', '采集状态', '最近成功采集']);
+    .toHaveText(['目标名称', '容量使用', '采集状态', '最近一次采集时间']);
   await expect(mdts).toContainText('MDT inode 查询超时');
   await expect(row('lab-MDT0002').getByRole('cell').nth(1)).toHaveText('--');
   await expect(row('lab-MDT0002')).toContainText('目标不可用');
@@ -838,7 +838,7 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
   expect(await narrowHeader.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   const ostTable = page.getByRole('region', { name: 'OST 容量' });
   await expect(ostTable.getByRole('columnheader'))
-    .toHaveText(['编号', '所属池', '容量使用', '采集状态', '最近成功采集']);
+    .toHaveText(['编号', '所属池', '容量使用', '采集状态', '最近一次采集时间']);
   for (const name of ['总容量', '已用容量', '可用容量', '使用率']) {
     await expect(ostTable.getByRole('columnheader', { name })).toHaveCount(0);
   }
