@@ -328,9 +328,16 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await expect(policyHeader.getByRole('link')).toHaveCount(0);
   await expect(policyDetail.locator('.rbh-policy-detail-banner')).toHaveCount(0);
   await expect(policyDetail.locator('.rbh-drawer-detail-actions').getByRole('button')).toHaveCount(1);
-  // 编辑/修订链接在「策略概览」内容顶部，不再显示「导出策略 JSON」和「策略原文」。
+  // 历史修订入口：概览顶部为「查看历史修订」文字 + 修订版本下拉（编辑入口已收敛到列表行）。
   const policyActions = policyDetail.locator('.rbh-policy-detail-actions');
-  await expect(policyActions.getByRole('link', { name: '查看上一修订' })).toBeVisible();
+  await expect(policyActions.getByText('查看历史修订', { exact: true })).toBeVisible();
+  const revisionSelect = policyActions.getByRole('combobox');
+  await revisionSelect.click();
+  const revisionDropdown = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
+  await expect(revisionDropdown.getByRole('option', { name: '修订 8', exact: true })).toBeVisible();
+  await expect(revisionDropdown.getByRole('option', { name: '修订 1', exact: true })).toBeVisible();
+  await expect(revisionDropdown.getByRole('option', { name: '修订 9', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(policyDetail.getByRole('button', { name: '导出策略 JSON' })).toHaveCount(0);
   await expect(policyDetail.getByText('策略原文', { exact: true })).toHaveCount(0);
   const [actionsBox, tabsBox] = await Promise.all([

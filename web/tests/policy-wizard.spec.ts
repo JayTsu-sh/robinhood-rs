@@ -425,9 +425,8 @@ test('step 5, preview, and policy details omit governance bindings while keeping
   await expect(page.getByText('lustre.pool_migrate · 修订 1')).toBeVisible();
   await expect(page.getByText('cold-files · 修订 2')).toBeVisible();
 
-  // LISA 详情抽屉：编辑入口在「策略概览」页签，先切回概览再点。
-  await page.getByRole('tab', { name: '策略概览' }).click();
-  await page.getByRole('link', { name: '编辑策略' }).click();
+  // 编辑入口：直接进入编辑向导路由（抽屉内不再放「编辑策略」链接）。
+  await page.goto('/console/#/policies/42/edit');
   for (let step = 0; step < 4; step += 1) {
     await page.getByRole('button', { name: '下一步' }).click();
   }
@@ -796,8 +795,7 @@ test('standalone conditions, flat exclusions, and numeric sizes retain their pol
   await page.route(/\/api\/policies\/78(?:\?|$)/, (route) => route.fulfill({ json: row }));
   await page.route('**/api/runs/summary?*', (route) => route.fulfill({ json: runSummary }));
 
-  await page.goto('/console/#/policies/78');
-  await page.getByRole('link', { name: '编辑策略' }).click();
+  await page.goto('/console/#/policies/78/edit');
   const next = () => page.getByRole('button', { name: '下一步' }).click();
   const amounts = page.getByLabel('数值', { exact: true });
   await next();
@@ -1015,9 +1013,8 @@ test('the compiled wizard previews and saves a real enabled revision, with exact
   expect(savedPreview).toMatchObject({ revision: 1, candidateCount: 1, estimatedBytes: 100 });
   await page.reload();
   await expect(page.getByText('迁移候选')).toBeVisible();
-  // 任务 38：编辑入口在「策略概览」内容里（头部不放操作），先切回概览。
-  await page.getByRole('tab', { name: '策略概览' }).click();
-  await page.getByRole('link', { name: '编辑策略' }).click();
+  // 编辑入口：直接进入编辑向导路由（抽屉内不再放「编辑策略」链接）。
+  await page.goto(`/console/#/policies/${id}/edit`);
   await page.getByLabel('描述').fill('浏览器尚未保存的修改');
   for (let i = 0; i < 5; i += 1) await next();
 

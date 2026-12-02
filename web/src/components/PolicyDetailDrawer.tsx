@@ -1,6 +1,6 @@
 import { PartitionOutlined } from '@ant-design/icons';
-import { Link, useSearchParams } from '@umijs/max';
-import { Alert, Button, Card, Descriptions, Flex, Spin, Tag } from 'antd';
+import { Link, useNavigate, useSearchParams } from '@umijs/max';
+import { Alert, Button, Card, Descriptions, Flex, Select, Spin, Tag } from 'antd';
 import { useCallback, useState, type ReactNode } from 'react';
 import { executionTime, LatestRunLink, logicalBytes } from '@/components/ExecutionStatus';
 import InventoryStatistics from '@/components/InventoryStatistics';
@@ -8,11 +8,24 @@ import { PolicyBindings, PolicyConfiguration } from '@/components/PolicyConfigur
 import RightDrawerDetail from '@/components/RightDrawerDetail';
 import { policyPoolPair, readEditablePolicy } from '@/domain/tieringPolicy';
 import { getRunStatistics } from '@/services/executions';
-import { getPolicy, policyDetailsPath, policyEditPath, type PolicyRevision } from '@/services/policies';
+import { getPolicy, policyDetailsPath, type PolicyRevision } from '@/services/policies';
 import { policyFilesystemLabel } from '@/services/resourceManagement';
 import { filesystemDetailsPath } from '@/services/tiering';
 import { useInventory } from '@/services/useInventory';
 import { usePolicyEvents } from '@/services/usePolicyEvents';
+
+/**
+ * 历史修订下拉选项：当前修订之前的全部版本，最新在前。
+ * 修订号为从 1 起递增的顺序整数，无需额外接口即可枚举。
+ */
+function historyRevisionOptions(revisionExact: string) {
+  const current = BigInt(revisionExact);
+  const options: { value: string; label: string }[] = [];
+  for (let revision = current - 1n; revision >= 1n; revision -= 1n) {
+    options.push({ value: revision.toString(), label: `修订 ${revision}` });
+  }
+  return options;
+}
 
 function PolicyRunStatistics({ id, refreshKey }: { id: string; refreshKey: number }) {
   const load = useCallback((signal: AbortSignal) => getRunStatistics(signal, id), [id]);
@@ -104,6 +117,7 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, onCl
   const row = state.status === 'ready' ? state.data : undefined;
   const filesystemName = row ? policyFilesystemLabel(filesystemNames, row.definition.spec.target.filesystem) : '';
   const [params] = useSearchParams();
+  const navigate = useNavigate();
 
   const decoded = row ? readEditablePolicy(row.definition) : null;
   const previous = row ? BigInt(row.revisionExact) - 1n : 0n;
@@ -119,15 +133,23 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, onCl
       action={<Button onClick={refresh}>重试</Button>} />
     : <div className="console-loading" role="status"><Spin /> <span>正在读取</span></div>;
 
-  const hasLinks = Boolean(historical || (!historical && decoded) || previous > 0n);
+  const hasLinks = Boolean(historical || previous > 0n);
   const actions = row && (hasLinks || !decoded) && (
     <Flex vertical gap={8} className="rbh-policy-detail-actions">
       {hasLinks && (
         <Flex gap={12} align="center" wrap>
           {historical && <Link to={`${policyDetailsPath(row.idExact)}${listQuery}`}>查看当前修订</Link>}
-          {!historical && decoded && <Link to={`${policyEditPath(row.idExact)}${listQuery}`}>编辑策略</Link>}
           {previous > 0n && (
-            <Link to={`${policyDetailsPath(row.idExact, previous.toString())}${listQuery}`}>查看上一修订</Link>
+            <Flex gap={8} align="center">
+              <span>查看历史修订</span>
+              <Select
+                size="small"
+                style={{ minWidth: 150 }}
+                placeholder="选择修订版本"
+                onChange={(revision: string) => navigate(`${policyDetailsPath(row.idExact, revision)}${listQuery}`)}
+                options={historyRevisionOptions(row.revisionExact)}
+              />
+            </Flex>
           )}
         </Flex>
       )}
