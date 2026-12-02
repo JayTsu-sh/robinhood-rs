@@ -407,6 +407,10 @@ test('step 5, preview, and policy details omit governance bindings while keeping
       .filter((entry): entry is { title: string; x: number; y: number; width: number; height: number } => entry !== null);
   }, expectedSectionTitles);
   expect(sectionCards.map((card) => card.title)).toEqual(expectedSectionTitles);
+  for (const card of sectionCards) {
+    expect(card.width).toBeGreaterThan(0);
+    expect(card.height).toBeGreaterThan(0);
+  }
   for (let i = 1; i < sectionCards.length; i += 1) {
     const previous = sectionCards[i - 1];
     const current = sectionCards[i];
