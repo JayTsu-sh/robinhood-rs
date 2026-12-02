@@ -116,12 +116,13 @@ The managed registration endpoint (`POST /api/filesystems/management`) persists 
 registration only after the requested source is mounted. Failed attempts return
 a non-2xx JSON response with an `error` message and clean up the new mount directory.
 An unsuccessful mount reports a user-facing reachability or mount error. The
-daemon logs Lustre command output. Before mounting it journals the private mount
-path in MariaDB. Restart or a retry reconciles interrupted admission, unmounting
-only a verified instance. If the daemon stopped before recording the mount ID,
-or the mount or directory has since been replaced, it logs the path and keeps
-the registration blocked. Inspect that path in the daemon mount namespace,
-resolve the outstanding mount, then retry the registration.
+daemon logs Lustre command output. Before creating the private mount directory,
+it journals the requested path in MariaDB. It records the directory's device and
+inode before mounting. Restart or a retry reconciles interrupted admission and
+unmounts only a verified instance. If the daemon stopped before recording the
+directory identity or mount ID, or the mount or directory has since been
+replaced, it logs the path and keeps the registration blocked. Inspect that path
+in the daemon mount namespace, resolve the outstanding mount, then retry the registration.
 
 If a container replacement changes the mount namespace on the same boot, the
 daemon leaves the journal entry for the operator. To release a reservation,
@@ -141,6 +142,18 @@ attempt, release its reservation and restart the daemon:
 DELETE FROM console_lustre_mount_attempts
 WHERE observer_id = '<observer-id>' AND attempt_id = '<verified-attempt-uuid>';
 ```
+
+If MariaDB becomes unavailable while acknowledging a registration or removal
+commit, the daemon keeps the uncertain operation for reconciliation. Once MariaDB
+is healthy, restart the daemon with the same observer ID before retrying console
+writes. Startup reloads the committed registrations and reconciles the journal,
+including a commit whose acknowledgement was lost.
+
+When changing a deployment symlink target, let active filesystem registration
+and remount requests finish first. Preflight checks observe each deployment path
+individually. They share a deadline and recheck earlier aliases, but concurrent
+external retargeting of multiple paths cannot be validated as one atomic snapshot.
+Changes to the mount topology invalidate the saved preflight result.
 
 The same Lustre filesystem name can only be
 registered once per cluster, including registrations that use different HA NIDs.

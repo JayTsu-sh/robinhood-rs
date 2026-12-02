@@ -40,6 +40,7 @@ use crate::{
 
 mod pending_registration;
 mod remount;
+use remount::RemountPlan;
 
 const MOUNT_WAIT: Duration = Duration::from_secs(30);
 const NID_DIAGNOSTIC_WAIT: Duration = Duration::from_secs(5);
@@ -60,7 +61,7 @@ pub struct ResourceAdministration {
     observations: ResourceObservations,
     observer: Arc<str>,
     managed_root: Option<PathBuf>,
-    deployment_ids: Arc<BTreeSet<FileSystemId>>,
+    deployment_paths: Arc<BTreeMap<FileSystemId, PathBuf>>,
     changes: Arc<Mutex<()>>,
     registration_mount_lookups: Arc<Semaphore>,
     inventory_mount_lookups: Arc<Semaphore>,
@@ -117,7 +118,7 @@ enum Owner {
     Daemon,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Registration {
     id: FileSystemId,
@@ -271,13 +272,13 @@ impl ResourceAdministration {
         if let Some(root) = &managed_root {
             validate_managed_root(root)?;
         }
-        let deployment_ids = Arc::new(observations.registered_ids().into_iter().collect());
+        let deployment_paths = Arc::new(observations.registered_mount_paths());
         Ok(Self {
             app,
             observations,
             observer: observer.into(),
             managed_root,
-            deployment_ids,
+            deployment_paths,
             changes: Arc::default(),
             registration_mount_lookups: Arc::new(Semaphore::new(REGISTRATION_MOUNT_LOOKUP_CONCURRENCY)),
             inventory_mount_lookups: Arc::new(Semaphore::new(INVENTORY_MOUNT_LOOKUP_CONCURRENCY)),
@@ -326,9 +327,11 @@ impl ResourceAdministration {
             if registration.owner == Owner::Daemon
                 && (registration.auto_mount || registration.pending_mount_source.is_some())
                 && registration.desired_mounted
-                && let Err(error) = self.mount_and_record(&mut registration, auto_mount).await
             {
-                tracing::warn!(filesystem = %registration.id, ?error, "could not restore Lustre mount");
+                let plan = self.prepare_remount(&registration, auto_mount).await;
+                if let Err(error) = self.mount_and_record(&mut registration, plan).await {
+                    tracing::warn!(filesystem = %registration.id, ?error, "could not restore Lustre mount");
+                }
             }
             if let Ok(mounts) = read_mounts()
                 && mounted(&registration, &mounts)
@@ -351,7 +354,7 @@ impl ResourceAdministration {
             .execute(&mut *tx)
             .await?;
         for (id, name) in names {
-            if !self.deployment_ids.contains(id) {
+            if !self.deployment_paths.contains_key(id) {
                 continue;
             }
             let name = valid_name(name, "请输入有效的集群名称")
@@ -418,8 +421,10 @@ impl ResourceAdministration {
             .collect())
     }
 
-    async fn mount_and_record(&self, resource: &mut Registration, mount_if_absent: bool) -> Result<(), ApiError> {
-        let result = match self.remount(resource, mount_if_absent).await {
+    async fn mount_and_record(
+        &self, resource: &mut Registration, plan: Result<RemountPlan, ApiError>,
+    ) -> Result<(), ApiError> {
+        let result = match async { self.remount(resource, plan?).await }.await {
             Ok(false) => return Ok(()),
             other => other.map(|_| ()),
         };
@@ -661,6 +666,7 @@ impl ResourceAdministration {
     // None means the mount was already present before the call.
     async fn mount(
         &self, registration: &mut Registration, prepared_source: &str, persist_retry: bool,
+        expected_directory: Option<&pending_registration::DirectoryIdentity>,
     ) -> Result<Option<NewMountAttempt>, ApiError> {
         let path = self.mount_path(&registration.id, Some(registration.path.clone()))?;
         let mounts = read_mount_instances()?;
@@ -687,6 +693,9 @@ impl ResourceAdministration {
             }
             Ok(_) => return Err(bad("挂载路径必须是普通目录")),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if expected_directory.is_some() {
+                    return Err(bad("待核对的挂载目录已不存在"));
+                }
                 std::fs::create_dir(&path).map_err(system_error)?;
                 true
             }
@@ -715,6 +724,9 @@ impl ResourceAdministration {
         if persist_retry {
             registration.pending_mount_source = Some(prepared_source.to_owned());
             self.save(registration).await?;
+        }
+        if let Some(directory) = expected_directory {
+            directory.check_path(&path)?;
         }
         let attempt = run_mount_diagnostic_command(
             command,
@@ -1099,7 +1111,7 @@ async fn removal_check(
         .await
         .map_err(database_error)?
         .into_iter()
-        .find(|r| r.id == id && !r.removed && r.owner == Owner::Daemon && !admin.deployment_ids.contains(&id))
+        .find(|r| r.id == id && !r.removed && r.owner == Owner::Daemon && !admin.deployment_paths.contains_key(&id))
         .ok_or_else(|| ApiError::NotFound(format!("未知应用管理文件系统 {id}")))?;
     let mut tx = admin.app.entry_store.pool().begin().await.map_err(database_error)?;
     let (_scans, mut check) = admin.idle_check(&id, true, &mut tx).await?;
@@ -1119,7 +1131,7 @@ async fn list(State(admin): State<ResourceAdministration>) -> Result<impl IntoRe
         .await
         .map_err(database_error)?
         .into_iter()
-        .filter(|r| !r.removed && ((r.owner == Owner::Deployment) == admin.deployment_ids.contains(&r.id)))
+        .filter(|r| !r.removed && ((r.owner == Owner::Deployment) == admin.deployment_paths.contains_key(&r.id)))
         .collect();
     for config in admin
         .app
@@ -1242,21 +1254,16 @@ async fn register(
     }
     let initial_id = FileSystemId::new("pending").expect("valid placeholder filesystem id");
     let (mut resource, cluster_name, mount_now) = registration(&admin, initial_id, request)?;
-    // Deployment membership is restored at startup. Verify it before taking
-    // the write lock so an unhealthy cluster cannot delay other registrations.
-    let deployment_check = if let Some(filesystem) = lustre_filesystem_name(&resource.source) {
-        admin
-            .deployment_cluster_contains_filesystem(&cluster_name, filesystem)
-            .await
-    } else {
-        Ok(false)
-    };
     let prepared = if mount_now {
         Some(prepare_mount_source(&resource.source).await?)
     } else {
         None
     };
-    let change_guard = admin.changes.clone().lock_owned().await;
+    let source = prepared.as_deref().unwrap_or(&resource.source);
+    let (change_guard, proof) = admin
+        .after_preflight(admin.probe_deployments(source, Some(&cluster_name)))
+        .await;
+    let proof = proof?;
     if admin
         .recover_mount_attempts(Some((
             &cluster_name,
@@ -1288,7 +1295,7 @@ async fn register(
                     .get(&(r.id.to_string(), false))
                     .is_some_and(|cluster| cluster.name == cluster_name)
         });
-        if already_registered || deployment_check? {
+        if already_registered {
             return Err(bad(&format!("该集群下的 Lustre 文件系统 {filesystem} 已登记")));
         }
     }
@@ -1298,8 +1305,8 @@ async fn register(
                 .iter()
                 .any(|r| r.removed && r.id == *fs_id && r.source == resource.source && r.path == resource.path)
     };
-    let source = prepared.as_deref().unwrap_or(&resource.source);
     admin.require_remount_source_available(&resource, source).await?;
+    proof.validate(source, &read_mount_instances()?)?;
     if records
         .iter()
         .any(|r| !r.removed && (r.path == resource.path || r.claims_mount_source(source)))
@@ -1323,7 +1330,15 @@ async fn register(
             None
         };
         let mounted_now = if let Some(pending) = &mut journal {
-            match admin.mount(&mut resource, &pending.prepared_source, false).await {
+            match admin
+                .mount(
+                    &mut resource,
+                    &pending.prepared_source,
+                    false,
+                    Some(pending.directory_identity()?),
+                )
+                .await
+            {
                 Ok(Some(attempt)) => {
                     if let Err(error) = admin.record_mount_instance(pending, &resource, attempt).await {
                         discard_new_mount(&resource.path, Some((attempt.mount_id, &resource.source)), false).await;
@@ -1377,47 +1392,6 @@ async fn register(
 }
 
 impl ResourceAdministration {
-    async fn deployment_cluster_contains_filesystem(
-        &self, cluster_name: &str, filesystem: &str,
-    ) -> Result<bool, ApiError> {
-        let memberships = self.cluster_memberships().await.map_err(database_error)?;
-        let members = self.deployment_ids.iter().filter(|id| {
-            memberships
-                .get(&(id.to_string(), true))
-                .is_some_and(|cluster| cluster.name == cluster_name)
-        });
-        let deadline = Instant::now() + REGISTRATION_MOUNT_LOOKUP_WAIT;
-        let result = tokio::time::timeout_at(deadline, async {
-            // One cluster can only hold one worker at a time. A timed-out
-            // worker keeps its filesystem slot, so retries cannot skip it.
-            for id in members {
-                let mount = self
-                    .observations
-                    .current_mount(
-                        id,
-                        MountLookup::Registration(self.registration_mount_lookups.clone()),
-                        deadline,
-                    )
-                    .await
-                    .ok()
-                    .flatten()
-                    .ok_or(())?;
-                let name = lustre_filesystem_name(mount.source()).ok_or(())?;
-                if name == filesystem {
-                    return Ok(true);
-                }
-            }
-            Ok::<_, ()>(false)
-        })
-        .await;
-        match result {
-            Ok(Ok(duplicate)) => Ok(duplicate),
-            _ => Err(ApiError::ServiceUnavailable(
-                "无法确认集群内已部署的 Lustre 文件系统，请待挂载恢复后重试".into(),
-            )),
-        }
-    }
-
     async fn persist_new_registration(
         &self, resource: &mut Registration, cluster_name: String, mounted_now: Option<NewMountAttempt>,
         attempt_id: Option<&str>,
@@ -1497,39 +1471,38 @@ async fn change(
         return Err(bad("请通过 daemon REST API 管理外部接入"));
     }
     let change_guard = admin.changes.clone().lock_owned().await;
-    let mut resource =
-        match admin.records().await.map_err(database_error)?.into_iter().find(|r| {
-            r.id == id && !r.removed && (r.owner == Owner::Deployment || !admin.deployment_ids.contains(&r.id))
-        }) {
-            Some(resource) => resource,
-            None if admin.deployment_ids.contains(&id) => {
-                let config = admin
-                    .app
-                    .entry_store
-                    .get_filesystem(&id)
-                    .await
-                    .map_err(|error| ApiError::Internal(error.to_string()))?
-                    .ok_or_else(|| bad("未知文件系统"))?;
-                Registration {
-                    id: id.clone(),
-                    name: id.to_string(),
-                    owner: Owner::Deployment,
-                    path: config.mount_path,
-                    source: String::new(),
-                    requested_source: None,
-                    pending_mount_source: None,
-                    options: Vec::new(),
-                    auto_mount: false,
-                    desired_mounted: false,
-                    unmount_pending: false,
-                    remove_pending: false,
-                    removal_mount: None,
-                    removed: false,
-                    last_mount_error: None,
-                }
+    let mut resource = match admin.records().await.map_err(database_error)?.into_iter().find(|r| {
+        r.id == id && !r.removed && (r.owner == Owner::Deployment || !admin.deployment_paths.contains_key(&r.id))
+    }) {
+        Some(resource) => resource,
+        None if admin.deployment_paths.contains_key(&id) => {
+            let config = admin
+                .app
+                .entry_store
+                .get_filesystem(&id)
+                .await
+                .map_err(|error| ApiError::Internal(error.to_string()))?
+                .ok_or_else(|| bad("未知文件系统"))?;
+            Registration {
+                id: id.clone(),
+                name: id.to_string(),
+                owner: Owner::Deployment,
+                path: config.mount_path,
+                source: String::new(),
+                requested_source: None,
+                pending_mount_source: None,
+                options: Vec::new(),
+                auto_mount: false,
+                desired_mounted: false,
+                unmount_pending: false,
+                remove_pending: false,
+                removal_mount: None,
+                removed: false,
+                last_mount_error: None,
             }
-            None => return Err(ApiError::NotFound(format!("未知文件系统 {id}"))),
-        };
+        }
+        None => return Err(ApiError::NotFound(format!("未知文件系统 {id}"))),
+    };
     if resource.remove_pending
         && !matches!(
             (&change, resource.owner),
@@ -1549,11 +1522,23 @@ async fn change(
         }
         Change::Mount if resource.owner == Owner::Daemon => {
             tokio::spawn(async move {
-                let _change = change_guard;
+                drop(change_guard);
+                let (_change, plan) = admin.after_preflight(admin.prepare_remount(&resource, true)).await;
+                // Rename, retire, or another retry may have completed while the
+                // deployment probe was waiting. Never overwrite that decision.
+                if !admin
+                    .records()
+                    .await
+                    .map_err(database_error)?
+                    .iter()
+                    .any(|saved| saved == &resource)
+                {
+                    return Err(ApiError::ServiceUnavailable("登记配置已变更，请重试".into()));
+                }
                 resource.desired_mounted = true;
                 resource.unmount_pending = false;
                 admin.save(&resource).await?;
-                admin.mount_and_record(&mut resource, true).await?;
+                admin.mount_and_record(&mut resource, plan).await?;
                 admin.start_baseline_if_mounted(&resource).await
             })
             .await
@@ -1720,6 +1705,7 @@ fn read_mounts() -> Result<BTreeMap<PathBuf, Option<String>>, ApiError> {
         .collect())
 }
 
+#[derive(PartialEq, Eq)]
 struct MountEntry {
     id: u64,
     parent_id: u64,
@@ -2668,7 +2654,28 @@ mod mount_diagnostic_tests {
         }))
         .unwrap();
         let (resource, cluster, _) = registration(&admin, FileSystemId::new("pending").unwrap(), request).unwrap();
-        admin
+        // Crash after mkdir but before publishing its device/inode. Only the
+        // allocating row survives. Recovery cannot infer ownership from the UUID path.
+        let mut allocating = admin
+            .reserve_mount_directory(&resource, &cluster, resource.source.clone())
+            .await
+            .unwrap();
+        assert!(!resource.path.exists());
+        assert!(admin.require_unreserved_mount_source(&resource.source).await.is_err());
+        allocating.create_directory().unwrap();
+        drop(allocating);
+        drop(admin);
+        let admin = make_admin();
+        admin.restore().await.unwrap();
+        assert!(resource.path.is_dir());
+        assert!(admin.require_unreserved_mount_source(&resource.source).await.is_err());
+
+        // After the operator confirms and removes the directory, the next
+        // startup releases the row. A later successful attempt records ownership.
+        std::fs::remove_dir(&resource.path).unwrap();
+        admin.restore().await.unwrap();
+        admin.require_unreserved_mount_source(&resource.source).await.unwrap();
+        let owned = admin
             .begin_mount_attempt(&resource, &cluster, resource.source.clone())
             .await
             .unwrap();
@@ -2679,7 +2686,18 @@ mod mount_diagnostic_tests {
         // reserve the cluster/filesystem even if a retry supplies another HA NID.
         let original = root.path().join("original");
         std::fs::rename(&resource.path, &original).unwrap();
+        let mut initial = resource.clone();
+        let identity = Some(owned.directory_identity().unwrap());
+        let missing = restarted
+            .mount(&mut initial, &owned.prepared_source, false, identity)
+            .await;
+        assert!(matches!(missing, Err(ApiError::BadRequest(message)) if message == "待核对的挂载目录已不存在"));
+        assert!(!resource.path.exists());
         std::fs::create_dir(&resource.path).unwrap();
+        let replaced = restarted
+            .mount(&mut initial, &owned.prepared_source, false, identity)
+            .await;
+        assert!(matches!(replaced, Err(ApiError::BadRequest(message)) if message == "待核对的挂载目录已被替换"));
         restarted.restore().await.unwrap();
         let mut retry = resource.clone();
         retry.path = root.path().join("new");

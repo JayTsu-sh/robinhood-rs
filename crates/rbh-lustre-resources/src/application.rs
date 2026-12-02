@@ -153,6 +153,15 @@ impl ResourceObservations {
         self.probe(id).is_some()
     }
 
+    pub fn registered_mount_paths(&self) -> BTreeMap<FileSystemId, std::path::PathBuf> {
+        self.probes
+            .read()
+            .expect("resource registry lock")
+            .iter()
+            .map(|(id, probe)| (id.clone(), probe.config.mount_path.clone()))
+            .collect()
+    }
+
     pub fn registered_ids(&self) -> Vec<FileSystemId> {
         self.probes
             .read()

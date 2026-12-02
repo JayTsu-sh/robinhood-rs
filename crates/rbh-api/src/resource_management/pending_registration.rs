@@ -9,12 +9,39 @@ pub(super) struct PendingRegistration {
     pub(super) prepared_source: String,
     boot_id: String,
     mount_namespace: u64,
-    directory_device: u64,
-    directory_inode: u64,
+    // None is a committed allocation intent. The path alone never proves ownership.
+    directory: Option<DirectoryIdentity>,
     verified: Option<(MountInstance, String)>,
 }
 
+#[derive(Serialize, Deserialize)]
+pub(super) struct DirectoryIdentity {
+    device: u64,
+    inode: u64,
+}
+
+impl DirectoryIdentity {
+    fn matches(&self, metadata: &std::fs::Metadata) -> bool {
+        metadata.is_dir() && self.device == metadata.dev() && self.inode == metadata.ino()
+    }
+
+    pub(super) fn check_path(&self, path: &Path) -> Result<(), ApiError> {
+        match std::fs::symlink_metadata(path) {
+            Ok(metadata) if self.matches(&metadata) => Ok(()),
+            Ok(_) => Err(bad("待核对的挂载目录已被替换")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Err(bad("待核对的挂载目录已不存在")),
+            Err(error) => Err(system_error(error)),
+        }
+    }
+}
+
 impl PendingRegistration {
+    pub(super) fn directory_identity(&self) -> Result<&DirectoryIdentity, ApiError> {
+        self.directory
+            .as_ref()
+            .ok_or_else(|| bad("挂载目录归属尚未确认，请人工核对"))
+    }
+
     fn claims_source(&self, source: &str) -> bool {
         verified_mount_source(&self.prepared_source, source)
             || self
@@ -36,6 +63,26 @@ impl ResourceAdministration {
     pub(super) async fn begin_mount_attempt(
         &self, resource: &Registration, cluster_name: &str, prepared_source: String,
     ) -> Result<PendingRegistration, ApiError> {
+        let mut pending = self
+            .reserve_mount_directory(resource, cluster_name, prepared_source)
+            .await?;
+        let allocation = async {
+            pending.create_directory()?;
+            self.update_mount_attempt(&pending).await
+        }
+        .await;
+        if let Err(error) = allocation {
+            // A failed write may have committed. Recovery reloads the durable
+            // identity before deciding whether it can remove the directory.
+            self.recover_failed_attempt(&pending).await;
+            return Err(error);
+        }
+        Ok(pending)
+    }
+
+    pub(super) async fn reserve_mount_directory(
+        &self, resource: &Registration, cluster_name: &str, prepared_source: String,
+    ) -> Result<PendingRegistration, ApiError> {
         let path = self.mount_path(&resource.id, Some(resource.path.clone()))?;
         if self
             .recover_mount_attempts(Some((cluster_name, resource, &prepared_source)))
@@ -51,8 +98,6 @@ impl ResourceAdministration {
         if lifecycle_mount(&path, &read_mount_instances()?)?.is_some() {
             return Err(bad("挂载路径已占用"));
         }
-        std::fs::create_dir(&path).map_err(system_error)?;
-        let metadata = std::fs::symlink_metadata(&path).map_err(system_error)?;
         let pending = PendingRegistration {
             id: uuid::Uuid::new_v4().to_string(),
             path,
@@ -61,25 +106,16 @@ impl ResourceAdministration {
             prepared_source,
             boot_id,
             mount_namespace,
-            directory_device: metadata.dev(),
-            directory_inode: metadata.ino(),
+            directory: None,
             verified: None,
         };
-        if let Err(error) = sqlx::query(
-            "INSERT INTO console_lustre_mount_attempts (observer_id, attempt_id, metadata) VALUES (?, ?, ?)",
-        )
-        .bind(self.observer.as_bytes())
-        .bind(&pending.id)
-        .bind(Stored(&pending))
-        .execute(self.app.entry_store.pool())
-        .await
-        {
-            // No mount has been invoked. A committed journal row is safe to reconcile.
-            if let Err(cleanup) = pending.remove_directory() {
-                tracing::warn!(path = %pending.path.display(), ?cleanup, "could not remove unused mount directory");
-            }
-            return Err(database_error(error));
-        }
+        sqlx::query("INSERT INTO console_lustre_mount_attempts (observer_id, attempt_id, metadata) VALUES (?, ?, ?)")
+            .bind(self.observer.as_bytes())
+            .bind(&pending.id)
+            .bind(Stored(&pending))
+            .execute(self.app.entry_store.pool())
+            .await
+            .map_err(database_error)?;
         Ok(pending)
     }
 
@@ -87,10 +123,14 @@ impl ResourceAdministration {
         &self, pending: &mut PendingRegistration, resource: &Registration, attempt: NewMountAttempt,
     ) -> Result<(), ApiError> {
         pending.verified = Some((mount_instance(attempt.mount_id)?, resource.source.clone()));
+        self.update_mount_attempt(pending).await
+    }
+
+    async fn update_mount_attempt(&self, pending: &PendingRegistration) -> Result<(), ApiError> {
         let result = sqlx::query(
             "UPDATE console_lustre_mount_attempts SET metadata = ? WHERE observer_id = ? AND attempt_id = ?",
         )
-        .bind(Stored(&*pending))
+        .bind(Stored(pending))
         .bind(self.observer.as_bytes())
         .bind(&pending.id)
         .execute(self.app.entry_store.pool())
@@ -219,13 +259,28 @@ impl ResourceAdministration {
 }
 
 impl PendingRegistration {
+    pub(super) fn create_directory(&mut self) -> Result<(), ApiError> {
+        std::fs::create_dir(&self.path).map_err(system_error)?;
+        let metadata = std::fs::symlink_metadata(&self.path).map_err(system_error)?;
+        if !metadata.is_dir() {
+            return Err(bad("待核对的挂载目录已被替换"));
+        }
+        self.directory = Some(DirectoryIdentity {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        });
+        Ok(())
+    }
+
     fn remove_directory(&self) -> Result<(), ApiError> {
         match std::fs::symlink_metadata(&self.path) {
-            Ok(meta) if meta.is_dir() && meta.dev() == self.directory_device && meta.ino() == self.directory_inode => {
+            Ok(meta) => {
+                if !self.directory_identity()?.matches(&meta) {
+                    return Err(bad("待核对的挂载目录已被替换"));
+                }
                 std::fs::remove_dir(&self.path).map_err(system_error)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Ok(_) => Err(bad("待核对的挂载目录已被替换")),
             Err(error) => Err(system_error(error)),
         }
     }
