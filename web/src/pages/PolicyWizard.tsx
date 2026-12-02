@@ -60,6 +60,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
   const [failure, setFailure] = useState<SaveFailure>();
   const [reloadError, setReloadError] = useState<string>();
   const [reloading, setReloading] = useState(false);
+  const [recoveryRequired, setRecoveryRequired] = useState(false);
   const [saving, setSaving] = useState(false);
   const [writerPrompt, setWriterPrompt] = useState(false);
   const [writerToken, setWriterToken] = useState('');
@@ -158,12 +159,12 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     form.setFields(invalid.map(({ name }) => ({ name, errors: [] })));
     setInvalid([]);
     setConfirmed((previous) => Math.min(previous, step));
-    if (!failure?.conflict) setFailure(undefined);
+    if (!failure?.conflict && !recoveryRequired) setFailure(undefined);
     invalidatePreview();
   }
 
   function validate(config: WizardValues, stages: number[]) {
-    if (membershipError) {
+    if (membershipError || recoveryRequired) {
       setFailure({ message: '集群信息暂不可用，请重试后继续。' });
       return false;
     }
@@ -221,6 +222,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     setReloadError(undefined);
     try {
       await reloadResources();
+      setRecoveryRequired(false);
       setFailure(undefined);
     } catch (error) {
       setReloadError(requestError(error));
@@ -293,15 +295,8 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
           response?.status === 409 && !conflict ? 'name' : undefined;
         if (field === 'clusterId') {
           clearPolicyTarget(message);
-          setReloading(true);
-          try {
-            await reloadResources();
-            setFailure({ message });
-          } catch (refreshError) {
-            setReloadError(requestError(refreshError));
-          } finally {
-            setReloading(false);
-          }
+          setRecoveryRequired(true);
+          await retryResources();
         } else if (field) {
           setStep(0);
           setConfirmed(0);
@@ -329,7 +324,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
         </Card>
         <div className="rbh-detail-meta">
           {initialBase && <Tag>编辑修订 {base?.revision}</Tag>}
-          <Button disabled={busy} onClick={reset}>重置表单</Button>
+          <Button disabled={busy || recoveryRequired} onClick={reset}>重置表单</Button>
         </div>
         {failure && (
           <Alert showIcon type="error"
@@ -347,7 +342,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
               <Form form={form} name="tiering-policy-wizard" layout="vertical" initialValues={initialValues}
                 onValuesChange={changed} disabled={busy}>
                 <PolicyWizardFields step={steps[step].id} filesystems={filesystems} filesystemNames={filesystemNames ?? {}}
-                  targetLocked={busy || Boolean(membershipError)} settings={settings}
+                  targetLocked={busy || recoveryRequired || Boolean(membershipError)} settings={settings}
                   setMode={(mode) => { setSettings({ ...settings, mode }); changed({}); }}
                   allowScopeToggle={!initial.scoped && !settings.enabled} />
               </Form>
@@ -376,7 +371,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
           <Button disabled={busy} onClick={onClose}>取消</Button>
           <Flex gap={8} wrap>
             <Button disabled={step === 0 || busy} onClick={() => { setInvalid([]); setStep(step - 1); }}>上一步</Button>
-            {step < 5 ? <Button disabled={busy} type="primary" onClick={next}>下一步</Button> : (
+            {step < 5 ? <Button disabled={busy || recoveryRequired} type="primary" onClick={next}>下一步</Button> : (
               <>
                 <Button disabled={busy} loading={!!preview && 'loading' in preview} onClick={runPreview}>计算预览</Button>
                 <Button disabled={reloading} type="primary" loading={saving} onClick={() => submit()}>保存策略</Button>
@@ -418,8 +413,11 @@ function PolicyWizardDrawer({ id, onClose, registrations, filesystemNames, membe
     listFilesystems, listFilesystems, { keepPrevious: true, queueRefresh: true },
   );
   useResourceEvents(refreshInventory, refreshMembership);
-  const reloadResources = useCallback(() => Promise.all([reloadMembership(), reloadInventory()]),
-    [reloadMembership, reloadInventory]);
+  const reloadResources = useCallback(async () => {
+    const results = await Promise.allSettled([reloadMembership(), reloadInventory()]);
+    const failed = results.find((result) => result.status === 'rejected');
+    if (failed?.status === 'rejected') throw failed.reason;
+  }, [reloadMembership, reloadInventory]);
   const [reloaded, setReloaded] = useState<Awaited<ReturnType<typeof load>>>();
   async function reload(signal: AbortSignal) {
     const [next] = await Promise.all([load(signal), reloadResources()]);

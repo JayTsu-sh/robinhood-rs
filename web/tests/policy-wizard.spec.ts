@@ -665,6 +665,74 @@ test('cluster conflict waits for fresh membership and preserves unrelated config
   await expect(page.getByLabel('起始目录')).toHaveValue('/saved-scope');
 });
 
+test('partial conflict refresh stays locked through an independent membership retry and delayed inventory', async ({ page }) => {
+  const notify = await controlResourceEvents(page);
+  await mockWizardResources(page);
+  await mockPolicyOverview(page);
+  let conflict = false;
+  let failMembership = true;
+  let holdInventory = true;
+  let release: (() => void) | undefined;
+  await page.route('**/api/filesystems', async (route) => {
+    if (conflict && holdInventory) {
+      holdInventory = false;
+      await new Promise<void>((resolve) => { release = resolve; });
+    }
+    await route.fallback();
+  });
+  let membershipReads = 0;
+  await page.route('**/api/filesystems/management', async (route) => {
+    membershipReads += 1;
+    if (conflict && failMembership) {
+      failMembership = false;
+      return route.fulfill({ status: 503, json: { error: 'membership-refresh-failed' } });
+    }
+    await route.fulfill({ json: {
+      resources: [{ id: 'lab-a', name: 'lab-a', cluster: {
+        id: conflict ? 'new' : 'lab', name: conflict ? '归档集群' : '研发集群',
+      } }], availableMounts: [],
+    } });
+  });
+  await page.route('**/api/policies', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    conflict = true;
+    return route.fulfill({ status: 400, json: { field: 'clusterId', error: '集群归属已变更' } });
+  });
+  await page.goto('/console/#/policies/new');
+  await page.getByLabel('策略名称').fill('partial-recovery');
+  await page.getByLabel('描述').fill('keep-description');
+  await select(page, 'Lustre 集群', '研发集群');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  await select(page, '源池', 'hot');
+  await select(page, '目标池', 'cold');
+  await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByLabel('起始目录').fill('/saved-scope');
+  for (let step = 0; step < 4; step += 1) await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByRole('button', { name: '保存策略' }).click();
+  await expect(page.getByText('membership-refresh-failed', { exact: true })).toBeVisible();
+  await expect.poll(() => Boolean(release)).toBe(true);
+  const reads = membershipReads;
+  await notify('management', '*');
+  await expect.poll(() => membershipReads).toBeGreaterThan(reads);
+  await expect(page.getByText('集群信息暂不可用', { exact: true })).toHaveCount(0);
+  const cluster = page.getByRole('combobox', { name: 'Lustre 集群' });
+  await expect(cluster).toBeDisabled();
+  release!();
+  await expect(page.getByText('重新加载失败', { exact: true })).toBeVisible();
+  await expect(cluster).toBeDisabled();
+  // Even editing unrelated fields must retain the conflict retry action and lock.
+  await page.getByLabel('描述').fill('updated-description');
+  await page.getByRole('alert').filter({ hasText: '保存失败' }).getByRole('button', { name: '重试' }).click();
+  await select(page, 'Lustre 集群', '归档集群');
+  await expect(page.getByLabel('策略名称')).toHaveValue('partial-recovery');
+  await expect(page.getByLabel('描述')).toHaveValue('updated-description');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  await select(page, '源池', 'hot');
+  await select(page, '目标池', 'cold');
+  await page.getByRole('button', { name: '下一步' }).click();
+  await expect(page.getByLabel('起始目录')).toHaveValue('/saved-scope');
+});
+
 test('legacy time comparisons follow their original rules and conditions across edits and reordering', async ({ page }) => {
   const notify = await controlResourceEvents(page);
   await mockWizardResources(page);
