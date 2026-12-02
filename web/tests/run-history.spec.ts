@@ -290,6 +290,8 @@ test('a preview run shows evaluation without dispatch on mobile', async ({ page 
   await expect(detail.getByText('本轮没有派发文件操作', { exact: false })).toBeVisible();
   await expect(detail.getByRole('heading', { name: '候选评估' })).toBeVisible();
   await expect(detail.getByText('初始候选 FID')).toBeVisible();
+  await expect(detail.getByText('已确认不符合目录范围（文件数）', { exact: true })).toBeVisible();
+  await expect(detail.getByText('暂无法确认是否符合目录范围（文件数）', { exact: true })).toBeVisible();
   await expect(detail.getByRole('progressbar')).toHaveCount(0);
   await expect(detail.getByRole('heading', { name: '文件处理' })).toHaveCount(0);
   const panel = detail.getByRole('tabpanel', { name: '执行总览' });
