@@ -1,7 +1,7 @@
-import { SearchOutlined } from '@ant-design/icons';
+import { ExclamationCircleOutlined, SearchOutlined, WarningOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useNavigate, useParams, useSearchParams } from '@umijs/max';
-import { Button, Flex, Grid, Input, Select, Tag, Typography, type TablePaginationConfig } from 'antd';
+import { Alert, Button, Flex, Grid, Input, Select, Tag, Typography, type TablePaginationConfig } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ActionColumn from '@/components/Display/ActionColumn';
 import NoData from '@/components/Display/NoData';
@@ -11,8 +11,9 @@ import PolicyDetailDrawer from '@/components/PolicyDetailDrawer';
 import PolicyWizardDrawer from '@/pages/PolicyWizard';
 import PolicyExecutionActions from '@/components/PolicyExecutionActions';
 import { StatisticInline, statisticIcon, type StatisticItem } from '@/components/Statistic';
+import { migrationRisks } from '@/domain/migrationAlerts';
 import { getRunStatistics, runHistoryPath } from '@/services/executions';
-import { policyDetailsPath, policyEditPath } from '@/services/policies';
+import { listMigrationAlerts, policyDetailsPath, policyEditPath, type MigrationAlert } from '@/services/policies';
 import { filesystemDetailsPath, listTieringPolicies, type TieringPolicy } from '@/services/tiering';
 import { listResourceManagement, policyFilesystemLabel, policyFilesystemNames } from '@/services/resourceManagement';
 import { useInventory } from '@/services/useInventory';
@@ -36,7 +37,8 @@ function PolicyLink({ id, name }: { id: string; name: string }) {
 
 type StatusFilter = 'all' | 'enabled' | 'disabled';
 
-function policyColumns(status: StatusFilter, fixed: 'left' | undefined, names: Record<string, string> | undefined): ProColumns<TieringPolicy>[] {
+function policyColumns(status: StatusFilter, fixed: 'left' | undefined, names: Record<string, string> | undefined,
+  policies: TieringPolicy[], alerts: MigrationAlert[]): ProColumns<TieringPolicy>[] {
   return [
     { title: '策略 ID', dataIndex: 'id', width: 85, fixed },
     {
@@ -45,7 +47,17 @@ function policyColumns(status: StatusFilter, fixed: 'left' | undefined, names: R
       width: 200,
       ellipsis: true,
       fixed,
-      render: (_, row) => <PolicyLink id={row.id} name={row.name} />,
+      render: (_, row) => {
+        const evidence = alerts.filter(({ firstPolicyId, secondPolicyId }) => firstPolicyId === row.id || secondPolicyId === row.id);
+        const repeated = evidence.some(({ repeatedFiles }) => repeatedFiles > 0);
+        const message = repeated ? '检测到反复迁移' : evidence.length ? '检测到往返迁移' :
+          migrationRisks(row, policies).length ? '乒乓风险' : undefined;
+        return message ? <Flex vertical gap={4}>
+          <Typography.Text ellipsis><PolicyLink id={row.id} name={row.name} /></Typography.Text>
+          <Tag style={{ alignSelf: 'flex-start' }} color={repeated ? 'error' : 'warning'}
+            icon={repeated ? <ExclamationCircleOutlined /> : <WarningOutlined />}>{message}</Tag>
+        </Flex> : <PolicyLink id={row.id} name={row.name} />;
+      },
     },
     {
       title: '文件系统',
@@ -124,6 +136,16 @@ export default function Policies() {
   const loadPolicies = useCallback((signal: AbortSignal) =>
     listTieringPolicies(signal, { includeLatestRun: true, configuredOnly }), [configuredOnly]);
   const { state, refresh } = useInventory(loadPolicies, loadPolicies, { keepPrevious: true, queueRefresh: true });
+  const { state: alertState, refresh: refreshAlerts } = useInventory(listMigrationAlerts, listMigrationAlerts, {
+    keepPrevious: true, queueRefresh: true,
+  });
+  useEffect(() => {
+    const timer = window.setInterval(refreshAlerts, 60_000);
+    return () => window.clearInterval(timer);
+  }, [refreshAlerts]);
+  const alerts = alertState.status === 'ready' ? alertState.data : [];
+  const alertError = alertState.status === 'error' ? alertState.message :
+    alertState.status === 'ready' ? alertState.refreshError : undefined;
   const { state: statState, refresh: refreshStats } = useInventory(getRunStatistics, getRunStatistics, {
     keepPrevious: true, queueRefresh: true,
   });
@@ -152,6 +174,7 @@ export default function Policies() {
     setPage(1);
     refresh();
     refreshStats();
+    refreshAlerts();
   }
 
   /** 查询两态：输入与运行状态先留在草稿里，点「查询」或回车才生效并回第 1 页。 */
@@ -170,6 +193,7 @@ export default function Policies() {
   })();
 
   const fixed = Grid.useBreakpoint().lg ? 'left' : undefined;
+  const allRows = state.status === 'ready' ? state.data : [];
   const actions: ProColumns<TieringPolicy> = {
     title: '操作',
     width: 300,
@@ -190,6 +214,7 @@ export default function Policies() {
             onRefresh={reloadAll}
             compact
             showToggle
+            enablingRisks={row.enabled ? undefined : migrationRisks({ ...row, enabled: true }, allRows)}
           />
           <ActionColumn
             showNum={0}
@@ -209,7 +234,7 @@ export default function Policies() {
   const statusFilter: StatusFilter = requestedStatus === 'enabled' || requestedStatus === 'disabled' ? requestedStatus : 'all';
   const statusLabel = statusFilter === 'all' ? undefined : enabledLabels[statusFilter];
 
-  const [idColumn, nameColumn, ...otherColumns] = policyColumns(statusFilter, fixed, names);
+  const [idColumn, nameColumn, ...otherColumns] = policyColumns(statusFilter, fixed, names, allRows, alerts);
 
   function dropParam(key: string) {
     const next = new URLSearchParams(params);
@@ -218,7 +243,6 @@ export default function Policies() {
     setPage(1);
   }
 
-  const allRows = state.status === 'ready' ? state.data : [];
   const q = applied.q;
   const matchesQuery = (values: string[]) => !q || values.some((value) => value.toLowerCase().includes(q));
   const matchesStatus = (row: TieringPolicy) =>
@@ -347,6 +371,8 @@ export default function Policies() {
         retry={reloadAll}
       >
         <StatisticInline items={statItems} className="rbh-policy-statistics" />
+        {state.status === 'ready' && alertError && <Alert type="warning" showIcon message="迁移告警暂不可用" description={alertError}
+          action={<Button onClick={refreshAlerts}>重新读取告警</Button>} />}
 
         {/* 页面专属 class：窄屏工具栏规则收窄到本页表卡，不外溢到共享表卡。 */}
         <div className="rbh-table-panel rbh-policies-panel">
@@ -384,6 +410,8 @@ export default function Policies() {
           id={detailId}
           revision={detailRevision}
           filesystemNames={names}
+          policies={allRows}
+          migrationAlerts={alerts.filter(({ firstPolicyId, secondPolicyId }) => firstPolicyId === detailId || secondPolicyId === detailId)}
           onClose={closeDetail}
         />
       )}
@@ -392,6 +420,7 @@ export default function Policies() {
         <PolicyWizardDrawer
           key={wizardId ?? 'new'}
           id={wizardId}
+          policies={allRows}
           registrations={membership.status === 'ready' ? membership.data.registrations : undefined}
           filesystemNames={names}
           membershipError={membership.status === 'error' ? membership.message :

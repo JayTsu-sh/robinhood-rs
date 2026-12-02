@@ -8,6 +8,7 @@
 #     and the image id recorded by verify-image.sh (preflight-image-id).
 #   - The deployment is idle: no enabled policies, no active runs/operations,
 #     no running scans.
+#   - The database has the migration history index documented in README.md.
 #   - The filesystem is a daemon-managed registration with automatic restore
 #     enabled, and its Lustre mount exists inside the running daemon container.
 #
@@ -109,6 +110,13 @@ check_idle() {
     jq -e 'all(.[]; .state != "running")' >/dev/null
 }
 check_idle
+history_index_columns=$(sql "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',')
+  FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'policy_operations'
+    AND index_name = 'idx_policy_operations_migration_history';")
+if [[ $history_index_columns != action,state,finished_at ]]; then
+  printf 'Before cutover, use README.md to set the migration history index on (action, state, finished_at).\n' >&2
+  exit 1
+fi
 test "$(docker exec "$daemon" findmnt -rn -t lustre -o TARGET)" = "$old_mount_path"
 source=$(docker exec "$daemon" findmnt --mountpoint "$old_mount_path" -n -o SOURCE)
 test -n "$source"
@@ -245,6 +253,8 @@ test "$(docker exec "$daemon" findmnt -rn -t lustre -o TARGET)" = "$new_mount_pa
 docker exec "$daemon" test -S /run/rbh-gateway/daemon.sock
 docker exec "$gateway" test -S /run/rbh-gateway/daemon.sock
 timeout 90 python3 "$release/verify-live.py" "$gateway_host" "$gateway_port" new "$filesystem"
+curl --noproxy '*' -fsS --max-time 15 "$gateway_url/api/policies/migration-alerts" |
+  jq -e 'type == "array"' >/dev/null
 curl --noproxy '*' -fsS --max-time 5 "$loopback/api/filesystems/management" |
   jq -e --arg id "$filesystem" --arg path "$new_mount_path" --arg source "$source" \
     'any(.resources[]; .id==$id and .path==$path and .source==$source and .mounted==true)' >/dev/null

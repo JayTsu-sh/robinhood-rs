@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import type { ResourceRegistration } from '../src/services/resourceManagement';
 import type { FilesystemResource } from '../src/services/tiering';
 import { drawerTitle, pageTitle } from './page-title';
 import { controlPolicyEvents, controlResourceEvents, installMockEventSource } from './resource-events';
@@ -39,13 +40,16 @@ test('retired migration preview bookmarks return to the policies list', async ({
 });
 
 test('the daemon serves the compiled console and its real read APIs', { tag: '@daemon' }, async ({ page, request }) => {
-  const [policyResponse, resourceResponse] = await Promise.all([
+  const [policyResponse, resourceResponse, registrationResponse] = await Promise.all([
     request.get('/api/policies?configuredOnly=true'),
     request.get('/api/filesystems'),
+    request.get('/api/filesystems/management'),
   ]);
   expect(policyResponse.ok()).toBe(true);
   expect(resourceResponse.ok()).toBe(true);
+  expect(registrationResponse.ok()).toBe(true);
   const resources: FilesystemResource[] = await resourceResponse.json();
+  const { resources: registrations }: { resources: ResourceRegistration[] } = await registrationResponse.json();
   const policies: {
     id: number;
     revision: number;
@@ -84,7 +88,17 @@ test('the daemon serves the compiled console and its real read APIs', { tag: '@d
     await expect(row).toContainText(`${pair?.sourcePool} → ${pair?.targetPool}`);
     await expect(row).toContainText(spec.enabled === false ? '已停用' : '已启用');
     await expect(row.getByRole('cell').nth(0)).toHaveText(String(id));
-    await expect(row.getByRole('cell').nth(3)).toHaveText(spec.target.filesystem);
+    const filesystem = spec.target.filesystem;
+    const registration = registrations.find(({ id }) => id === filesystem);
+    if (process.env.RBH_CONSOLE_REQUIRE_LIVE_DATA === '1') {
+      expect(registration, 'the saved policy must refer to a registered filesystem').toBeDefined();
+    }
+    const filesystemLink = row.getByRole('cell').nth(3).getByRole('link');
+    const label = registration
+      ? `${registration.cluster?.name ?? '未归属'} / ${registration.name || filesystem}`
+      : `未注册 / ${filesystem}`;
+    await expect(filesystemLink).toContainText(label);
+    await expect(filesystemLink).toHaveAttribute('href', `#/resources/detail?${new URLSearchParams({ filesystem })}`);
   }
   const nav = page.getByRole('navigation', { name: '控制台导航' });
   await nav.getByRole('link', { name: 'Lustre 集群' }).click();
@@ -130,6 +144,7 @@ test('the daemon serves the compiled console and its real read APIs', { tag: '@d
 });
 
 test('policies show saved values and distinguish empty, filtered, and failed requests', async ({ page }) => {
+  await page.route('**/api/policies/migration-alerts', (route) => route.fulfill({ json: [] }));
   const sendPolicyEvent = await controlPolicyEvents(page);
   await page.route('**/api/filesystems', (route) => route.fulfill({ json: [] }));
   await page.route('**/api/filesystems/management', (route) => route.fulfill({ json: {
@@ -569,6 +584,81 @@ test('the enabled status column filters policies and ignores legacy local drafts
   await expect(disabledRow).toBeVisible();
   await expect(draftRow).toHaveCount(0);
   await expect(statusHeader.locator('.ant-table-filter-trigger.active')).toHaveCount(0);
+});
+
+test('policy rows and details show observed reversals and enabling warns about a reverse policy', async ({ page }) => {
+  const policy = (id: number, name: string, sourcePool: string, targetPool: string, enabled = true, root = '/team') => ({
+    id, idExact: String(id), revision: 1, revisionExact: '1',
+    definition: {
+      apiVersion: 'hsm.storage.io/v1alpha3', kind: 'Policy', metadata: { name },
+      spec: {
+        enabled, target: { filesystem: 'lab-a', objectType: 'file', directoryScope: { root } },
+        trigger: { type: 'periodic', interval: '1h' }, objective: { type: 'exhaust' },
+        rules: { entries: [{ decision: 'execute', match: true,
+          action: { type: 'lustre.pool_migrate', params: { sourcePool, targetPool, maxFileBytes: '1MiB' } } }] },
+        execution: { activation: { mode: 'enforced' }, budget: { run: {
+          maxOperations: 10, maxSubmitAttempts: 10, maxObjectLogicalBytes: '1MiB', maxDuration: '1m',
+        } } },
+      },
+    },
+  });
+  const cooling = policy(51, '自动降温策略', 'hot', 'cold');
+  const warming = policy(52, '自动升温策略', 'cold', 'hot');
+  const pending = policy(53, '待启用策略', 'cold', 'hot', false, '/team/');
+  const separate = policy(54, '其他目录策略', 'cold', 'hot', true, '/team-other');
+  const archived = {
+    ...warming, id: 55, idExact: '55', definition: {
+      ...warming.definition, metadata: { name: '归档策略' }, spec: {
+        ...warming.definition.spec,
+        rules: { entries: [{ decision: 'execute', match: true, action: { type: 'lustre.hsm_archive' } }] },
+      },
+    },
+  };
+  await controlPolicyEvents(page);
+  await page.route('**/api/runs/summary*', (route) => route.fulfill({ json: {
+    total: 0, queued: 0, running: 0, paused: 0, completedLastDay: 0, completedObjects: 0,
+    failedObjects: 0, completedLogicalBytes: '0',
+  } }));
+  await page.route('**/api/policies?configuredOnly=true&includeLatestRun=true', (route) =>
+    route.fulfill({ json: [cooling, warming, pending, separate] }));
+  await page.route('**/api/policies/51?*', (route) => route.fulfill({ json: cooling }));
+  await page.route('**/api/policies/52?*', (route) => route.fulfill({ json: warming }));
+  await page.route('**/api/policies/55?*', (route) => route.fulfill({ json: archived }));
+  await page.route('**/api/policies/migration-alerts', (route) => route.fulfill({ json: [{
+    filesystem: 'lab-a', firstPolicyId: '51', secondPolicyId: '52', firstPool: 'cold', secondPool: 'hot',
+    affectedFiles: 12, repeatedFiles: 3, latestRunId: '501', latestAt: '2026-11-28T06:15:00Z',
+  }, {
+    filesystem: 'lab-a', firstPolicyId: '51', secondPolicyId: '55', firstPool: 'cold', secondPool: 'warm',
+    affectedFiles: 1, repeatedFiles: 0, latestRunId: '502', latestAt: '2026-11-28T06:16:00Z',
+  }] }));
+
+  await page.goto('/console/#/policies');
+  for (const name of ['自动降温策略', '自动升温策略']) {
+    await expect(page.getByRole('row').filter({ hasText: name }).getByText('检测到反复迁移')).toBeVisible();
+  }
+  await expect(page.getByRole('row').filter({ hasText: '其他目录策略' }).getByText('乒乓风险')).toHaveCount(0);
+  await page.getByRole('link', { name: '自动降温策略', exact: true }).click();
+  const detail = page.getByRole('dialog', { name: '自动降温策略' });
+  await expect(detail.getByText('检测到反复迁移')).toBeVisible();
+  await expect(detail.getByText(/12 个文件发生往返/)).toBeVisible();
+  const repeated = detail.getByRole('alert').filter({ hasText: '12 个文件发生往返' });
+  await expect(repeated.getByRole('link', { name: '查看迁移记录' })).toHaveAttribute('href', '#/runs/501');
+  await detail.getByRole('link', { name: '查看关联策略 · #55' }).click();
+  const archivedDetail = page.getByRole('dialog', { name: '归档策略' });
+  await expect(archivedDetail).toBeVisible();
+  await archivedDetail.getByRole('button', { name: '关闭抽屉' }).click();
+  await page.getByRole('link', { name: '自动降温策略', exact: true }).click();
+  await detail.getByRole('link', { name: '查看关联策略 · 自动升温策略' }).click();
+  const related = page.getByRole('dialog', { name: '自动升温策略' });
+  await expect(related.getByText('检测到反复迁移')).toBeVisible();
+  await related.getByRole('button', { name: '关闭抽屉' }).click();
+  await page.getByRole('row').filter({ hasText: '待启用策略' }).getByRole('button', { name: '启用', exact: true }).click();
+  const enable = page.getByRole('dialog', { name: '启用' });
+  await expect(enable.getByText('乒乓风险')).toBeVisible();
+  await expect(enable.getByText(/请为两条策略设置源池最短驻留时间/)).toBeVisible();
+  await enable.getByRole('link', { name: '自动降温策略' }).click();
+  await expect(enable).toBeHidden();
+  await expect(detail.getByText('检测到反复迁移')).toBeVisible();
 });
 
 test('editable active policy fits all compact actions without horizontal overflow', async ({ page }) => {

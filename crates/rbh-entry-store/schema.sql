@@ -355,6 +355,7 @@ CREATE TABLE `policy_operations` (
   KEY `idx_policy_operations_pending` (`pending_fid`,`checked_at`,`id`),
   KEY `idx_policy_operations_run_id` (`run_id`,`id`),
   KEY `idx_policy_operations_run_state_id` (`run_id`,`state`,`id`),
+  KEY `idx_policy_operations_migration_history` (`action`,`state`,`finished_at`),
   CONSTRAINT `policy_operations_ibfk_1` FOREIGN KEY (`run_id`) REFERENCES `policy_runs` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
 

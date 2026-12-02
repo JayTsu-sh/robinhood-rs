@@ -42,6 +42,11 @@ cargo/rustc, node (for the console build inside Docker), `jq`, `python3`,
 `curl`, `flock`, and the Lustre client libraries on the host for the Rust
 build.
 
+For an existing database, apply the
+[migration history index](../../README.md#database-and-policy-configuration)
+before cutover. The script checks the index before stopping the daemon and
+verifies the migration alerts endpoint after the new gateway starts.
+
 ```bash
 # 1. Build and preflight. Does not touch running containers.
 packaging/live/build-release.sh --repository "$PWD" [revision]

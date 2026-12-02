@@ -237,7 +237,7 @@ async fn policy_periodic_read_heat_warms_only_eligible_cold_files() {
     cooling["spec"]["rules"]["entries"][0]["action"] = json!({
         "type": action, "params": {"sourcePool": "hot", "targetPool": "cold", "maxFileBytes": "1MiB"}
     });
-    create(&server, &cooling).await;
+    let cool_id = create(&server, &cooling).await;
     tokio::time::sleep(Duration::from_millis(20)).await;
     store.process_policy_queue(&entries).await.unwrap();
     check_placement(&path, "cold").await;
@@ -327,6 +327,18 @@ async fn policy_periodic_read_heat_warms_only_eligible_cold_files() {
     check_placement(&path, "hot").await;
     check_placement(&quiet_path, "cold").await;
     check_identity().await;
+
+    let response = server.get("/api/policies/migration-alerts").await;
+    response.assert_status_ok();
+    let alerts = response.json::<Vec<Value>>();
+    let alert = alerts
+        .iter()
+        .find(|alert| alert["filesystem"] == filesystem.as_str())
+        .expect("confirmed reverse migrations should raise an alert");
+    assert_eq!(alert["firstPolicyId"], cool_id.to_string());
+    assert_eq!(alert["secondPolicyId"], warm_id.to_string());
+    assert_eq!(alert["affectedFiles"], 1);
+    assert_eq!(alert["repeatedFiles"], 0);
 }
 
 #[tokio::test]

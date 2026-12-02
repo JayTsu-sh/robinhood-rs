@@ -221,6 +221,44 @@ for a manual run.
 RBH_POLICY_TOKEN_FILE=/path/to/token ./target/release/rbh policy-run 1
 ```
 
+### Warm cold data back into the hot pool
+
+Use a cold-to-hot pool pair on the same Lustre filesystem. Both warming modes
+preserve the file path and FID.
+
+- **Automatic warming (自动升温)** handles bursts of repeated reads. Use a
+  periodic policy with **读取次数热度** or **读取字节热度** and set the source
+  pool's minimum residence time. Enable the policy in **只评估** mode to start
+  sampling, then preview it against a representative read burst before
+  switching to **实际迁移**. After a scheduled run, check the observed pool and
+  OSTs in the completed file operations. The score decays between reads, so
+  widely spaced reads may never reach the threshold.
+  [Configure read heat](#lustre-read-heat).
+- **On-demand warming (主动升温)** prepares a known dataset before a job.
+  Save a manual policy with the dataset's directory scope and file rules.
+  Preview the candidate count and bytes, then trigger the saved policy in
+  **实际迁移** mode with **运行一次**, `rbh policy-run`, or
+  `POST /api/policies/{id}/run`. The run uses the saved scope. If the job needs
+  hot-pool performance from its first read, check the actual pool for all
+  required files before starting. Use the run's observed layouts for migrated
+  files and inspect any deferred, failed, or unconfirmed operations. Check
+  files without a migration record with `lfs getstripe -p <path>`.
+  [Check run results](#policy-execution-history).
+
+For both policies, set a per-run migration budget and reserve hot-pool space
+with `minTargetFreePercent`. The warming policy's `minResidence` is the minimum
+time in the cold pool before a file can warm. Set `minResidence` on the cooling
+policy to keep freshly warmed files in the hot pool for the intended reuse
+window. [Pool migration settings](#lustre-pool-migration).
+
+The **分层策略** list and current policy details show alerts on both policies
+when a file reverses direction after confirmed automatic migrations within
+24 hours. A second consecutive reversal between the same policies in that
+window is marked as repeated migration. The details link to the related
+policy and the most recent run. When enabling an automatic policy, the
+console also warns about a possible scope overlap with a reverse policy if
+either policy lacks a minimum residence time.
+
 ## Architecture
 
 ```
@@ -299,6 +337,7 @@ and reports missing parents and stale catalog paths as distinct typed errors.
 | GET    | `/api/removed?filesystem=ID` | Filesystem-scoped removed objects |
 | DELETE | `/api/removed/{object}?filesystem=ID` | Forget one typed backend object |
 | GET / POST | `/api/policies`  | CRUD |
+| GET    | `/api/policies/migration-alerts` | Confirmed automatic pool reversals grouped by policy pair. The snapshot covers the preceding 24 hours and the server may reuse it for up to 15 seconds. |
 | GET / PUT | `/api/policies/{id}` | Read or update a policy |
 | DELETE | `/api/policies/{id}` | Retire the policy and preserve its history. Supports `If-Match`. Returns `409` for active runs or pending operations. |
 | POST   | `/api/policies/{id}/run` | Manual one-shot run |
@@ -315,6 +354,23 @@ Initialize a new MariaDB database with [schema.sql](crates/rbh-entry-store/schem
 Compose imports it when its database volume is created. The daemon checks the
 schema version at startup. For an incompatible development database, create
 a separate empty database and point `RBH_DATABASE_URL` at it.
+
+For an existing database, add the migration history index to enable migration
+alerts. The query requires the index to keep polling off the full history table.
+
+```sql
+CREATE INDEX IF NOT EXISTS idx_policy_operations_migration_history
+    ON policy_operations (action, state, finished_at);
+```
+
+Use this statement before cutover if the same index name already exists
+with different columns or column order.
+
+```sql
+ALTER TABLE policy_operations
+    DROP INDEX idx_policy_operations_migration_history,
+    ADD INDEX idx_policy_operations_migration_history (action, state, finished_at);
+```
 
 Submit policies through REST as `hsm.storage.io/v1alpha3` documents with
 `kind: Policy`, `metadata` and `spec`. Unsupported formats return HTTP 400.

@@ -84,6 +84,11 @@ test('an operator creates a scoped policy in the console and downloads real Lust
     expect(response.status(), await response.text()).toBe(201);
     return (await response.json()).idExact as string;
   };
+  const queueRun = async (policyId: string): Promise<string> => {
+    const response = await request.post(`/api/policies/${policyId}/run`, { headers: writer });
+    expect(response.status(), await response.text()).toBe(202);
+    return (await response.json()).runIdExact;
+  };
   async function confirm(actionName: string) {
     const dialog = page.getByRole('dialog', { name: actionName });
     const submit = dialog.getByRole('button', { name: actionName });
@@ -243,13 +248,44 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   unscoped.spec.target.where.all[0] = { field: 'object.size', op: 'eq', value: '600B' };
   const { directoryScope, ...target } = unscoped.spec.target;
   const unscopedId = await create({ ...unscoped, spec: { ...unscoped.spec, target } });
-  const submitted = await request.post(`/api/policies/${unscopedId}/run`, { headers: writer });
-  expect(submitted.status(), await submitted.text()).toBe(202);
-  const unscopedRun = (await submitted.json()).runIdExact;
+  const unscopedRun = await queueRun(unscopedId);
   await expect.poll(async () => (await readRun(request, unscopedRun)).state).toBe('finished');
   expect(pool(files[5])).toBe('cold');
   expect(members).toContain(ost(files[5]));
   expect(fid(files[5])).toBe(ids[5]);
+
+  const warming = structuredClone(document);
+  warming.metadata.name += '-warming';
+  warming.spec.enabled = true;
+  warming.spec.target.where.all[0].value = '600B';
+  const warmingParams = warming.spec.rules.defaults.action.params;
+  warmingParams.sourcePool = 'cold';
+  warmingParams.targetPool = 'hot';
+  const warmingPolicy = await create({ ...warming, spec: { ...warming.spec, trigger: { type: 'manual' } } });
+  const warmingPreview = await request.post(`/api/policies/${warmingPolicy}/preview`);
+  expect(warmingPreview.ok()).toBe(true);
+  expect((await warmingPreview.json()).candidateCount).toBe(2);
+
+  const warmingRun = await queueRun(warmingPolicy);
+  await expect.poll(async () => (await readRun(request, warmingRun)).state).toBe('finished');
+  const warmingOperations = await request.get(`/api/runs/${warmingRun}/operations?state=completed`);
+  expect(warmingOperations.ok()).toBe(true);
+  const warmed: FileOperation[] = (await warmingOperations.json()).items;
+  const expectedFiles = [
+    { path: allowed, link: alias, fid: ids[0], contents: Buffer.alloc(100, 1) },
+    { path: files[4], link: periodicAlias, fid: ids[4], contents: Buffer.alloc(125, 5) },
+  ];
+  expect(warmed).toHaveLength(expectedFiles.length);
+  for (const file of expectedFiles) {
+    expect(warmed.find(({ fid }) => fid === file.fid)).toMatchObject({
+      completionEvidence: { pool: 'hot', ostIndices: [ost(file.path)] },
+    });
+    expect(pool(file.path)).toBe('hot');
+    expect(fid(file.path)).toBe(file.fid);
+    expect(fid(file.link)).toBe(file.fid);
+    expect(readFileSync(file.link)).toEqual(file.contents);
+  }
+  expect(pool(files[5])).toBe('cold');
 
   // Limit copy bandwidth so both operations remain observable through the run API.
   const parallelFiles = ['parallel-a', 'parallel-b'].map((name) => join(root!, 'team', name));
@@ -275,9 +311,7 @@ test('an operator creates a scoped policy in the console and downloads real Lust
       rules: { ...parallel.spec.rules, defaults: { action: { type: action, params } } },
     },
   });
-  const parallelSubmission = await request.post(`/api/policies/${parallelId}/run`, { headers: writer });
-  expect(parallelSubmission.status(), await parallelSubmission.text()).toBe(202);
-  const parallelRun = (await parallelSubmission.json()).runIdExact;
+  const parallelRun = await queueRun(parallelId);
   const parallelOperations = async (): Promise<FileOperation[]> => {
     const response = await request.get(`/api/runs/${parallelRun}/operations`);
     expect(response.ok()).toBe(true);

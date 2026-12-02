@@ -5,12 +5,14 @@ import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { executionTime, LatestRunLink, logicalBytes } from '@/components/ExecutionStatus';
 import InventoryStatistics from '@/components/InventoryStatistics';
 import { PolicyConfiguration } from '@/components/PolicyConfiguration';
+import { PolicyMigrationAlerts } from '@/components/PolicyMigrationAlerts';
 import RightDrawerDetail from '@/components/RightDrawerDetail';
 import { policyPoolPair, readEditablePolicy } from '@/domain/tieringPolicy';
+import { migrationRisks } from '@/domain/migrationAlerts';
 import { getRunStatistics } from '@/services/executions';
-import { getPolicy, policyDetailsPath, type PolicyRevision } from '@/services/policies';
+import { getPolicy, policyDetailsPath, type MigrationAlert, type PolicyRevision } from '@/services/policies';
 import { policyFilesystemLabel } from '@/services/resourceManagement';
-import { filesystemDetailsPath } from '@/services/tiering';
+import { filesystemDetailsPath, type TieringPolicy } from '@/services/tiering';
 import { useInventory } from '@/services/useInventory';
 import { usePolicyEvents } from '@/services/usePolicyEvents';
 
@@ -94,6 +96,8 @@ type Props = {
   filesystemNames?: Record<string, string>;
   /** 历史修订（来自 `/policies/:id/revisions/:revision`）；缺省为当前修订。 */
   revision?: string;
+  policies: readonly TieringPolicy[];
+  migrationAlerts: readonly MigrationAlert[];
   /** 关闭抽屉：回列表并保留列表筛选。 */
   onClose: () => void;
 };
@@ -105,7 +109,7 @@ type Props = {
  * 关闭由调用方负责路由回列表，所以这里不自行 navigate。
  * 执行历史不再在抽屉内单设页签，统一从列表行「执行记录」进入 /runs 页面查看。
  */
-export default function PolicyDetailDrawer({ id, revision, filesystemNames, onClose }: Props) {
+export default function PolicyDetailDrawer({ id, revision, filesystemNames, policies, migrationAlerts, onClose }: Props) {
   const historical = revision !== undefined;
   const load = useCallback((signal: AbortSignal) => getPolicy(id, signal, revision, true), [id, revision]);
   const { state, refresh } = useInventory(load, load, { keepPrevious: true, queueRefresh: true });
@@ -117,6 +121,7 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, onCl
   }, [refresh]);
   usePolicyEvents(refreshAll, id, !historical);
   const row = state.status === 'ready' ? state.data : undefined;
+  const current = policies.find((policy) => policy.id === id);
   const filesystemName = row ? policyFilesystemLabel(filesystemNames, row.definition.spec.target.filesystem) : '';
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -167,6 +172,11 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, onCl
       {!decoded && <Alert showIcon type="info" message="此策略超出向导的可编辑范围，仅支持查看。" />}
     </Flex>
   );
+  const notices = <>
+    {!historical && <PolicyMigrationAlerts id={id} alerts={migrationAlerts} policies={policies}
+      risks={current ? migrationRisks(current, policies) : []} />}
+    {actions}
+  </>;
 
   return (
     <RightDrawerDetail
@@ -186,7 +196,7 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, onCl
       tabs={[
         { key: 'overview', label: '策略概览', children: row
           ? <div className="rbh-details"><Overview row={row} filesystemName={filesystemName} historical={historical}
-            actions={actions} refreshKey={refreshKey} /></div> : fallback },
+            actions={notices} refreshKey={refreshKey} /></div> : fallback },
       ]}
     />
   );
