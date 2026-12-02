@@ -21,15 +21,14 @@
   overflow-y: auto;
 }
 
-/* 步骤条上方留白收紧，窄屏允许横向滚动 */
+/* 步骤条上方留白收紧；竖排标签（数字在上、文字在下）不截断，无需横向滚动 */
 .rbh-wizard .rbh-wizard-steps > .ant-card-body {
   padding: 16px 16px 8px;
-  overflow-x: auto;
 }
 
-/* 720 抽屉的内容宽约 672：步骤条压到 600 以内，宽屏不出现横向滚动。 */
+/* 竖排下每列独占整宽，收紧步骤条左右内边距以容纳 6 步 */
 .rbh-wizard .rbh-wizard-steps .ant-steps {
-  min-width: 600px;
+  padding-inline: 0;
 }
 
 /* 卡片内再套卡片（分步配置、预览结果）时拍平为分组块，避免双重描边 */

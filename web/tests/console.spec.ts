@@ -927,6 +927,85 @@ test('policy overview statistics coalesce repeated SSE notifications without sta
   expect(summaryRequests).toBeLessThanOrEqual(4);
 });
 
+test('runs page coalesces delayed SSE refreshes without resetting its cursor stack', async ({ page }) => {
+  const send = await controlPolicyEvents(page);
+  let count = 1;
+  const reads: (string | null)[] = [];
+  let summaries = 0;
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, async (route) => {
+    summaries++;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await route.fulfill({ json: { total: count, queued: 0, running: 0, paused: 0, ended: count,
+      exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0' } });
+  });
+  await page.route(/\/api\/runs(?:\?|$)/, async (route) => {
+    const cursor = new URL(route.request().url()).searchParams.get('beforeId');
+    reads.push(cursor);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await route.fulfill({ json: { items: [{ idExact: cursor ? '201' : '301', policyIdExact: '42',
+      revisionExact: '1', policyName: 'live-history', state: 'previewed', candidateCount: count,
+      estimatedBytesExact: '0', triggerSource: 'scheduled', activationMode: 'preview',
+      createdAt: '2026-12-01T08:00:00Z', startedAt: null, finishedAt: null }],
+      nextCursor: cursor ? null : '301' } });
+  });
+  await page.goto('/console/#/runs?policyId=42');
+  await expect(page.getByRole('link', { name: '#301', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '下一页' }).click();
+  await expect(page.getByRole('link', { name: '#201', exact: true })).toBeVisible();
+  const initialReads = reads.length;
+  const initialSummaries = summaries;
+  for (let i = 2; i <= 8; i++) {
+    count = i;
+    await send('run', '42');
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  }
+  await expect(page.getByRole('row').filter({ hasText: '#201' })).toContainText('规则 8 个');
+  await expect(page.locator('.ant-statistic-content-value').nth(2)).toHaveText('8');
+  await expect(page.getByText('第 2 页')).toBeVisible();
+  expect(reads.slice(initialReads).every((cursor) => cursor === '301')).toBe(true);
+  expect(reads.length - initialReads).toBeGreaterThan(0);
+  expect(reads.length - initialReads).toBeLessThanOrEqual(5);
+  expect(summaries - initialSummaries).toBeLessThanOrEqual(5);
+  await page.getByRole('button', { name: '上一页' }).click();
+  await expect(page.getByRole('link', { name: '#301', exact: true })).toBeVisible();
+  await expect(page.getByText('第 1 页')).toBeVisible();
+});
+
+test('revision lookup is bounded and navigates historical snapshots while preserving list filters', async ({ page }) => {
+  const current = '18446744073709551615';
+  const requested: string[] = [];
+  const record = (revision: string) => ({ id: 42, idExact: '42', revisionExact: revision,
+    definition: { metadata: { name: 'revision-lookup', description: `snapshot-${revision}` },
+      spec: { enabled: true, target: { filesystem: 'lab-a' }, trigger: { type: 'manual' }, rules: { entries: [] } } } });
+  await page.route('**/api/policies?*', (route) => route.fulfill({ json: [record(current)] }));
+  await page.route('**/api/filesystems', (route) => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems/management', (route) => route.fulfill({ json: { resources: [], availableMounts: [], canCreateMount: false } }));
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, (route) => route.fulfill({ json: {
+    total: 0, queued: 0, running: 0, paused: 0, ended: 0, exceptionRuns: 0,
+    completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0' } }));
+  await page.route(/\/api\/policies\/42(?:\/revisions\/([0-9]+))?(?:\?|$)/, (route) => {
+    const match = new URL(route.request().url()).pathname.match(/revisions\/([0-9]+)/);
+    const revision = match?.[1] ?? current;
+    requested.push(revision);
+    return route.fulfill({ json: record(revision) });
+  });
+  await page.goto('/console/#/policies/42?filesystem=lab-a&keyword=keep');
+  const detail = drawerTitle(page, 'revision-lookup');
+  await expect(detail.getByText(`snapshot-${current}`, { exact: true })).toBeVisible();
+  const select = detail.getByRole('combobox', { name: '历史修订' });
+  await select.fill('1');
+  const dropdown = page.locator('.ant-select-dropdown:visible');
+  await expect(dropdown.getByText('修订 1', { exact: true })).toBeVisible();
+  await dropdown.getByText('修订 1', { exact: true }).click();
+  await expect(page).toHaveURL(/#\/policies\/42\/revisions\/1\?filesystem=lab-a&keyword=keep$/);
+  await expect(detail.getByText('snapshot-1', { exact: true })).toBeVisible();
+  expect(requested).toContain('1');
+  await detail.getByRole('link', { name: '查看当前修订' }).click();
+  await expect(page).toHaveURL(/#\/policies\/42\?filesystem=lab-a&keyword=keep$/);
+  await expect(detail.getByText(`snapshot-${current}`, { exact: true })).toBeVisible();
+  expect(requested.at(-1)).toBe(current);
+});
+
 test('run history disables pagination during delayed page loads and prevents duplicate cursors on consecutive Next clicks', async ({ page }) => {
   const requestedCursors: (string | null)[] = [];
   let releasePage2: (() => void) | undefined;

@@ -1,10 +1,10 @@
 export const steps = [
-  { id: 'basics', title: '基本信息' },
-  { id: 'filter', title: '文件筛选策略' },
-  { id: 'rules', title: '冷热分层策略' },
-  { id: 'trigger', title: '触发策略' },
-  { id: 'execution', title: '执行参数' },
-  { id: 'review', title: '确认与预览' },
+  { id: 'basics', title: '基本信息', short: '基本信息' },
+  { id: 'filter', title: '文件筛选策略', short: '文件筛选' },
+  { id: 'rules', title: '冷热分层策略', short: '冷热分类' },
+  { id: 'trigger', title: '触发策略', short: '触发策略' },
+  { id: 'execution', title: '执行参数', short: '执行参数' },
+  { id: 'review', title: '确认与预览', short: '确认与预览' },
 ] as const;
 export type WizardStep = typeof steps[number]['id'];
 export const poolMigration = 'lustre.pool_migrate';

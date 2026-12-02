@@ -1,7 +1,7 @@
 import { PartitionOutlined } from '@ant-design/icons';
 import { Link, useNavigate, useSearchParams } from '@umijs/max';
 import { Alert, Button, Card, Descriptions, Flex, Select, Spin, Tag } from 'antd';
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { executionTime, LatestRunLink, logicalBytes } from '@/components/ExecutionStatus';
 import InventoryStatistics from '@/components/InventoryStatistics';
 import { PolicyConfiguration } from '@/components/PolicyConfiguration';
@@ -14,15 +14,18 @@ import { filesystemDetailsPath } from '@/services/tiering';
 import { useInventory } from '@/services/useInventory';
 import { usePolicyEvents } from '@/services/usePolicyEvents';
 
-/**
- * 历史修订下拉选项：当前修订之前的全部版本，最新在前。
- * 修订号为从 1 起递增的顺序整数，无需额外接口即可枚举。
- */
-function historyRevisionOptions(revisionExact: string) {
+/** 最近 50 个修订；更早版本通过输入精确修订号查找，始终限制分配量。 */
+function historyRevisionOptions(revisionExact: string, search: string) {
   const current = BigInt(revisionExact);
   const options: { value: string; label: string }[] = [];
-  for (let revision = current - 1n; revision >= 1n; revision -= 1n) {
+  for (let revision = current - 1n; revision >= 1n && options.length < 50; revision -= 1n) {
     options.push({ value: revision.toString(), label: `修订 ${revision}` });
+  }
+  if (/^[1-9][0-9]*$/.test(search) && search.length <= revisionExact.length) {
+    const requested = BigInt(search);
+    if (requested < current && !options.some(({ value }) => value === search)) {
+      options.unshift({ value: search, label: `修订 ${search}` });
+    }
   }
   return options;
 }
@@ -120,6 +123,9 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, onCl
 
   const decoded = row ? readEditablePolicy(row.definition) : null;
   const previous = row ? BigInt(row.revisionExact) - 1n : 0n;
+  const [revisionSearch, setRevisionSearch] = useState('');
+  const revisionOptions = useMemo(() => historyRevisionOptions(row?.revisionExact ?? '1', revisionSearch),
+    [row?.revisionExact, revisionSearch]);
   // 修订链接保留列表来源参数（如 ?filesystem=），只剔除抽屉自己的 tab。
   const listQuery = (() => {
     const next = new URLSearchParams(params);
@@ -144,9 +150,15 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, onCl
               <Select
                 size="small"
                 style={{ minWidth: 150 }}
-                placeholder="选择修订版本"
-                onChange={(revision: string) => navigate(`${policyDetailsPath(row.idExact, revision)}${listQuery}`)}
-                options={historyRevisionOptions(row.revisionExact)}
+                aria-label="历史修订"
+                showSearch optionFilterProp="label"
+                searchValue={revisionSearch} onSearch={setRevisionSearch}
+                placeholder="选择或输入修订号"
+                onChange={(revision: string) => {
+                  setRevisionSearch('');
+                  navigate(`${policyDetailsPath(row.idExact, revision)}${listQuery}`);
+                }}
+                options={revisionOptions}
               />
             </Flex>
           )}
