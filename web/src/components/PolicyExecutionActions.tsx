@@ -1,4 +1,5 @@
 import { Link, useNavigate } from '@umijs/max';
+import { InfoCircleOutlined } from '@ant-design/icons';
 import { Alert, Button, Flex, Input, Modal, Tooltip, Typography } from 'antd';
 import { MigrationRiskAlert } from '@/components/PolicyMigrationAlerts';
 import type { MigrationRisk } from '@/domain/migrationAlerts';
@@ -7,6 +8,7 @@ import { runDetailsPath, type LatestRun } from '@/services/executions';
 import { deletePolicy, requestPolicyRun, setPolicyEnabled, writeError, writerTransportAllowed } from '@/services/policies';
 import { requestError } from '@/services/useInventory';
 import { isActiveRun } from './ExecutionStatus';
+import ActionColumn, { type ActionColumnItem } from './Display/ActionColumn';
 
 const linkStyle = { padding: 0, height: 'auto', lineHeight: 'inherit', border: 0 };
 
@@ -27,13 +29,14 @@ interface Props {
   latestRun?: LatestRun;
   showToggle?: boolean;
   showDelete?: boolean;
+  moreActions?: ActionColumnItem[];
   onRefresh: () => void;
   compact?: boolean;
   enablingRisks?: readonly MigrationRisk[];
 }
 
 export default function PolicyExecutionActions(
-  { id, revision, name, enabled, mode, latestRun, showToggle, showDelete, onRefresh, compact = false, enablingRisks }: Props,
+  { id, revision, name, enabled, mode, latestRun, showToggle, showDelete, moreActions, onRefresh, compact = false, enablingRisks }: Props,
 ) {
   const [action, setAction] = useState<Action>();
   const [saving, setSaving] = useState(false);
@@ -121,7 +124,7 @@ export default function PolicyExecutionActions(
         ? <Link to={runDetailsPath(latestRun.id)}>查看当前运行</Link>
         : <Button type={showToggle && !compact ? 'default' : 'link'} style={showToggle && !compact ? undefined : linkStyle}
             disabled={!enabled} onClick={() => setAction('run')}>{labels.run}</Button>}
-      {showDelete && (hasActiveRun ? (
+      {showDelete && !moreActions && (hasActiveRun ? (
         <Tooltip title="等运行结束、文件结果确认后，就可以删除策略">
           <span className="rbh-disabled-action" style={{ display: 'inline-block', cursor: 'not-allowed' }}>
             <Button type="link" danger style={linkStyle} disabled>{labels.delete}</Button>
@@ -130,13 +133,23 @@ export default function PolicyExecutionActions(
       ) : (
         <Button type="link" danger style={linkStyle} onClick={() => setAction('delete')}>{labels.delete}</Button>
       ))}
-      <Modal title={action && labels[action]} open={action !== undefined} onCancel={close} onOk={submit}
+      {moreActions && <ActionColumn showNum={0} actions={[...moreActions, ...(showDelete ? [{
+        key: 'delete', title: labels.delete, danger: true, disabled: hasActiveRun,
+        tooltipTitle: hasActiveRun ? '等运行结束、文件结果确认后，就可以删除策略' : undefined,
+        handle: () => setAction('delete'),
+      }] : [])]} />}
+      <Modal title={action === 'disable' ? '停用分层策略' : action && labels[action]} open={action !== undefined} onCancel={close} onOk={submit}
+        styles={action === 'disable' ? { header: { marginBottom: 16 }, footer: { marginTop: 24 } } : undefined}
         okText={action && labels[action]} cancelText="取消" confirmLoading={saving}
         closable={!saving} keyboard={!saving} maskClosable={false} cancelButtonProps={{ disabled: saving }}
         okButtonProps={{ danger: action === 'delete', disabled: !!conflict || !!existingRun || (requiresToken && !token.trim()) }} destroyOnHidden>
-        <Flex vertical gap={12}>
-          <Typography.Text strong>{name} · 修订 {revision}</Typography.Text>
-          {action && <Typography.Text>{action === 'run' ? runExplanation : explanations[action]}</Typography.Text>}
+        <Flex vertical gap={action === 'disable' ? 16 : 12}>
+          <Typography.Text strong>{name}{action !== 'disable' && ` · 修订 ${revision}`}</Typography.Text>
+          {action === 'disable'
+            ? <Typography.Text type="secondary" style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+              <InfoCircleOutlined aria-hidden style={{ flexShrink: 0 }} /><span>{explanations.disable}</span>
+            </Typography.Text>
+            : action && <Typography.Text>{action === 'run' ? runExplanation : explanations[action]}</Typography.Text>}
           {action === 'enable' && enablingRisks && <MigrationRiskAlert risks={enablingRisks} onFollow={close} />}
           {requiresToken && <label>
             策略写入令牌

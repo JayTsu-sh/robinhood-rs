@@ -1,3 +1,4 @@
+import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { useSearchParams } from '@umijs/max';
 import { Button, Descriptions, Drawer, Empty, Flex, Input, Select, Typography } from 'antd';
@@ -39,7 +40,7 @@ function FileResultDetail({ row, close }: { row: FileOperation | undefined; clos
         <Descriptions column={1} items={[
           { key: 'filesystem', label: '文件系统', children: row.filesystem },
           { key: 'fid', label: 'FID', children: <span className="console-mono">{row.fid}</span> },
-          { key: 'paths', label: '检查时记录的路径', children: row.paths?.join('、') || '—' },
+          { key: 'paths', label: '检查时记录的路径', children: row.paths?.join('、') || EMPTY_TEXT },
           { key: 'state', label: '处理结果', children: <ExecutionStatus state={row.state} operation isPoolMigration={isMigration} /> },
           { key: 'reason', label: '原因', children: fileResultReason(row.reason) },
           ...(row.reason && troubleshooting[row.reason] ? [
@@ -50,7 +51,7 @@ function FileResultDetail({ row, close }: { row: FileOperation | undefined; clos
             { key: 'attempted', label: '曾尝试提交', children: row.attempted ? '是' : '否' },
             { key: 'accepted', label: 'Lustre 接收时间', children: executionTime(row.acceptedAt) },
           ]),
-          { key: 'retries', label: '重试次数', children: row.attemptCount == null ? '—' : Math.max(0, row.attemptCount - 1) },
+          { key: 'retries', label: '重试次数', children: row.attemptCount == null ? EMPTY_TEXT : Math.max(0, row.attemptCount - 1) },
           { key: 'size', label: '文件大小', children: <FileBytes value={row.sizeExact} /> },
           { key: 'finished', label: '处理结束时间', children: executionTime(row.finishedAt) },
           { key: 'checked', label: '最后检查时间', children: executionTime(row.lastCheckedAt) },
@@ -60,8 +61,8 @@ function FileResultDetail({ row, close }: { row: FileOperation | undefined; clos
             { key: 'stripe', label: '计划条带数 / 大小', children: `${plan.stripeCount} / ${logicalBytes(String(plan.stripeSize))}` },
           ] : []),
           ...(layout ? [
-            { key: 'pool', label: '核实时所在池', children: typeof layout.pool === 'string' ? layout.pool : '—' },
-            { key: 'osts', label: '实际 OST 索引', children: Array.isArray(indices) && indices.length ? indices.join('、') : '—' },
+            { key: 'pool', label: '核实时所在池', children: typeof layout.pool === 'string' ? layout.pool : EMPTY_TEXT },
+            { key: 'osts', label: '实际 OST 索引', children: Array.isArray(indices) && indices.length ? indices.join('、') : EMPTY_TEXT },
             { key: 'observed', label: '确认时间', children: executionTime(typeof observedAt === 'number' ? observedAt / 1000 : null) },
           ] : []),
           ...(row.reason && fileResultReason(row.reason) !== row.reason ? [
@@ -139,7 +140,7 @@ export default function RunOperations({ id, refreshKey, exceptionsOnly, isPoolMi
       <ExecutionStatus state={row.state} operation isPoolMigration={row.action === poolMigration} />
     ) },
     { title: '检查时记录的路径', width: 240, render: (_, { paths }) => paths?.length
-      ? <span className="console-mono">{paths.join('、')}</span> : '—' },
+      ? <span className="console-mono">{paths.join('、')}</span> : EMPTY_TEXT },
     { title: '原因', width: 240, render: (_, row) => <span title={row.reason ?? undefined}>{fileResultReason(row.reason)}</span> },
     { title: '文件大小', width: 125, render: (_, row) => <FileBytes value={row.sizeExact} /> },
   ];

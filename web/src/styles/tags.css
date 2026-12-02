@@ -1,0 +1,57 @@
+/* 全站状态、筛选、挂载选项标签共用的胶囊外观，抽屉 portal 同样生效。 */
+:root .ant-tag,
+:root .rbh-status-pill,
+:root .resource-mount-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 0 solid transparent;
+  border-radius: 999px;
+  background: var(--rbh-pill-muted-bg);
+  color: var(--rbh-pill-muted-text);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 22px;
+  white-space: nowrap;
+}
+:root .ant-tag-success,
+:root .rbh-status-pill-success {
+  background: var(--rbh-pill-success-bg);
+  color: var(--rbh-pill-success-text);
+}
+:root .ant-tag-error,
+:root .rbh-status-pill-error {
+  background: var(--rbh-pill-danger-bg);
+  color: var(--rbh-pill-danger-text);
+}
+:root .ant-tag-warning,
+:root .rbh-status-pill-warning {
+  background: var(--rbh-pill-warning-bg);
+  color: var(--rbh-pill-warning-text);
+}
+:root .ant-tag-processing,
+:root .ant-tag-blue {
+  background: #eaf3ff;
+  color: var(--rbh-color-primary);
+}
+.rbh-toolbar-filter-tags {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 可移除的统计筛选条件使用矩形，给关闭按钮留足空间。 */
+:root .ant-tag.rbh-statistic-filter-tag {
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 2px;
+  background: #e6e6e6;
+  color: #262626;
+  font-size: 14px;
+  line-height: 24px;
+}

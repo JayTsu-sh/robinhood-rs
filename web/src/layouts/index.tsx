@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import { NAV_SECTIONS } from '../navigation';
 import '../styles/tokens.css';
 import '../styles/page.css';
+import '../styles/tags.css';
 import './layout.css';
 
 const FONT_FAMILY =

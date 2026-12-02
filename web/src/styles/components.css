@@ -182,22 +182,6 @@
   border-bottom: 1px solid #f0f0f0;
 }
 
-/* 概览：健康状态 / 信息采集在同一白底内左右两栏，中间 1px 竖分隔线。 */
-@media (min-width: 992px) {
-  .rbh-drawer-detail .rbh-drawer-detail-content .resource-overview {
-    column-gap: 0;
-  }
-
-  .rbh-drawer-detail .rbh-drawer-detail-content .resource-overview > .ant-card:first-child {
-    padding-right: 16px;
-  }
-
-  .rbh-drawer-detail .rbh-drawer-detail-content .resource-overview > .ant-card:nth-child(2) {
-    padding-left: 16px;
-    border-left: 1px solid #f0f0f0;
-  }
-}
-
 /* LISA 头部：40×40 浅色底圆角图标 + 主色图标。 */
 .rbh-drawer-detail-icon {
   display: inline-flex;
@@ -237,13 +221,7 @@
   flex: 0 0 auto;
 }
 
-.rbh-drawer-detail-status .ant-tag {
-  height: 20px;
-  margin-inline-end: 0;
-  padding: 0 7px;
-  font-size: 12px;
-  line-height: 18px;
-}
+.rbh-drawer-detail-status .ant-tag { margin-inline-end: 0; }
 
 .rbh-drawer-detail-title.ant-typography {
   margin: 0;
@@ -308,8 +286,8 @@
 }
 
 .rbh-action-more-icon {
-  /* MoreOutlined 默认横排，旋转 90° 得到 LISA 的竖排三点。 */
-  transform: rotate(90deg);
+  /* MoreOutlined 自身就是竖向三点，保持原始方向。 */
+  transform: none;
 }
 
 .rbh-action-more:hover,
@@ -404,14 +382,15 @@
  * LISA 「监控管理 > 任务列表」页头统计：无卡片外壳、无 hover，
  * 数字 20px 主色在上、标签 14px 在下，每项左侧 1px 竖线，整块底部一条分隔线。
  *
- * 布局按一行 8 个等分槽位（grid），每项只占 1/8，不再固定 48px 紧排；
+ * 布局按一行 6 个等分槽位（grid），每项只占 1/6，项间保留 16px 空隙；
  * 1200 以下 4 列、768 以下 2 列，390 下换行且不横向滚动。
  * 规则全部收敛在 .rbh-stat-inline 作用域内：详情页运行统计、预览与向导结果仍走
  * antd Statistic 默认样式，不会被这里的选择器命中。
  */
 .rbh-stat-inline {
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 16px;
   align-items: flex-start;
   /* 保留 LISA 列表口径的段后 16px；与 .rbh-page-content 的 gap 叠加即为统计条到列表的留白。 */
   margin: 0 0 16px;
@@ -421,7 +400,7 @@
 
 @media (max-width: 1199.98px) {
   .rbh-stat-inline {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -441,10 +420,11 @@
 }
 
 .rbh-stat-inline-button {
+  position: relative;
   display: block;
   width: 100%;
   min-width: 0;
-  padding: 0 0 0 10px;
+  padding: 12px 0 12px 10px;
   border: 0;
   border-left: 1px solid #f0f0f0;
   border-radius: 0;
@@ -471,11 +451,29 @@
 
 .rbh-stat-inline-button:hover,
 .rbh-stat-inline-button.rbh-stat-inline-button-active {
-  border-left-color: var(--rbh-stat-accent);
+  border-left-color: #f0f0f0;
 }
 
 .rbh-stat-inline-button.rbh-stat-inline-button-active {
-  box-shadow: inset 1px 0 0 var(--rbh-stat-accent);
+  background: #f7faff;
+  box-shadow: none;
+}
+
+.rbh-stat-selected-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: #dbeafe;
+  color: #0958d9;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
 }
 
 .rbh-stat-inline-button:focus-visible {
@@ -694,3 +692,26 @@
   min-width: 0;
   min-height: 0;
 }
+
+
+/* 统计筛选 Tag：toolbar 右组，浅灰底、实心圆形关闭图标。 */
+.rbh-statistic-filter-tag.ant-tag { margin: 0; }
+.rbh-statistic-filter-tag .ant-tag-close-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #262626;
+  font-size: 16px;
+  cursor: pointer;
+}
+.rbh-statistic-filter-tag .ant-tag-close-icon:focus-visible {
+  outline: 2px solid var(--rbh-color-primary);
+  outline-offset: 2px;
+}
+
+.rbh-stat-icon-paused { color: #8c8c8c; }

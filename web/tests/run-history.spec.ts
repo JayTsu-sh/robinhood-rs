@@ -101,7 +101,7 @@ test('execution history opens a pinned run and refreshes operations after dispat
   });
   await page.goto('/console/#/policies');
   await page.getByRole('link', { name: '执行记录', exact: true }).click();
-  await page.getByLabel('执行时的策略名称').fill('执行时');
+  await page.getByLabel('策略名称或修订版本').fill('执行时');
   const firstPageResponse = page.waitForResponse((response) => {
     const url = new URL(response.url());
     return url.pathname === '/api/runs' && url.searchParams.get('policyName') === '执行时';
@@ -150,7 +150,7 @@ test('execution history opens a pinned run and refreshes operations after dispat
   const [runsTitleBox, runsStatsBox, runsToolbarBox, runsTableBox] = await Promise.all([
     page.locator('.ant-page-header-heading-title').boundingBox(),
     page.locator('.rbh-stat-inline').boundingBox(),
-    page.locator('.rbh-runs-toolbar').boundingBox(),
+    page.locator('.rbh-runs-table .ant-pro-table-list-toolbar').boundingBox(),
     page.locator('.rbh-runs-table .ant-table').first().boundingBox(),
   ]);
   for (const box of [runsTitleBox, runsStatsBox, runsToolbarBox, runsTableBox]) expect(box).not.toBeNull();
@@ -265,7 +265,7 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await expect(details).toContainText('8、9');
   await details.press('Escape');
   await detail.getByRole('tab', { name: '执行总览' }).click();
-  await expect(detail.locator('.rbh-detail-meta').getByText('本轮已结束', { exact: true })).toBeVisible();
+  await expect(detail.locator('.rbh-detail-meta').getByText('已结束', { exact: true })).toBeVisible();
   await expect(detail.locator('.ant-timeline').getByText('已停止安排新迁移', { exact: true })).toBeVisible();
 
   const listReadsBeforeClose = listQueries;
@@ -360,12 +360,12 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
   await first.hover();
   await expect(first.getByRole('cell').first()).toHaveCSS('background-color', 'rgb(250, 250, 250)');
 
-  // 统计条：8 槽位栅格（每项占 1/8），语义色只用于图标，数字统一主色。
+  // 统计条：6 槽位栅格，语义色只用于图标，数字统一主色。
   const stats = page.locator('.rbh-stat-inline');
   await expect(stats).toHaveCSS('display', 'grid');
   const statColumns = await stats.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' '));
-  expect(statColumns).toHaveLength(8);
-  const statSlot = await stats.locator('.ant-statistic').first().evaluate((el) => el.getBoundingClientRect().width);
+  expect(statColumns).toHaveLength(6);
+  const statSlot = await stats.locator('.rbh-stat-inline-button').first().evaluate((el) => el.getBoundingClientRect().width);
   expect(Math.abs(statSlot - parseFloat(statColumns[0]))).toBeLessThan(1);
   await expect(stats.locator('.ant-statistic-content').first()).toHaveCSS('color', 'rgb(42, 104, 191)');
   await expect(stats.locator('.rbh-stat-icon-warning')).toHaveCSS('color', 'rgb(242, 175, 0)');
@@ -390,7 +390,7 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
     await dropdown.getByText(option, { exact: true }).click();
     await dropdown.getByRole('button', { name: '确定' }).click();
   };
-  await filterByHeader('运行状态', '本轮已结束');
+  await filterByHeader('运行状态', '已结束');
   await expect(page).toHaveURL(/runState=finished/);
   await expect.poll(() => listRequests.at(-1)?.get('state')).toBe('finished');
   // 列头「触发 / 模式」同理：activationMode 写回 URL，与已有 state 并存。
@@ -665,4 +665,66 @@ test('closing a paused run refreshes statistics and the list row together', asyn
   await expect(stat('处理中的运行')).toHaveText('0');
   await expect(stat('已暂停')).toHaveText('1');
   await expect(page.getByRole('row').filter({ hasText: '#501' })).toContainText('已暂停');
+});
+
+
+test('run statistics and unified search filter across cursor pages with removable toolbar tags', async ({ page }) => {
+  await page.route('**/api/runs/summary', route => route.fulfill({ json: {
+    total: 4, running: 1, queued: 0, paused: 1, ended: 2, exceptionRuns: 1,
+    completedObjects: 0, failedObjects: 1, completedLastDay: 0, completedLogicalBytes: '0',
+  } }));
+  const records = [
+    { ...run, idExact: '4', policyName: '冷数据归档', revisionExact: '1', state: 'finished' },
+    { ...run, idExact: '3', policyName: '热数据迁移', revisionExact: '7', state: 'paused' },
+    { ...run, idExact: '2', policyName: '运行中策略', revisionExact: '2', state: 'running' },
+    { ...run, idExact: '1', policyName: '失败对象策略', revisionExact: '8', state: 'finished',
+      operationResults: { matchedCount: 1, pendingCount: 0, completedLogicalBytes: '0', byState: { failed: 1 } } },
+  ];
+  const reads: string[] = [];
+  await page.route(/\/api\/runs(?:\?|$)/, route => {
+    const params = new URL(route.request().url()).searchParams;
+    const cursor = params.get('beforeId');
+    reads.push(cursor ?? 'first');
+    const index = cursor ? records.findIndex(row => row.idExact === cursor) + 1 : 0;
+    const rows = records.slice(index, index + 1).filter(row => !params.get('policyName') || row.policyName.includes(params.get('policyName')!));
+    return route.fulfill({ json: { items: rows, nextCursor: index < 3 ? records[index].idExact : null } });
+  });
+  await page.goto('/console/#/runs');
+  for (const [title, icon] of [
+    ['处理中的运行', 'loading'], ['已暂停', 'pause-circle'], ['已结束的运行', 'check-circle'], ['有失败、跳过或待确认', 'exclamation-circle'],
+  ]) await expect(page.getByRole('button', { name: `筛选${title}`, exact: true }).locator(`.anticon-${icon}`)).toBeVisible();
+  await expect(page.getByLabel('策略 ID', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('运行 ID', { exact: true })).toHaveCount(0);
+  const beforeSearch = await page.getByLabel('策略名称或修订版本').boundingBox();
+  await page.getByRole('button', { name: '筛选已暂停', exact: true }).click();
+  await expect(page).toHaveURL(/runGroup=paused/);
+  await expect(page.getByRole('row').filter({ hasText: '热数据迁移' })).toBeVisible();
+  const tag = page.locator('.ant-pro-table-list-toolbar .ant-tag').filter({ hasText: '已暂停' });
+  await expect(tag).toBeVisible();
+  const afterSearch = await page.getByLabel('策略名称或修订版本').boundingBox();
+  expect(Math.abs(afterSearch!.x - beforeSearch!.x)).toBeLessThanOrEqual(1);
+  expect((await tag.boundingBox())!.x).toBeLessThan(afterSearch!.x);
+  const selectedMetric = page.getByRole('button', { name: '筛选已暂停', exact: true });
+  await expect(selectedMetric).toHaveCSS('background-color', 'rgb(247, 250, 255)');
+  await expect(selectedMetric.locator('.rbh-stat-selected-badge')).toHaveText('已筛选');
+  await expect(selectedMetric.locator('.rbh-stat-selected-badge .anticon-filter')).toBeVisible();
+  await expect(tag).toHaveCSS('border-radius', '2px');
+  await expect(tag).toHaveCSS('border-top-width', '0px');
+  await expect(tag.locator('.anticon-close-circle')).toBeVisible();
+  await tag.locator('.ant-tag-close-icon').click();
+  await expect(page).not.toHaveURL(/runGroup=/);
+  await page.getByRole('button', { name: '筛选处理中的运行', exact: true }).press('Enter');
+  await expect(page.getByRole('row').filter({ hasText: '运行中策略' })).toBeVisible();
+  await page.getByRole('button', { name: '筛选处理中的运行', exact: true }).click();
+  await page.getByRole('button', { name: '筛选有失败、跳过或待确认', exact: true }).click();
+  await expect(page.getByRole('row').filter({ hasText: '失败对象策略' })).toBeVisible();
+  await page.getByRole('button', { name: '重置筛选', exact: true }).click();
+  await page.getByLabel('策略名称或修订版本').fill('7');
+  await page.getByRole('button', { name: '查询', exact: true }).click();
+  await expect(page.getByRole('row').filter({ hasText: '热数据迁移' })).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: '冷数据归档' })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByLabel('策略名称或修订版本')).toHaveValue('7');
+  await expect(page.getByRole('row').filter({ hasText: '热数据迁移' })).toBeVisible();
+  expect(reads).toContain('3');
 });

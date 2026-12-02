@@ -380,7 +380,8 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
                     directoryScope: values.scoped ? { root: values.root, recursive: values.recursive,
                       excludedSubtrees: values.excludedSubtrees } : undefined,
                   }, policies)} />
-                  <PolicyConfiguration values={values} settings={settings} filesystemNames={filesystemNames} />
+                  <PolicyConfiguration values={values} settings={settings} filesystemNames={filesystemNames}
+                    confirmed={isEdit ? 5 : confirmed} />
                   <Alert type="info" showIcon message={base ? `保存时保留当前${settings.enabled ? '启用' : '停用'}状态` : '新策略保存为启用状态'} />
                   {preview && 'error' in preview && <Alert type="error" showIcon message="预览失败" description={preview.error} />}
                   {preview && 'data' in preview && <PolicyPreviewResult preview={preview.data} />}

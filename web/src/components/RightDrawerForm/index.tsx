@@ -80,11 +80,12 @@ export default function RightDrawerForm(props: RightDrawerFormProps) {
         placement: 'right',
         className: 'rbh-drawer-form',
         destroyOnHidden: true,
-        keyboard: false,
-        maskClosable: false,
         // 窄视口（如 390）下 680 不能撑出页面横向滚动。
         style: { maxWidth: '100vw' },
         ...drawerProps,
+        mask: true,
+        keyboard: false,
+        maskClosable: false,
       }}
       {...rest}
     >

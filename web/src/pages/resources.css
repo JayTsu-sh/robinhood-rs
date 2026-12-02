@@ -30,6 +30,7 @@
 .lustre-metrics {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 16px;
   align-items: flex-start;
   /* 与 .rbh-page-content 的 gap 叠加后保留 16px 段后间距（LISA 列表口径）。 */
   margin: 0 0 16px;
@@ -53,7 +54,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 0 0 0 10px;
+  padding: 12px 0 12px 10px;
   border: 0;
   border-left: 1px solid var(--lustre-line);
   border-radius: 0;
@@ -104,11 +105,12 @@
 
 .lustre-metric:not(:disabled):hover,
 .lustre-metric-active {
-  border-left-color: var(--lustre-metric-accent);
+  border-left-color: var(--lustre-line);
 }
 
 .lustre-metric-active {
-  box-shadow: inset 1px 0 0 var(--lustre-metric-accent);
+  background: #f7faff;
+  box-shadow: none;
 }
 
 /* 归属信息不可用：按钮禁用并显示 --，保留可读但不再有交互反馈。 */
@@ -144,43 +146,7 @@
   flex-wrap: nowrap;
 }
 
-.lustre-resources .ant-table-cell .ant-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin: 0 4px 2px 0;
-  padding: 2px 7px;
-  border-color: transparent;
-  border-radius: 5px;
-  background: #edf1f6;
-  color: #506176;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.5;
-}
-
-.lustre-resources .ant-table-cell .ant-tag-success {
-  background: #e5f5ed;
-  color: #16764f;
-}
-
-.lustre-resources .ant-table-cell .ant-tag-warning {
-  background: #fff3d9;
-  color: #87580b;
-}
-
-.lustre-resources .ant-table-cell .ant-tag-error {
-  background: #fdebea;
-  color: #a33833;
-}
-
-.lustre-resources .ant-table-cell .ant-tag::before {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  content: '';
-}
+.lustre-resources .ant-table-cell .ant-tag { margin: 0 4px 2px 0; }
 
 .lustre-status-cell {
   display: flex;
@@ -189,12 +155,7 @@
   gap: 4px;
 }
 
-.lustre-resources .lustre-status-cell .ant-tag {
-  margin: 0;
-  padding: 0 8px;
-  font-size: 12px;
-  line-height: 20px;
-}
+.lustre-resources .lustre-status-cell .ant-tag { margin: 0; }
 
 .lustre-cell-note,
 .lustre-resources .console-status-reason .ant-typography {
@@ -265,3 +226,22 @@ div.lustre-cell-note {
  * 指标条保持单行三等分（LISA 同样不换行），数字已是 20px、标签允许折行，
  * 因此不需要断点规则；表格横向滚动由 antd 在容器内承担。
  */
+
+/* 仅 Lustre 集群页：选中统计条件后显示轻量筛选标记。 */
+.lustre-metric { position: relative; }
+.lustre-selected-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: #dbeafe;
+  color: #0958d9;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}

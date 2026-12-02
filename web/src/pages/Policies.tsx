@@ -1,18 +1,19 @@
 import { ExclamationCircleOutlined, SearchOutlined, WarningOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useNavigate, useParams, useSearchParams } from '@umijs/max';
-import { Alert, Button, Flex, Grid, Input, Select, Tag, Typography, type TablePaginationConfig } from 'antd';
+import { Alert, Badge, Button, Flex, Grid, Input, Select, Tag, Tooltip, Typography, type TablePaginationConfig } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import ActionColumn from '@/components/Display/ActionColumn';
 import NoData from '@/components/Display/NoData';
-import { LatestRunLink, runStateOptions } from '@/components/ExecutionStatus';
+import { ExecutionStatus, executionTime, executionTrigger, LatestRunLink, runStateOptions } from '@/components/ExecutionStatus';
+import { EMPTY_TEXT } from '@/components/utils/symbols';
 import InventoryPage from '@/components/InventoryPage';
+import StatisticFilterTag, { ToolbarFilterTags } from '@/components/StatisticFilterTag';
 import PolicyDetailDrawer from '@/components/PolicyDetailDrawer';
 import PolicyWizardDrawer from '@/pages/PolicyWizard';
 import PolicyExecutionActions from '@/components/PolicyExecutionActions';
 import { StatisticInline, statisticIcon, type StatisticItem } from '@/components/Statistic';
 import { migrationRisks } from '@/domain/migrationAlerts';
-import { getRunStatistics, runHistoryPath } from '@/services/executions';
+import { getRun, getRunStatistics, runDetailsPath, runHistoryPath, type LatestRun } from '@/services/executions';
 import { listMigrationAlerts, policyDetailsPath, policyEditPath, type MigrationAlert } from '@/services/policies';
 import { filesystemDetailsPath, listTieringPolicies, type TieringPolicy } from '@/services/tiering';
 import { listResourceManagement, policyFilesystemLabel, policyFilesystemNames } from '@/services/resourceManagement';
@@ -37,12 +38,30 @@ function PolicyLink({ id, name }: { id: string; name: string }) {
 
 type StatusFilter = 'all' | 'enabled' | 'disabled';
 
+function LatestExecution({ run }: { run: LatestRun }) {
+  // 列表摘要不含触发来源，仅为当前页可见的最新记录读取详情。
+  const load = useCallback((signal: AbortSignal) => getRun(run.id, signal), [run.id]);
+  const { state } = useInventory(load);
+  const detail = state.status === 'ready' ? state.data : undefined;
+  return <Flex className="rbh-policy-latest-execution" vertical gap={2}>
+    <Flex className="rbh-policy-latest-execution-status" align="center" gap={8} wrap>
+      <Badge color="#4096ff" />
+      <ExecutionStatus state={run.state} reason={run.reason} hasPendingOperations={run.hasPendingOperations} />
+      <Tooltip title={`执行记录#${run.id}`}><Link to={runDetailsPath(run.id)}>查看记录</Link></Tooltip>
+    </Flex>
+    <Typography.Text className="rbh-policy-latest-execution-meta" type="secondary">
+      {detail ? executionTrigger(detail) : EMPTY_TEXT}
+      {' · '}{executionTime(run.startedAt)}
+    </Typography.Text>
+  </Flex>;
+}
+
 function policyColumns(status: StatusFilter, fixed: 'left' | undefined, names: Record<string, string> | undefined,
   policies: TieringPolicy[], alerts: MigrationAlert[]): ProColumns<TieringPolicy>[] {
   return [
-    { title: '策略 ID', dataIndex: 'id', width: 85, fixed },
+    { title: 'ID', dataIndex: 'id', width: 48, fixed },
     {
-      title: '策略名称',
+      title: '名称',
       dataIndex: 'name',
       width: 200,
       ellipsis: true,
@@ -62,7 +81,7 @@ function policyColumns(status: StatusFilter, fixed: 'left' | undefined, names: R
     {
       title: '文件系统',
       dataIndex: 'filesystem',
-      width: 220,
+      width: 285,
       render: (_, { filesystem }) => (
         <Link className="console-mono" to={filesystemDetailsPath(filesystem)}>{policyFilesystemLabel(names, filesystem)}</Link>
       ),
@@ -89,9 +108,9 @@ function policyColumns(status: StatusFilter, fixed: 'left' | undefined, names: R
       render: (_, row) => <Tag color={row.enabled ? 'success' : 'default'}>{row.enabled ? '已启用' : '已停用'}</Tag>,
     },
     {
-      title: '当前或最近运行',
-      width: 205,
-      render: (_, row) => <LatestRunLink run={row.latestRun} />,
+      title: '最近运行',
+      width: 280,
+      render: (_, row) => row.latestRun ? <LatestExecution key={row.latestRun.id} run={row.latestRun} /> : <LatestRunLink />,
     },
   ];
 }
@@ -146,16 +165,11 @@ export default function Policies() {
   const alerts = alertState.status === 'ready' ? alertState.data : [];
   const alertError = alertState.status === 'error' ? alertState.message :
     alertState.status === 'ready' ? alertState.refreshError : undefined;
-  const { state: statState, refresh: refreshStats } = useInventory(getRunStatistics, getRunStatistics, {
-    keepPrevious: true, queueRefresh: true,
-  });
   // SSE 静默刷新：只更新数据，不改分页、不回第 1 页（运行中的策略不会把用户弹回首页）。
   const refreshAll = useCallback(() => {
     refresh();
-    refreshStats();
-  }, [refresh, refreshStats]);
+  }, [refresh]);
   usePolicyEvents(refreshAll);
-  const stats = statState.status === 'ready' ? statState.data : undefined;
 
   const [search, setSearch] = useState('');
   const [runState, setRunState] = useState('all');
@@ -173,13 +187,22 @@ export default function Policies() {
   function reloadAll() {
     setPage(1);
     refresh();
-    refreshStats();
     refreshAlerts();
   }
 
   /** 查询两态：输入与运行状态先留在草稿里，点「查询」或回车才生效并回第 1 页。 */
   function applyQuery() {
     setApplied({ q: search.trim().toLowerCase(), runState });
+    setPage(1);
+  }
+
+  function resetFilters() {
+    setSearch('');
+    setRunState('all');
+    setApplied({ q: '', runState: 'all' });
+    const next = new URLSearchParams(params);
+    for (const key of ['enabled', 'filesystem', 'policy']) next.delete(key);
+    setParams(next);
     setPage(1);
   }
 
@@ -196,7 +219,7 @@ export default function Policies() {
   const allRows = state.status === 'ready' ? state.data : [];
   const actions: ProColumns<TieringPolicy> = {
     title: '操作',
-    width: 300,
+    width: 210,
     fixed,
     render: (_, row) => {
       return (
@@ -215,10 +238,7 @@ export default function Policies() {
             compact
             showToggle
             enablingRisks={row.enabled ? undefined : migrationRisks({ ...row, enabled: true }, allRows)}
-          />
-          <ActionColumn
-            showNum={0}
-            actions={[{
+            moreActions={[{
               key: 'history',
               title: '执行记录',
               handle: () => navigate(runHistoryPath(row.id)),
@@ -266,7 +286,7 @@ export default function Policies() {
   const statItems: StatisticItem[] = [
     {
       key: 'enabled',
-      title: statusFilter === 'enabled' ? '已启用策略 · 已筛选' : '已启用策略',
+      title: '已启用',
       value: scopedRows.filter((row) => row.enabled).length,
       icon: statisticIcon('success'),
       accent: 'success',
@@ -276,18 +296,12 @@ export default function Policies() {
     },
     {
       key: 'disabled',
-      title: statusFilter === 'disabled' ? '已停用策略 · 已筛选' : '已停用策略',
+      title: '已停用',
       value: scopedRows.filter((row) => !row.enabled).length,
       accent: 'muted',
       active: statusFilter === 'disabled',
       ariaLabel: '筛选已停用策略',
       onClick: () => toggleStatusFilter('disabled'),
-    },
-    {
-      key: 'completedLastDay',
-      title: '近 24 小时全局完成对象',
-      value: stats?.completedLastDay ?? '—',
-      icon: statisticIcon('success'),
     },
   ];
 
@@ -296,7 +310,6 @@ export default function Policies() {
     <Flex className="rbh-policies-leading" align="center" gap={8} wrap>
       <Button type="primary" href={`#/policies/new${wizardQuery}`}>新建策略</Button>
       {filesystem && <Tag closable onClose={() => dropParam('filesystem')}>文件系统 {filesystem}</Tag>}
-      {statusLabel && <Tag closable onClose={() => dropParam('enabled')}>{statusLabel}</Tag>}
       {policyId && <Tag closable onClose={() => dropParam('policy')}>策略 ID {policyId}</Tag>}
     </Flex>
   );
@@ -304,8 +317,12 @@ export default function Policies() {
   // 右组合并成单个可换行节点：运行状态 → 搜索 → 查询（刷新按钮已随上游删除，刷新改由 SSE 驱动）。
   const toolbarRight = (
     <Flex key="tools" className="rbh-policies-tools" align="center" gap={8} wrap>
+      {statusLabel && <ToolbarFilterTags><StatisticFilterTag label={statusLabel} onClear={() => dropParam('enabled')} /></ToolbarFilterTags>}
       <Select
         aria-label="当前或最近运行状态"
+        style={{ minWidth: 180 }}
+        popupMatchSelectWidth={200}
+        listHeight={400}
         value={runState}
         onChange={setRunState}
         virtual={false}
@@ -326,9 +343,7 @@ export default function Policies() {
         onPressEnter={applyQuery}
       />
       <Button onClick={applyQuery}>查询</Button>
-      <Typography.Text type="secondary">
-        {rows.length === scopedRows.length ? `共 ${scopedRows.length} 条策略` : `显示 ${rows.length} / ${scopedRows.length} 条策略`}
-      </Typography.Text>
+      <Button onClick={resetFilters} disabled={!search && runState === 'all' && !applied.q && applied.runState === 'all' && statusFilter === 'all' && !filesystem && !policyId}>重置筛选</Button>
     </Flex>
   );
 

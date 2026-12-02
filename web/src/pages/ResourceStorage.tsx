@@ -1,6 +1,6 @@
 import { Button, Empty, Table, Typography, type TableColumnsType } from 'antd';
 import { useState, type CSSProperties, type ReactNode } from 'react';
-import CapacityBar from '@/components/CapacityBar';
+import CapacityBar, { formatCapacityBytes, formatCapacityRatio } from '@/components/CapacityBar';
 import { CapacityState, CollectionTime } from '@/components/ResourceStatus';
 import { Reason } from '@/services/resourceHealth';
 import type { Capacity, FilesystemResource, MdtResource, PoolResource } from '@/services/tiering';
@@ -16,8 +16,8 @@ interface OstRow {
  * 列宽唯一来源：表格最小宽度由这里求和后经 CSS 变量传入，
  * resource-storage.css 不再重复手写 916 / 900。
  */
-const poolWidths = { name: 116, ostCount: 100, capacity: 400, state: 110, collectedAt: 190 } as const;
-const ostWidths = { index: 96, pools: 132, capacity: 400, state: 110, collectedAt: 190 } as const;
+const poolWidths = { name: 80, ostCount: 100, capacity: 336, total: 100, state: 110, collectedAt: 190 } as const;
+const ostWidths = { index: 96, pools: 96, capacity: 356, total: 100, state: 90, collectedAt: 190 } as const;
 const mdtWidths = { name: 200, capacity: 400, state: 110, collectedAt: 190 } as const;
 
 function tableStyle(widths: Record<string, number>): CSSProperties {
@@ -31,7 +31,7 @@ function StorageTableScroll({ label, children }: { label: string; children: Reac
 
 function StorageCapacity({ capacity, label }: { capacity?: Capacity; label: string }) {
   const sample = capacity?.sample;
-  return <CapacityBar label={label} sample={sample ? {
+  return <CapacityBar label={label} compactSummary sample={sample ? {
     total: sample.totalBytes,
     used: sample.usedBytes,
     available: sample.availableBytes,
@@ -39,6 +39,51 @@ function StorageCapacity({ capacity, label }: { capacity?: Capacity; label: stri
   } : null} unavailable={sample
     ? Math.max(sample.totalBytes - sample.usedBytes - sample.availableBytes, 0)
     : undefined} />;
+}
+
+function CapacityHeading({ children, showUnavailable = true }: { children: string; showUnavailable?: boolean }) {
+  return <span className="storage-capacity-heading" aria-label={children}>
+    <span>{children}</span><span className="storage-capacity-legend" aria-hidden>
+      {[['total', '总量'], ['used', '已用'], ['available', '可用'], ...(showUnavailable ? [['unavailable', '不可用']] : [])].map(([key, label]) =>
+        <span key={key}><i className={`storage-capacity-marker storage-capacity-marker-${key}`} />{label}</span>)}
+    </span>
+  </span>;
+}
+
+function PoolComposition({ capacity, label }: { capacity?: Capacity; label: string }) {
+  const sample = capacity?.sample;
+  const unavailable = sample ? Math.max(sample.totalBytes - sample.usedBytes - sample.availableBytes, 0) : undefined;
+  return <div className="storage-pool-composition">
+    <StorageCapacity capacity={capacity} label={label} />
+    {sample && <div className="storage-pool-quantities">
+      {([['已用', sample.usedBytes], ['可用', sample.availableBytes], ['不可用', unavailable]] as const).map(([label, value]) =>
+        <span key={label} aria-label={`${label} ${formatCapacityBytes(value)}`} title={`${label} ${formatCapacityBytes(value)}`}>{formatCapacityBytes(value)}</span>)}
+    </div>}
+  </div>;
+}
+
+function compositionColumns<T extends { capacity?: Capacity }>(widths: { capacity: number; total: number }, label: string, sortable = false): TableColumnsType<T> {
+  return [
+    {
+      title: '容量构成', align: 'center',
+      children: [
+        { title: <span className="storage-pool-column-legend"><i className="storage-capacity-marker storage-capacity-marker-used" />已用</span>, width: 88, align: 'center',
+          onCell: () => ({ colSpan: 3 }), render: (_, { capacity }) => <PoolComposition capacity={capacity} label={label} /> },
+        { title: <span className="storage-pool-column-legend"><i className="storage-capacity-marker storage-capacity-marker-available" />可用</span>, width: 88, align: 'center', onCell: () => ({ colSpan: 0 }) },
+        { title: <span className="storage-pool-column-legend"><i className="storage-capacity-marker storage-capacity-marker-unavailable" />不可用</span>, width: 88, align: 'center', onCell: () => ({ colSpan: 0 }) },
+        { title: <span style={{ whiteSpace: 'nowrap' }}>已用率</span>, key: 'usedRatio', sorter: sortable ? (a, b, order) => {
+          const left = a.capacity?.sample?.usedRatio;
+          const right = b.capacity?.sample?.usedRatio;
+          if (left !== undefined && right !== undefined) return left - right;
+          return (Number(left === undefined) - Number(right === undefined)) * (order === 'descend' ? -1 : 1);
+        } : undefined, width: widths.capacity - 264, align: 'center', render: (_, { capacity }) => <span className="rbh-capacity-ratio">{formatCapacityRatio(capacity?.sample?.usedRatio)}</span> },
+      ],
+    },
+    {
+      title: '总量', width: widths.total, align: 'center',
+      render: (_, { capacity }) => <span className="storage-pool-total">{formatCapacityBytes(capacity?.sample?.totalBytes)}</span>,
+    },
+  ];
 }
 
 export default function ResourceStorage({ resource, now }: {
@@ -69,21 +114,16 @@ export default function ResourceStorage({ resource, now }: {
   const poolColumns: TableColumnsType<PoolResource> = [
     { title: '池名称', dataIndex: 'name', width: poolWidths.name, render: (name) => <span className="console-mono">{name}</span> },
     {
-      title: 'OST 数量', width: poolWidths.ostCount, align: 'center',
+      title: 'OST数', width: poolWidths.ostCount, align: 'center',
       render: (_, { name, ostIndices, reason, capacity }) => ostIndices === null
         ? <><Typography.Text type="secondary">未取得成员</Typography.Text>{reason !== capacity?.reason && <Reason reason={reason} />}</>
         : <Button type="link" size="small" aria-label={`${name}：${ostIndices.length} 个 OST`}
           aria-pressed={activePool?.name === name}
           onClick={() => setSelectedPool(activePool?.name === name ? null : name)}>
-          {ostIndices.length} 个
+          {ostIndices.length}
         </Button>,
     },
-    {
-      // 池级「容量构成」：已用 + 可用 + 不可用三维；列宽保证条、百分比与内联数据不挤压。
-      title: '容量构成', width: poolWidths.capacity,
-      // 与列表 / OST / MDT 共用同一容量条组件与格式化，避免存储池出现第二套口径。
-      render: (_, { capacity }) => <StorageCapacity capacity={capacity} label="存储池容量使用率" />,
-    },
+    ...compositionColumns<PoolResource>(poolWidths, '存储池容量使用率'),
     {
       // 采集状态与时间拆成两列：状态是 pill（无边框胶囊），时间单独成列、单行展示。
       title: '采集状态', width: poolWidths.state,
@@ -103,7 +143,13 @@ export default function ResourceStorage({ resource, now }: {
       render: (index: number) => <span className="console-mono">OST{index.toString(16).padStart(4, '0')}</span>,
     },
     {
-      title: '所属池', width: ostWidths.pools,
+      title: '所属池', key: 'pools', width: ostWidths.pools,
+      filterMultiple: false,
+      filters: (pools ?? []).filter(({ ostIndices }) => ostIndices !== null)
+        .map(({ name }) => ({ text: name, value: name })),
+      filteredValue: activePool ? [activePool.name] : null,
+      // 行集与上方 OST 数量共用 selectedPool，避免两处筛选叠加。
+      onFilter: () => true,
       render: (_, { pools }) => pools.length ? (
         <>
           <span className="console-mono">{pools.join('、')}</span>
@@ -111,18 +157,7 @@ export default function ResourceStorage({ resource, now }: {
         </>
       ) : <Typography.Text type="secondary">{membershipUnknown ? '池成员未知' : '未加入存储池'}</Typography.Text>,
     },
-    {
-      // OST 与存储池使用相同的容量构成口径。
-      title: '容量使用', width: ostWidths.capacity,
-      // 原「总容量/已用/可用/使用率」四列合并为一条容量条，仍按使用率排序。
-      sorter: (a, b, order) => {
-        const left = a.capacity?.sample?.usedRatio;
-        const right = b.capacity?.sample?.usedRatio;
-        if (left !== undefined && right !== undefined) return left - right;
-        return (Number(left === undefined) - Number(right === undefined)) * (order === 'descend' ? -1 : 1);
-      },
-      render: (_, { capacity }) => <StorageCapacity capacity={capacity} label="OST 容量使用率" />,
-    },
+    ...compositionColumns<OstRow>(ostWidths, 'OST 容量使用率', true),
     {
       title: '采集状态', width: ostWidths.state,
       render: (_, { index, capacity }) => (
@@ -145,7 +180,7 @@ export default function ResourceStorage({ resource, now }: {
   const mdtColumns: TableColumnsType<MdtResource> = [
     { title: '目标名称', dataIndex: 'name', width: mdtWidths.name, render: (name) => <span className="console-mono">{name}</span> },
     {
-      title: '容量使用', width: mdtWidths.capacity,
+      title: <CapacityHeading showUnavailable={false}>容量使用</CapacityHeading>, width: mdtWidths.capacity,
       // 与 OST 容量列同一组件与格式化；inode 用计数值而不是字节单位。
       sorter: (a, b, order) => {
         const left = a.inodes.sample?.usedRatio;
@@ -155,7 +190,7 @@ export default function ResourceStorage({ resource, now }: {
       },
       render: (_, { inodes }) => {
         const sample = inodes.sample;
-        return <CapacityBar unit="count" label="MDT inode 使用率" sample={sample ? {
+        return <CapacityBar unit="count" compactSummary label="MDT inode 使用率" sample={sample ? {
           total: sample.totalInodes,
           used: sample.usedInodes,
           available: sample.availableInodes,
@@ -190,13 +225,10 @@ export default function ResourceStorage({ resource, now }: {
       <section aria-labelledby="storage-ost-heading">
         <div className="storage-ost-heading">
           <Typography.Title id="storage-ost-heading" level={2} className="resource-subheading">OST 容量</Typography.Title>
-          {activePool && <div className="storage-ost-filter">
-            <span className="console-mono" role="status">筛选存储池 {activePool.name}</span>
-            <Button size="small" onClick={() => setSelectedPool(null)}>清除筛选</Button>
-          </div>}
         </div>
         <StorageTableScroll label="OST 表格">
           <Table className="storage-ost-table" style={tableStyle(ostWidths)} columns={ostColumns} dataSource={targets} rowKey="index"
+            onChange={(_, filters) => setSelectedPool(typeof filters.pools?.[0] === 'string' ? filters.pools[0] : null)}
             size="small" tableLayout="fixed" sortDirections={['descend', 'ascend']}
             pagination={targets.length > 10 ? { defaultPageSize: 10 } : false}
             locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={

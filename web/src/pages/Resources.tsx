@@ -1,4 +1,4 @@
-import { RedoOutlined } from '@ant-design/icons';
+import { FilterFilled, RedoOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useLocation, useNavigate, useSearchParams } from '@umijs/max';
 import { Alert, Button, Flex, Popover, Tag, type TablePaginationConfig } from 'antd';
@@ -7,6 +7,7 @@ import ActionColumn, { type ActionColumnItem } from '@/components/Display/Action
 import NoData from '@/components/Display/NoData';
 import FilesystemRemoval from '@/components/FilesystemRemoval';
 import InventoryPage from '@/components/InventoryPage';
+import StatisticFilterTag, { ToolbarFilterTags } from '@/components/StatisticFilterTag';
 import ResourceDetailDrawer from '@/components/ResourceDetailDrawer';
 import ResourceManagement, { useResourceManagement } from '@/components/ResourceManagement';
 import CapacityBar from '@/components/CapacityBar';
@@ -52,7 +53,7 @@ function resourceColumns(
       width: 140,
       fixed: 'left',
       render: (_, { resource, registration, source }) => {
-        const name = registration?.name || source?.match(/:\/([^/]+)/)?.[1] || resource?.id || '—';
+        const name = registration?.name || source?.match(/:\/([^/]+)/)?.[1] || resource?.id || EMPTY_TEXT;
         return resource ? (
           <Link to={filesystemDetailsPath(resource.id, filter)} className="lustre-table-link lustre-long-value">{name}</Link>
         ) : (
@@ -65,7 +66,7 @@ function resourceColumns(
     },
     {
       title: '操作',
-      width: 164,
+      width: 120,
       fixed: 'left',
       render: (_, { resource, registration, mountStatus }) => {
         if (!resource) return null;
@@ -95,12 +96,12 @@ function resourceColumns(
           }
         }
         if (!actions.length) return null;
-        return <ActionColumn actions={actions} showNum={actions.length} spaceSize={4} />;
+        return <ActionColumn actions={actions} showNum={actions.length} spaceSize={16} />;
       },
     },
     {
       title: '集群名称',
-      width: 110,
+      width: 190,
       // 没有归属快照时无法判定「未归属」：与统计不可用态一致显示 --，避免整表误报。
       render: (_, { registration }) => registration?.cluster
         ? <span className="lustre-long-value">{registration.cluster.name}</span>
@@ -185,7 +186,7 @@ function resourceColumns(
       align: 'center',
       render: (_, { resource }) => {
         const pools = resource?.pools;
-        if (!pools?.length) return pools?.length ?? '—';
+        if (!pools?.length) return pools?.length ?? EMPTY_TEXT;
         const failed = failedPools(pools);
         return (
           <>
@@ -360,13 +361,14 @@ export default function Resources() {
                   ? () => navigate(active ? '/resources' : `/resources?health=${filter}`)
                   : undefined}
               >
+                {active && <span className="lustre-selected-badge"><FilterFilled aria-hidden />已筛选</span>}
                 <span className="lustre-metric-value" id={`lustre-metric-${filter}`}>
                   <strong>{metricsAvailable ? value : EMPTY_TEXT}</strong>
                 </span>
                 <span className="lustre-metric-label">
                   {filter === 'normal' && statisticIcon('success')}
                   {filter === 'abnormal' && statisticIcon('error')}
-                  <span>{label}{active && ' · 已筛选'}</span>
+                  <span>{label}</span>
                 </span>
               </button>
             );
@@ -380,21 +382,19 @@ export default function Resources() {
             rowKey="key"
             search={false}
             options={false}
-            headerTitle={management?.canCreateMount || healthFilter ? (
+            headerTitle={management?.canCreateMount ? (
               <Flex align="center" gap={12} wrap className="lustre-table-heading">
                 {/* 小节标题在统计条下方、表格面板之上；工具栏左组只保留创建入口与筛选清除。 */}
                 {management?.canCreateMount && (
                   <ResourceManagement key="add" clusterNames={clusterNames}
                     onRefresh={refreshResources} presentation="drawer" />
                 )}
-                {healthFilter && (
-                  <Button type="link" className="lustre-filter-clear" onClick={() => navigate('/resources')}>
-                    清除筛选
-                  </Button>
-                )}
+
               </Flex>
             ) : undefined}
             toolBarRender={() => [
+              healthFilter && <ToolbarFilterTags key="statistic-filter"><StatisticFilterTag
+                label={metrics.find(item => item.filter === healthFilter)?.label ?? ''} onClear={() => navigate('/resources')} /></ToolbarFilterTags>,
               <Button key="refresh" className="rbh-table-refresh" type="default" aria-label="刷新"
                 icon={<RedoOutlined aria-hidden />} loading={refreshing} onClick={refreshResources} />,
             ]}

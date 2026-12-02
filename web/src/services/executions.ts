@@ -70,7 +70,16 @@ export interface CursorPage<T> {
   nextCursor: string | null;
 }
 
+export const runGroupLabels = {
+  running: '处理中的运行', paused: '已暂停', ended: '已结束的运行', exceptions: '有失败、跳过或待确认',
+};
+export type RunGroup = keyof typeof runGroupLabels;
+export function parseRunGroup(value: string | null): RunGroup | undefined {
+  return value && Object.prototype.hasOwnProperty.call(runGroupLabels, value) ? value as RunGroup : undefined;
+}
+
 export interface RunFilters {
+  group?: RunGroup;
   policyId?: string;
   policyName?: string;
   runId?: string;
@@ -88,10 +97,30 @@ export interface OperationFilters {
 
 const readOptions = { timeout: 15_000, skipErrorHandler: true };
 
-export function listRuns(filters: RunFilters, beforeId: string | undefined, signal: AbortSignal) {
-  return request<CursorPage<RunHistory>>('/api/runs', {
-    ...readOptions, params: { ...filters, beforeId }, signal,
-  });
+/** 逐页跳过无匹配的数据，避免只过滤当前游标页而漏查。 */
+export async function listRuns(filters: RunFilters, beforeId: string | undefined, signal: AbortSignal) {
+  const { group, policyName, ...serverFilters } = filters;
+  const query = policyName?.trim().toLocaleLowerCase();
+  const revision = query?.match(/^(?:修订\s*|v)?(\d+)$/)?.[1];
+  let cursor = beforeId;
+  const visited = new Set<string>();
+  while (true) {
+    const page = await request<CursorPage<RunHistory>>('/api/runs', {
+      ...readOptions, params: { ...serverFilters, policyName: revision ? undefined : policyName, beforeId: cursor }, signal,
+    });
+    const items = page.items.filter((row) => {
+      if (revision && !(row.policyName?.toLocaleLowerCase().includes(query!) || row.revisionExact === revision)) return false;
+      if (group === 'running' && row.state !== 'running') return false;
+      if (group === 'paused' && row.state !== 'paused') return false;
+      if (group === 'ended' && ['queued', 'running', 'paused'].includes(row.state)) return false;
+      if (group === 'exceptions' && !['failed', 'unknown', 'deferred'].some(state => (row.operationResults?.byState[state] ?? 0) > 0)) return false;
+      return true;
+    });
+    if (items.length || page.nextCursor === null) return { ...page, items };
+    if (visited.has(page.nextCursor) || page.nextCursor === cursor) throw new Error('执行记录分页游标未前进，请刷新后重试');
+    visited.add(page.nextCursor);
+    cursor = page.nextCursor;
+  }
 }
 
 export function getRun(id: string, signal: AbortSignal) {

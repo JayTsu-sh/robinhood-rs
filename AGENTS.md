@@ -64,6 +64,7 @@ Then run `/code-review` on the diff; no CRITICAL or HIGH findings before commit.
 
 ## Navigation
 
+- Console interaction changes must follow [产品化 UE 规则](产品化UE的规则.md).
 - Root `Cargo.toml`: hybrid workspace + package, 15 crates under `crates/`.
   `cargo run` → daemon; `robinhood heat-agent` → read-heat endpoint;
   CLI is `rbh` (`-p rbh-cli`). Crate roles: each crate's `lib.rs` doc header.

@@ -49,3 +49,6 @@
   padding: 16px 0 0;
   border-top: 0;
 }
+
+.rbh-runs-toolbar { padding-bottom: 0; }
+.rbh-runs-toolbar .rbh-filter-inline .rbh-filter-grid { flex: 1 1 240px; grid-template-columns: minmax(180px, 320px); }
