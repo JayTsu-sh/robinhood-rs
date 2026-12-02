@@ -189,11 +189,11 @@ test('the policy form drawer keeps a sticky footer and preserves list filters wh
   const drawer = drawerTitle(page, '新建策略');
   await expect(drawer).toBeVisible();
   await expect(drawer.getByLabel('策略名称')).toBeVisible();
-  // 表单抽屉宽度收在 680-760：比详情抽屉（1000）窄，比常规表单宽。
+  // 表单抽屉宽度收在 920-960：步骤条竖排后加宽以容纳整行，仍略窄于详情抽屉（1000）。
   const drawerBox = await drawer.boundingBox();
   expect(drawerBox).not.toBeNull();
-  expect(drawerBox!.width).toBeGreaterThanOrEqual(680);
-  expect(drawerBox!.width).toBeLessThanOrEqual(760);
+  expect(drawerBox!.width).toBeGreaterThanOrEqual(920);
+  expect(drawerBox!.width).toBeLessThanOrEqual(961);
 
   // 长表单在抽屉内部滚动；footer 固定在抽屉下沿，不遮挡滚到底后的最后一行字段。
   const scroll = drawer.locator('.rbh-wizard-scroll');
@@ -416,6 +416,103 @@ test('step 5, preview, and policy details omit governance and resource revision 
   }
   await assertStep5OnlyExecutionMode();
   expect(removedResourceRequests).toEqual([]);
+});
+
+test('create navigation preserves contiguous confirmations after early preview validation and reset', async ({ page }) => {
+  await mockWizardResources(page);
+  await page.goto('/console/#/policies/new');
+  await page.getByLabel('策略名称').fill('linear-confirmations');
+  await select(page, 'Lustre 集群', '研发集群');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  await select(page, '源池', 'hot');
+  await select(page, '目标池', 'cold');
+  const titles = page.locator('.rbh-wizard-steps .ant-steps-item-title');
+  await titles.nth(3).click({ force: true });
+  await expect(page.getByLabel('策略名称')).toBeVisible();
+  await page.getByRole('button', { name: '预览', exact: true }).click();
+  await expect(page.getByRole('button', { name: '保存策略' })).toBeDisabled();
+  await page.getByRole('button', { name: '返回步骤' }).click();
+  await expect(page.getByLabel('策略名称')).toHaveValue('linear-confirmations');
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByLabel('周期', { exact: true }).fill('');
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: '上一步' }).click();
+  await page.getByLabel('描述').fill('unconfirmed edit');
+  await page.getByRole('button', { name: '预览', exact: true }).click();
+  await page.getByRole('button', { name: '预览匹配结果' }).click();
+  await expect(page.getByLabel('周期', { exact: true })).toBeVisible();
+  await page.getByLabel('周期', { exact: true }).fill('1');
+  await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByRole('button', { name: '下一步' }).click();
+  await expect(page.getByRole('button', { name: '保存策略' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '返回步骤' })).toHaveCount(0);
+  await page.getByRole('button', { name: '上一步' }).click();
+  await expect(page.getByLabel('执行模式')).toBeVisible();
+  await page.getByRole('button', { name: '预览', exact: true }).click();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: '重置表单' }).click();
+  await expect(page.getByLabel('策略名称')).toHaveValue('');
+  await page.getByLabel('策略名称').fill('reset-confirmations');
+  await select(page, 'Lustre 集群', '研发集群');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  await select(page, '源池', 'hot');
+  await select(page, '目标池', 'cold');
+  for (let i = 0; i < 5; i++) await page.getByRole('button', { name: '下一步' }).click();
+  await expect(page.getByRole('button', { name: '保存策略' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '返回步骤' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '上一步' })).toBeVisible();
+});
+
+test('edit navigation preserves unsaved values and preview origin with visible narrow labels', async ({ page }) => {
+  await mockWizardResources(page);
+  const definition = {
+    apiVersion: 'hsm.storage.io/v1alpha3',
+    kind: 'Policy',
+    metadata: { name: 'api-tiering' },
+    spec: {
+      enabled: true,
+      target: {
+        filesystem: 'lab-a',
+        objectType: 'file',
+        directoryScope: { root: '/projects/archive' },
+        where: { all: [{ field: 'object.size', op: 'lte', value: '16MiB' }] },
+      },
+      trigger: { type: 'manual' },
+      objective: { type: 'exhaust' },
+      rules: {
+        defaults: { action: { type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold', maxFileBytes: '16MiB' } } },
+        exclude: [],
+        entries: [{ name: '降温', priority: 1, match: true, decision: 'execute' }],
+      },
+      execution: {
+        activation: { mode: 'enforced' },
+        budget: { run: { maxOperations: 2, maxSubmitAttempts: 2, maxObjectLogicalBytes: '32MiB', maxDuration: '3m' } },
+      },
+    },
+  };
+  const row = { id: 98, idExact: '98', revision: 1, revisionExact: '1', definition, resourceBindings: [] };
+  await mockPolicyOverview(page, [row]);
+  await page.route(/\/api\/policies\/98(?:\?|$)/, (route) => route.fulfill({ json: row }));
+  await page.route('**/api/runs/summary?policyId=98', (route) => route.fulfill({ json: runSummary }));
+
+
+  await page.goto('/console/#/policies/98/edit');
+  await page.getByLabel('描述').fill('unsaved navigation');
+  const titles = page.locator('.rbh-wizard-steps .ant-steps-item-title');
+  await titles.nth(4).click();
+  await expect(page.getByLabel('执行模式')).toBeVisible();
+  await page.getByRole('button', { name: '预览', exact: true }).click();
+  await expect(page.getByRole('button', { name: '保存策略' })).toBeEnabled();
+  await page.getByRole('button', { name: '返回步骤' }).click();
+  await expect(page.getByLabel('执行模式')).toBeVisible();
+  await titles.nth(0).click();
+  await expect(page.getByLabel('描述')).toHaveValue('unsaved navigation');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(titles).toHaveText(['基本信息', '文件筛选', '冷热分类', '触发策略', '执行参数', '确认与预览']);
+  for (const title of await titles.all()) {
+    await title.scrollIntoViewIfNeeded();
+    await expect(title).toBeVisible();
+    expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= window.innerWidth)).toBe(true);
+  }
 });
 
 test('a policy with no excludedSubtrees field opens in the wizard with its directory scope', async ({ page }) => {
