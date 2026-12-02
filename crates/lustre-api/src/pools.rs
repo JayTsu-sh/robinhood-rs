@@ -13,7 +13,7 @@ use std::{
 use crate::{
     LuFid, LustreApi, LustreApiError, Result,
     mdt::{MdtUsage, SpaceUsage, read_ost_usage, visit_mdt_usage},
-    mount::{LustreMount, client_instance, lustre_mount, open_directory},
+    mount::{LustreMount, client_instance, descriptor_path, lustre_mount, open_directory, open_fid_directory},
     sys,
 };
 
@@ -105,7 +105,11 @@ impl PoolMount {
     }
 
     pub(crate) fn pinned_path(&self) -> PathBuf {
-        PathBuf::from(format!("/proc/self/fd/{}", self.descriptor.as_raw_fd()))
+        descriptor_path(&self.descriptor)
+    }
+
+    pub(crate) fn fid_directory(&self) -> Result<File> {
+        open_fid_directory(&self.descriptor, &self.path)
     }
 
     pub fn active_mdt_names(&self) -> Result<Vec<String>> {
@@ -258,7 +262,8 @@ impl OstSpaceReader {
             index,
         ) {
             Err(LustreApiError::Ffi {
-                errno: libc::ENODATA, ..
+                errno: libc::ENODATA | libc::EAGAIN,
+                ..
             }) => Ok(OstCapacity::Unavailable),
             Ok(Some(usage)) => Ok(OstCapacity::Measured(SpaceUsage::from(&usage))),
             Ok(None) => Ok(OstCapacity::Absent),

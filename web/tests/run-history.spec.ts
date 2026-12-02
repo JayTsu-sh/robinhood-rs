@@ -466,7 +466,8 @@ test('runs page and active run controls omit operator approval UI while keeping 
   await page.getByRole('button', { name: '暂停', exact: true }).click();
   await page.getByRole('dialog', { name: '暂停' }).getByRole('button', { name: '暂停', exact: true }).click();
   await expect(page.getByRole('button', { name: '恢复', exact: true })).toBeVisible();
-  await expect(page.getByText('操作员暂停', { exact: false })).toBeVisible();
+  const timeline = runDrawer.locator('.ant-card').filter({ has: page.getByRole('heading', { name: '运行时间线' }) });
+  await expect(timeline.getByText('操作员暂停', { exact: true })).toBeVisible();
   await expect(page.getByText('操作员暂停（', { exact: false })).toHaveCount(0);
   await page.getByRole('button', { name: '恢复', exact: true }).click();
   await page.getByRole('dialog', { name: '恢复' }).getByRole('button', { name: '恢复', exact: true }).click();

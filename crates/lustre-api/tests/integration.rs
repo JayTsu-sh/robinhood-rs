@@ -288,6 +288,23 @@ fn pool_migration_preserves_the_fid_hard_link_and_sparse_data() {
         ),
         Err(lustre_api::migration::MigrationError::Deferred("source_mount_changed"))
     ));
+    let limits = MigrationLimits {
+        deadline: Instant::now() + Duration::from_secs(15),
+        expected_access: None,
+        check_links: |_: &fs::File| panic!("a missing mount must defer before opening the source"),
+        before_swap: || panic!("a missing mount must defer before the swap"),
+    };
+    assert!(matches!(
+        api.migrate_reserved_pool(
+            &alias,
+            &fid,
+            &plan,
+            generation,
+            limits,
+            &MigrationOwnership::acquire(&fsname, fid).unwrap()
+        ),
+        Err(lustre_api::migration::MigrationError::Deferred("source_mount_changed"))
+    ));
     assert_eq!(api.migration_source_layout(mount, &fid).unwrap(), stripe);
 
     let limits = MigrationLimits {

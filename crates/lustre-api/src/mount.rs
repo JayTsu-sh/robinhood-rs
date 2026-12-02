@@ -6,11 +6,43 @@ use std::{
     io,
     os::fd::AsRawFd,
     os::unix::fs::OpenOptionsExt,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 pub(crate) fn open_directory(path: &Path) -> io::Result<File> {
     OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY).open(path)
+}
+
+pub(crate) fn descriptor_path(file: &File) -> PathBuf {
+    PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+/// Open the special FID directory on the same mount as the pinned root.
+pub(crate) fn open_fid_directory(root: &File, mount: &Path) -> crate::Result<File> {
+    let fids = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
+        .open(descriptor_path(root).join(".lustre/fid"))?;
+    if mount_id(fids.as_raw_fd())? != mount_id(root.as_raw_fd())? {
+        return Err(crate::LustreApiError::NotALustreMount(mount.to_owned()));
+    }
+    // LU_OBF_FID in lustre_fid.h identifies the special open-by-FID directory.
+    const FID_DIRECTORY: crate::LuFid = crate::LuFid::new(0x200000002, 2, 0);
+    let mut fid = crate::LuFid::ZERO.into_raw();
+    let mut read_fid = |directory: &File| {
+        // SAFETY: directory is open and fid is writable for the call.
+        unsafe { crate::sys::llapi_fd2fid(directory.as_raw_fd(), &mut fid) }
+    };
+    let mut rc = read_fid(&fids);
+    if rc == -libc::EBADF {
+        // Older liblustreapi versions use an ioctl that needs a readable descriptor.
+        rc = read_fid(&open_directory(&descriptor_path(&fids))?);
+    }
+    crate::error::check_rc(rc, "llapi_fd2fid")?;
+    if crate::LuFid::from_raw(fid) != FID_DIRECTORY {
+        return Err(crate::LustreApiError::NotALustreMount(mount.to_owned()));
+    }
+    Ok(fids)
 }
 
 /// Use mountinfo for the pinned descriptor so aliases and bind mounts resolve

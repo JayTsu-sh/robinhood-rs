@@ -20,7 +20,7 @@ use std::{
         fd::AsRawFd,
         unix::{ffi::OsStrExt, fs::OpenOptionsExt},
     },
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 use core::mem::{MaybeUninit, size_of};
@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use crate::LustreApi;
 use crate::error::{HsmOp, Result, check_rc_hsm, hsm_error};
 use crate::fid::LuFid;
-use crate::mount::{mount_id, mount_source, open_directory};
+use crate::mount::{descriptor_path, mount_source, open_directory, open_fid_directory};
 use crate::sys;
 
 bitflags! {
@@ -311,24 +311,9 @@ impl LustreApi {
         let mount_source = self
             .hsm_mount_source(&root)?
             .ok_or_else(|| crate::LustreApiError::NotALustreMount(mount.to_owned()))?;
-        let anchored = PathBuf::from(format!("/proc/self/fd/{}", root.as_raw_fd()));
-        let filesystem_name = self.hsm_filesystem(&anchored)?;
-        let fids = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
-            .open(anchored.join(".lustre/fid"))?;
-        // LU_OBF_FID in lustre_fid.h identifies the filesystem's
-        // special open-by-FID directory, including through path aliases.
-        const FID_DIRECTORY: LuFid = LuFid::new(0x200000002, 2, 0);
-        let mut directory_fid = LuFid::ZERO.into_raw();
-        // SAFETY: fids is open and directory_fid is writable for the call.
-        let rc = unsafe { sys::llapi_fd2fid(fids.as_raw_fd(), &mut directory_fid) };
-        crate::error::check_rc(rc, "llapi_fd2fid")?;
-        if LuFid::from_raw(directory_fid) != FID_DIRECTORY || mount_id(fids.as_raw_fd())? != mount_id(root.as_raw_fd())?
-        {
-            return Err(crate::LustreApiError::NotALustreMount(mount.to_owned()));
-        }
-        let path = PathBuf::from(format!("/proc/self/fd/{}/{}", fids.as_raw_fd(), fid));
+        let filesystem_name = self.hsm_filesystem(&descriptor_path(&root))?;
+        let fids = open_fid_directory(&root, mount)?;
+        let path = descriptor_path(&fids).join(fid.to_string());
         let file = match std::fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.is_file() => Some((metadata, self.hsm_state_and_action(&path)?)),
             Ok(_) => {

@@ -64,7 +64,9 @@ function RunSummary({ run, results, controls }: { run: RunDetail; results?: Oper
             <code>{run.reason}</code>
           </details>
           : <Typography.Text>调度原因 <Typography.Text code>{run.reason}</Typography.Text></Typography.Text>)}
-        {run.state === 'previewed' && <Typography.Text>仅评估完成。本轮没有派发文件操作。</Typography.Text>}
+        {(run.activationMode === 'preview' || run.state === 'previewed') && (
+          <Typography.Text>{run.state === 'previewed' ? '仅评估完成。本轮没有派发文件操作。' : '仅评估模式不派发文件操作。'}</Typography.Text>
+        )}
         {results && <RunMetrics emphasized items={[
           { label: '已完成文件', value: formatCount(results.byState.completed ?? 0) },
           { label: '已完成逻辑量', value: <RunBytes value={results.completedLogicalBytes} /> },
