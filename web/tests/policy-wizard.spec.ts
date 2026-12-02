@@ -191,11 +191,11 @@ test('the policy form drawer keeps a sticky footer and preserves list filters wh
   const drawer = drawerTitle(page, '新建策略');
   await expect(drawer).toBeVisible();
   await expect(drawer.getByLabel('策略名称')).toBeVisible();
-  // 表单抽屉宽度收在 680-760：比详情抽屉（1000）窄，比常规表单宽。
+  // 表单抽屉宽度收在 920-960：步骤条竖排后加宽以容纳整行，仍略窄于详情抽屉（1000）。
   const drawerBox = await drawer.boundingBox();
   expect(drawerBox).not.toBeNull();
-  expect(drawerBox!.width).toBeGreaterThanOrEqual(680);
-  expect(drawerBox!.width).toBeLessThanOrEqual(760);
+  expect(drawerBox!.width).toBeGreaterThanOrEqual(920);
+  expect(drawerBox!.width).toBeLessThanOrEqual(961);
 
   // 长表单在抽屉内部滚动；footer 固定在抽屉下沿，不遮挡滚到底后的最后一行字段。
   const scroll = drawer.locator('.rbh-wizard-scroll');
