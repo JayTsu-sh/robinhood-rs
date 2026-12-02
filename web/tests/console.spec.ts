@@ -14,13 +14,10 @@ test('sidebar groups Lustre resources above data tiering without collapsing', as
   // 新外壳把两个分组渲染成 SubMenu 标题，旧的分组标题节点不再存在。
   await expect(nav.locator('.ant-menu-submenu-title')).toHaveText(['存储资源', '数据分层']);
   await expect(nav.locator('.ant-menu-item-group-title')).toHaveCount(0);
-  // 未展开的 SubMenu 不显示子项，展开后才出现「Lustre 集群」。
-  await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeHidden();
+  // 分组默认展开（受控 openKeys 初值），子项直接可见，仍可手动收起。
+  await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeVisible();
   await expect(nav.getByRole('link', { name: '分层策略' })).toBeVisible();
   await expect(nav.getByRole('link', { name: '执行记录' })).toBeVisible();
-  const submenu = (name: string) => nav.locator('.ant-menu-submenu-title').filter({ hasText: name });
-  await submenu('存储资源').click();
-  await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeVisible();
   await nav.getByRole('link', { name: 'Lustre 集群' }).click();
   await expect(pageTitle(page, 'Lustre 集群')).toBeVisible();
 
@@ -30,7 +27,6 @@ test('sidebar groups Lustre resources above data tiering without collapsing', as
   await page.locator('.ant-pro-global-header-collapsed-button').click();
   await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeVisible();
   await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toHaveAttribute('aria-current', 'page');
-  await submenu('数据分层').click();
   await nav.getByRole('link', { name: '分层策略' }).click();
   await expect(pageTitle(page, '分层策略')).toBeVisible();
   await expect(page.getByRole('link', { name: '预览迁移' })).toHaveCount(0);
@@ -91,7 +87,6 @@ test('the daemon serves the compiled console and its real read APIs', { tag: '@d
     await expect(row.getByRole('cell').nth(3)).toHaveText(spec.target.filesystem);
   }
   const nav = page.getByRole('navigation', { name: '控制台导航' });
-  await nav.locator('.ant-menu-submenu-title').filter({ hasText: '存储资源' }).click();
   await nav.getByRole('link', { name: 'Lustre 集群' }).click();
   await page.reload();
   await expect(pageTitle(page, 'Lustre 集群')).toBeVisible();
@@ -243,6 +238,32 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await page.getByRole('dialog').getByRole('button', { name: '停用' }).click();
   await expect(row.getByRole('button', { name: '启用' })).toBeVisible();
   await expect(page.locator('.ant-statistic-content').nth(1)).toHaveText('1');
+
+  // 顶部「已启用策略」「已停用策略」统计支持点击筛选（与 Lustre 集群一致），完成对象数保持只读。
+  const enabledMetric = page.getByRole('button', { name: '筛选已启用策略' });
+  const disabledMetric = page.getByRole('button', { name: '筛选已停用策略' });
+  await expect(page.getByRole('button', { name: /完成对象/ })).toHaveCount(0);
+  await expect(enabledMetric).toHaveAttribute('aria-pressed', 'false');
+  await expect(enabledMetric).toHaveAccessibleDescription('0');
+  await expect(disabledMetric).toHaveAccessibleDescription('1');
+  await enabledMetric.click();
+  await expect(enabledMetric).toHaveAttribute('aria-pressed', 'true');
+  await expect(enabledMetric).toContainText('已启用策略 · 已筛选');
+  await expect(enabledMetric).toHaveCSS('border-left-color', 'rgb(134, 156, 77)');
+  await expect(page).toHaveURL(/#\/policies\?enabled=enabled$/);
+  await expect(page.getByText('没有符合筛选条件的策略')).toBeVisible();
+  await enabledMetric.click();
+  await expect(enabledMetric).toHaveAttribute('aria-pressed', 'false');
+  await expect(page).toHaveURL(/#\/policies$/);
+  await expect(row).toBeVisible();
+  await disabledMetric.click();
+  await expect(disabledMetric).toHaveAttribute('aria-pressed', 'true');
+  await expect(disabledMetric).toContainText('已停用策略 · 已筛选');
+  await expect(page).toHaveURL(/#\/policies\?enabled=disabled$/);
+  await expect(row).toBeVisible();
+  await disabledMetric.click();
+  await expect(disabledMetric).toHaveAttribute('aria-pressed', 'false');
+  await expect(page).toHaveURL(/#\/policies$/);
 
   await expect(row).toContainText('正在处理文件');
   await expect(row.getByRole('link', { name: '#501' })).toHaveAttribute('href', '#/runs/501');
@@ -673,12 +694,12 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   await expect(metrics.locator('.lustre-metric')).toHaveCount(3);
   await expect(metrics.getByText('正常集群')).toHaveCount(1);
   await expect(metrics.getByText('异常集群')).toHaveCount(1);
-  // 8 槽位栅格：每项占 1/8、左对齐，项内保留竖线；数字统一主色，语义色只用于图标。
+  // 6 槽位栅格：每项占 1/6、左对齐，项内保留竖线；数字统一主色，语义色只用于图标。
   await expect(metrics).toHaveCSS('display', 'grid');
   await expect(metrics).toHaveCSS('margin-bottom', '16px');
   await expect(metrics).toHaveCSS('padding-bottom', '24px');
   const columns = await metrics.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' '));
-  expect(columns).toHaveLength(8);
+  expect(columns).toHaveLength(6);
   const metric = metrics.locator('.lustre-metric').first();
   await expect(metric).toHaveCSS('padding-left', '10px');
   await expect(metric).toHaveCSS('border-left-width', '1px');
@@ -868,7 +889,6 @@ test('policy overview statistics and run history coalesce repeated SSE notificat
       idExact: '42',
       revisionExact: '1',
       definition,
-      resourceBindings: [],
       latestRun: { id: String(latestRunId), revision: '1', state: 'previewed', startedAt: '2026-12-01T08:00:00Z' },
     },
   }));
@@ -970,7 +990,6 @@ test('policy execution history disables pagination during delayed page loads and
       idExact: '42',
       revisionExact: '1',
       definition,
-      resourceBindings: [],
       latestRun: { id: '301', revision: '1', state: 'previewed', startedAt: '2026-12-01T08:00:00Z' },
     },
   }));
@@ -1034,5 +1053,21 @@ test('policy execution history disables pagination during delayed page loads and
     await expect(page.getByText('第 3 页')).toBeVisible();
   } finally {
     releasePage2?.();
+  }
+});
+
+
+test('menu groups expand on direct loads and reloads while preserving manual collapse during navigation', async ({ page }) => {
+  for (const route of ['/resources', '/policies', '/runs']) {
+    await page.goto('about:blank');
+    await page.goto(`/console/#${route}`);
+    const nav = page.getByRole('navigation', { name: '控制台导航' });
+    for (const name of ['Lustre 集群', '分层策略', '执行记录']) await expect(nav.getByRole('link', { name, exact: true })).toBeVisible();
+    await page.reload();
+    for (const name of ['Lustre 集群', '分层策略', '执行记录']) await expect(nav.getByRole('link', { name, exact: true })).toBeVisible();
+    await nav.locator('.ant-menu-submenu-title').filter({ hasText: '存储资源' }).click();
+    await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeHidden();
+    await nav.getByRole('link', { name: route === '/runs' ? '分层策略' : '执行记录', exact: true }).click();
+    await expect(nav.getByRole('link', { name: 'Lustre 集群' })).toBeHidden();
   }
 });

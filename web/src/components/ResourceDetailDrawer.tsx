@@ -99,7 +99,7 @@ function Overview({ resource, now, mountError }: { resource: FilesystemResource;
           {observedAt !== null && <Typography.Text type="secondary">最近观测 {formatObservationTime(observedAt)}</Typography.Text>}
         </Space>
       </Card>
-      <Card className="rbh-card resource-overview-wide" title={<SectionHeading>容量摘要</SectionHeading>}>
+      <Card className="rbh-card" title={<SectionHeading>容量摘要</SectionHeading>}>
         {mountAbnormal(resource) ? <CapacityBar sample={null} /> : <>
           <div className="resource-capacity-status">
             <CapacityStatus capacity={capacity} now={now} hideFresh />
@@ -114,7 +114,7 @@ function Overview({ resource, now, mountError }: { resource: FilesystemResource;
             } : null} />
         </>}
       </Card>
-      <Card className="rbh-card resource-overview-wide" title={<SectionHeading>关联分层策略</SectionHeading>}>
+      <Card className="rbh-card" title={<SectionHeading>关联分层策略</SectionHeading>}>
         <RelatedPolicies filesystem={resource.id} />
       </Card>
     </div>

@@ -87,3 +87,4 @@ jobs:
             'MYSQL_PWD="$MARIADB_PASSWORD" exec mariadb --user="$MARIADB_USER" "$MARIADB_DATABASE"' \
             < crates/rbh-entry-store/schema.sql
           cargo test --locked -p rbh-api --lib console_tests:: -- --ignored
+          cargo test --locked -p rbh-api --lib mount_diagnostic_tests:: -- --ignored

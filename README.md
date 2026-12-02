@@ -443,25 +443,22 @@ separate governance resources or per-run approval.
 
 Manage reusable `Selector` resources at `/api/selectors` (submit a resource
 document with `POST` on the collection and use `GET`, `PUT`, or `DELETE` at
-`/api/selectors/{name}`). The read-only action contracts registered by the
-server are available at `GET /api/action-contracts` and
-`GET /api/action-contracts/{name}`.
+`/api/selectors/{name}`).
 
 Use `selectorRef` inside a supported condition to reference a saved `Selector`.
-Each policy revision pins its resolved `ActionContract` and `Selector`
-revisions, including transitive selectors. Submit a new policy revision to
-adopt changes to named selectors. Preview responses return the bindings in
-`resourceBindings`. Read pinned selector definitions at
-`GET /api/selectors/{name}/revisions/{revision}` or find the original policy
-binding at `GET /api/policies/{id}/revisions/{revision}`. References from
-enabled policies and from other selectors block selector deletion.
+Each policy revision pins its resolved `Selector` revisions, including
+transitive selectors, and exposes them in `selectorBindings` on policy revision
+responses when non-empty. Submit a new policy revision to adopt changes to named
+selectors. Read pinned selector definitions at
+`GET /api/selectors/{name}/revisions/{revision}` or inspect pinned references at
+`GET /api/policies/{id}/revisions/{revision}`. References from enabled policies
+and from other selectors block selector deletion.
 
 ### Lustre pool migration
 
 Register the Lustre mount with HSM, stripe and OST capabilities. A pool
 migration policy selects one pool pair on that filesystem. It supports periodic,
 manual, and source-pool capacity triggers.
-The action contract is available at `GET /api/action-contracts/lustre.pool_migrate`.
 When using the packaged systemd unit, allow writes to the executor mount.
 [Configure the service drop-in](packaging/README.md#enable-pool-migration-under-systemd).
 For example, use these fields in a policy:

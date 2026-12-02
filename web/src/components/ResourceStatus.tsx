@@ -8,9 +8,11 @@ const mountLabels = {
   abnormal: ['error', '挂载异常'],
 } as const;
 
+/* 采集状态属于信息型 tag（评审决定）：已采集不再占用 success 语义绿，
+ * 统一中性灰；异常 / 部分采集仍保留语义色。仅详情抽屉使用。 */
 const collectionLabels = {
   pending: ['default', '等待采集'],
-  collected: ['success', '已采集'],
+  collected: ['default', '已采集'],
   partial: ['warning', '部分采集'],
   unavailable: ['default', '不可采集'],
   error: ['error', '采集失败'],

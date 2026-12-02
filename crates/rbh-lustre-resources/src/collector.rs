@@ -111,15 +111,36 @@ impl ResourceCollection {
 }
 
 impl FilesystemProbe {
-    pub(crate) async fn observe(&self, config: Arc<FileSystemConfig>) -> ResourceCollection {
-        let probe_config = config.clone();
-        let mut mount_identity = None;
-        let mut observed_targets = None;
-        let (mut inventory, mounted) = match run_probe(self.mount_slot.clone(), "rbh-lustre-mount", move || {
-            PoolMount::open(&probe_config.mount_path)
+    pub(crate) async fn open_mount(
+        &self, config: Arc<FileSystemConfig>, concurrency: Option<Arc<Semaphore>>, wait: Duration,
+    ) -> Result<Result<PoolMount, LustreApiError>, ProbeFailure> {
+        self.run_mount_probe(concurrency, wait, move || PoolMount::open(&config.mount_path))
+            .await
+    }
+
+    async fn run_mount_probe<T: Send + 'static>(
+        &self, concurrency: Option<Arc<Semaphore>>, wait: Duration, probe: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, ProbeFailure> {
+        tokio::time::timeout(wait, async {
+            let slot = self.mount_slot.clone().lock_owned().await;
+            let permit = match concurrency {
+                Some(concurrency) => Some(concurrency.try_acquire_owned().map_err(|_| ProbeFailure::Failed)?),
+                None => None,
+            };
+            blocking_probe("rbh-lustre-mount", move || {
+                let (_slot, _permit) = (slot, permit);
+                probe()
+            })
+            .await
         })
         .await
-        {
+        .map_err(|_| ProbeFailure::TimedOut)?
+    }
+
+    pub(crate) async fn observe(&self, config: Arc<FileSystemConfig>) -> ResourceCollection {
+        let mut mount_identity = None;
+        let mut observed_targets = None;
+        let (mut inventory, mounted) = match self.open_mount(config.clone(), None, PROBE_LIMIT).await {
             Ok(Ok(mount)) => {
                 let mount = Arc::new(mount);
                 let inventory_mount = mount.clone();
@@ -464,6 +485,55 @@ fn lustre_error_message(error: &LustreApiError) -> String {
 mod tests {
     use super::*;
     use lustre_api::mdt::InodeUsage;
+
+    #[tokio::test]
+    async fn a_stuck_mount_keeps_its_slot_without_consuming_another_filesystems_slot() {
+        let blocked = Arc::new(FilesystemProbe::default());
+        let healthy = FilesystemProbe::default();
+        let permits = Arc::new(Semaphore::new(2));
+        let (started, ready) = oneshot::channel();
+        let (release, waiting) = std::sync::mpsc::channel();
+        let blocked_task = tokio::spawn({
+            let blocked = blocked.clone();
+            let permits = permits.clone();
+            async move {
+                blocked
+                    .run_mount_probe(Some(permits), PROBE_LIMIT, move || {
+                        let _ = started.send(());
+                        let _ = waiting.recv();
+                    })
+                    .await
+            }
+        });
+        ready.await.unwrap();
+        blocked_task.abort();
+        assert!(blocked_task.await.is_err());
+        assert_eq!(permits.available_permits(), 1);
+        let same_mount = tokio::time::timeout(
+            Duration::from_millis(30),
+            blocked.run_mount_probe(Some(permits.clone()), PROBE_LIMIT, || ()),
+        )
+        .await;
+        assert!(same_mount.is_err());
+        assert_eq!(permits.available_permits(), 1);
+        assert!(matches!(
+            healthy.run_mount_probe(Some(permits.clone()), PROBE_LIMIT, || 42).await,
+            Ok(42)
+        ));
+        let last_permit = permits.acquire().await.unwrap();
+        let saturated = tokio::time::timeout(
+            Duration::from_millis(100),
+            healthy.run_mount_probe(Some(permits.clone()), PROBE_LIMIT, || 43),
+        )
+        .await;
+        assert!(matches!(saturated, Ok(Err(ProbeFailure::Failed))));
+        assert!(matches!(
+            healthy.run_mount_probe(None, PROBE_LIMIT, || 43).await,
+            Ok(43)
+        ));
+        drop(last_permit);
+        release.send(()).unwrap();
+    }
 
     #[test]
     fn incomplete_mdt_query_keeps_targets_from_the_same_mount() {

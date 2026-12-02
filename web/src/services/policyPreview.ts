@@ -10,7 +10,6 @@ export interface PolicyPreview {
   candidateCount: number;
   estimatedBytes: number;
   estimatedBytesExact?: string;
-  resourceBindings: { kind: string; name: string; revision: number }[];
   directoryScope?: DirectoryScopeSummary;
   sampleFiles?: { fid: string; paths: string[]; rule: string | null; outcome: string }[];
 }

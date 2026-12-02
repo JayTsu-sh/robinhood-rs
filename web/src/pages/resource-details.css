@@ -28,21 +28,13 @@
   overflow-wrap: anywhere;
 }
 
-/* 概览：健康状态与信息采集并排，容量与关联策略整行铺开 */
+/* 概览：四个分组竖向单列依次堆叠（评审决定）：
+ * 健康状态 → 信息采集 → 容量摘要 → 关联分层策略，DOM 顺序即展示顺序；
+ * 间距沿用上方 .resource-detail-body 的 16px。 */
 .resource-overview {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
-}
-
-.resource-overview-wide {
-  grid-column: 1 / -1;
-}
-
-@media (max-width: 991px) {
-  .resource-overview {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 /* 容量摘要：与列表 / OST / MDT 共用容量条，不再并排四格指标。 */
@@ -169,4 +161,45 @@
   color: var(--rbh-text-color);
   font-size: 18px;
   font-weight: 600;
+}
+
+/* 详情抽屉语义 tag：与列表 resources.css 的表格 tag 同一套视觉
+ * （浅色语义底 + 深色语义字 + 左侧圆点）。主题的军绿 colorSuccess 只决定
+ * antd 默认底色，这里按列表口径整体接管，抽屉内不再出现橄榄底 tag。
+ * 间距保持 antd 默认，不照搬列表针对表格行的 margin。 */
+.resource-detail-body .ant-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-color: transparent;
+  border-radius: 5px;
+  background: #edf1f6;
+  color: #506176;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.resource-detail-body .ant-tag-success {
+  background: #e5f5ed;
+  color: #16764f;
+}
+
+.resource-detail-body .ant-tag-warning {
+  background: #fff3d9;
+  color: #87580b;
+}
+
+.resource-detail-body .ant-tag-error {
+  background: #fdebea;
+  color: #a33833;
+}
+
+.resource-detail-body .ant-tag::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  content: '';
 }

@@ -3,7 +3,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     io,
-    net::IpAddr,
+    net::{IpAddr, SocketAddr},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Stdio,
@@ -19,7 +19,6 @@ use axum::{
     routing::{get, post},
 };
 use futures_util::{StreamExt, stream};
-use lustre_api::{LustreApiError, pools::PoolMount};
 use rbh_entry_store::{
     BackendCapabilities, BackendKind, FileSystemConfig, FileSystemId, error::StoreError, store::EntryStore,
 };
@@ -29,7 +28,7 @@ use sqlx::types::Json as Stored;
 use tokio::{
     io::AsyncReadExt,
     process::Command,
-    sync::{Mutex, MutexGuard, oneshot},
+    sync::{Mutex, MutexGuard, Semaphore},
     time::Instant,
 };
 
@@ -42,7 +41,9 @@ use crate::{
 const MOUNT_WAIT: Duration = Duration::from_secs(30);
 const NID_DIAGNOSTIC_WAIT: Duration = Duration::from_secs(5);
 const NID_PROBE_CONCURRENCY: usize = 4;
-const DEPLOYMENT_MOUNT_LOOKUP_WAIT: Duration = Duration::from_secs(5);
+const REGISTRATION_MOUNT_LOOKUP_CONCURRENCY: usize = 8;
+const INVENTORY_MOUNT_LOOKUP_WAIT: Duration = Duration::from_millis(500);
+const REGISTRATION_MOUNT_LOOKUP_WAIT: Duration = Duration::from_secs(5);
 const MAX_COMMAND_DIAGNOSTIC_BYTES: usize = 4096;
 
 /// Marks requests received through the dedicated console gateway socket.
@@ -57,7 +58,7 @@ pub struct ResourceAdministration {
     managed_root: Option<PathBuf>,
     deployment_ids: Arc<BTreeSet<FileSystemId>>,
     changes: Arc<Mutex<()>>,
-    deployment_mount_lookup: Arc<Mutex<()>>,
+    registration_mount_lookups: Arc<Semaphore>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -272,7 +273,7 @@ impl ResourceAdministration {
             managed_root,
             deployment_ids,
             changes: Arc::default(),
-            deployment_mount_lookup: Arc::default(),
+            registration_mount_lookups: Arc::new(Semaphore::new(REGISTRATION_MOUNT_LOOKUP_CONCURRENCY)),
         })
     }
 
@@ -433,8 +434,9 @@ impl ResourceAdministration {
             .with_state(self)
     }
 
-    /// Apply exact mount information where the daemon knows the expected source.
-    pub(crate) fn apply_live_mounts(&self, views: &mut [ResourceView]) {
+    /// Verify that each configured path still belongs to the reported mount.
+    #[tracing::instrument(skip_all)]
+    pub(crate) async fn apply_live_mounts(&self, views: &mut [ResourceView]) {
         if views.is_empty() {
             return;
         }
@@ -448,33 +450,43 @@ impl ResourceAdministration {
                 return;
             }
         };
-        for view in views {
-            let current = mounts.get(Path::new(view.mount_path()));
-            if let Some(expected) = self.app.policy_store.console_mount_source(view.id()) {
-                match current {
-                    Some(mount) if mount.source.as_deref() == Some(expected.as_str()) => {
-                        view.confirm_live_mount(&expected, mount.read_only, mount.id);
+        self.apply_mount_instances(views, &mounts).await;
+    }
+
+    async fn apply_mount_instances(&self, views: &mut [ResourceView], mounts: &BTreeMap<PathBuf, MountEntry>) {
+        // Mountinfo can list a child hidden by an overmount of its parent.
+        // Verify the configured path with a bounded directory open before
+        // reusing any observation, even when mountinfo has an exact pathname.
+        let live = futures_util::future::join_all(views.iter().map(|view| {
+            self.observations
+                .current_mount(view.id(), None, INVENTORY_MOUNT_LOOKUP_WAIT)
+        }))
+        .await;
+        for (view, result) in views.iter_mut().zip(live) {
+            let expected = self.app.policy_store.console_mount_source(view.id());
+            let exact = mounts.get(Path::new(view.mount_path()));
+            if let Some(expected) = expected {
+                match (exact, result) {
+                    (Some(entry), Ok(Some(mount)))
+                        if !entry.stacked
+                            && entry.source.as_deref() == Some(expected.as_str())
+                            && mount.mount_info_id() == Some(entry.id)
+                            && mount.source() == expected =>
+                    {
+                        view.confirm_live_mount(&expected, mount.read_only(), entry.id);
                     }
-                    Some(_) => view.mark_mount_abnormal("mount_source_mismatch"),
-                    None => view.mark_mount_abnormal("not_a_lustre_mount"),
+                    (_, Err(reason)) => view.mark_mount_abnormal(&reason),
+                    (Some(_), _) | (None, Ok(Some(_))) => view.mark_mount_abnormal("mount_source_mismatch"),
+                    (None, Ok(None)) => view.mark_mount_abnormal("not_a_lustre_mount"),
                 }
             } else {
-                // The last probe found the actual mount ID even for a subdirectory
-                // or a path reached through a symlink.
-                let observed = view.observed_mount();
-                let mount = current.or_else(|| {
-                    let (source, mount_id) = observed?;
-                    mounts.values().find(|mount| {
-                        mount.lustre_source.as_deref() == Some(source) && mount_id.is_none_or(|id| mount.id == id)
-                    })
-                });
-                match mount {
-                    Some(mount) => match mount.lustre_source.as_deref() {
-                        Some(source) => view.confirm_live_mount(source, mount.read_only, mount.id),
-                        None => view.mark_mount_abnormal("not_a_lustre_mount"),
+                match result {
+                    Ok(Some(mount)) => match mount.mount_info_id() {
+                        Some(id) => view.confirm_live_mount(mount.source(), mount.read_only(), id),
+                        None => view.mark_mount_abnormal("mount_info_unavailable"),
                     },
-                    None if observed.is_some() => view.mark_mount_abnormal("not_a_lustre_mount"),
-                    None => {}
+                    Ok(None) => view.mark_mount_abnormal("not_a_lustre_mount"),
+                    Err(reason) => view.mark_mount_abnormal(&reason),
                 }
             }
         }
@@ -671,7 +683,7 @@ impl ResourceAdministration {
         });
         if let Err(failure) = attempt {
             discard_new_mount(&path, matching_mount, created_directory).await;
-            return Err(diagnose_mount_failure(requested_source, failure).await);
+            return Err(diagnose_mount_failure(&prepared_source, failure).await);
         }
 
         if let Some((mount_id, source)) = matching_mount {
@@ -1179,9 +1191,18 @@ async fn register(
     if gateway.is_some() && matches!(request.mount, NewMount::Existing { .. }) {
         return Err(bad("外部挂载由部署管理"));
     }
-    let change_guard = admin.changes.clone().lock_owned().await;
     let initial_id = FileSystemId::new("pending").expect("valid placeholder filesystem id");
     let (mut resource, cluster_name, mount_now) = registration(&admin, initial_id, request)?;
+    // Deployment membership is restored at startup. Verify it before taking
+    // the write lock so an unhealthy cluster cannot delay other registrations.
+    let deployment_check = if let Some(filesystem) = lustre_filesystem_name(&resource.source) {
+        admin
+            .deployment_cluster_contains_filesystem(&cluster_name, filesystem)
+            .await
+    } else {
+        Ok(false)
+    };
+    let change_guard = admin.changes.clone().lock_owned().await;
     let records = admin.records().await.map_err(database_error)?;
     let catalog = admin
         .app
@@ -1200,20 +1221,7 @@ async fn register(
                     .get(&(r.id.to_string(), false))
                     .is_some_and(|cluster| cluster.name == cluster_name)
         });
-        let deployment_paths = catalog
-            .iter()
-            .filter(|r| {
-                clusters
-                    .get(&(r.id.to_string(), true))
-                    .is_some_and(|cluster| cluster.name == cluster_name)
-            })
-            .map(|r| r.mount_path.clone())
-            .collect();
-        if already_registered
-            || admin
-                .deployment_cluster_contains_filesystem(deployment_paths, filesystem)
-                .await?
-        {
+        if already_registered || deployment_check? {
             return Err(bad(&format!("该集群下的 Lustre 文件系统 {filesystem} 已登记")));
         }
     }
@@ -1280,49 +1288,42 @@ async fn register(
 
 impl ResourceAdministration {
     async fn deployment_cluster_contains_filesystem(
-        &self, paths: Vec<PathBuf>, filesystem: &str,
+        &self, cluster_name: &str, filesystem: &str,
     ) -> Result<bool, ApiError> {
-        if paths.is_empty() {
-            return Ok(false);
-        }
-        let unavailable = || ApiError::ServiceUnavailable("无法确认集群内已部署的 Lustre 文件系统，请稍后重试".into());
-        let slot = self
-            .deployment_mount_lookup
-            .clone()
-            .try_lock_owned()
-            .map_err(|_| unavailable())?;
-        let filesystem = filesystem.to_owned();
-        let (send, receive) = oneshot::channel();
-        // Hold the slot until the kernel lookup ends. A stuck Lustre path must
-        // not accumulate Tokio blocking workers or prevent daemon shutdown.
-        std::thread::Builder::new()
-            .name("rbh-lustre-deployment-lookup".into())
-            .spawn(move || {
-                let _slot = slot;
-                let result = paths.iter().try_fold(false, |found, path| {
-                    if found {
-                        return Ok(true);
-                    }
-                    // PoolMount opens the actual path and reads the kernel mount
-                    // ID, including for subdirectories, symlinks and binds.
-                    match PoolMount::open(path) {
-                        Ok(mount) => Ok(lustre_filesystem_name(mount.source()) == Some(filesystem.as_str())),
-                        Err(LustreApiError::NotALustreMount(_)) => Ok(false),
-                        Err(error) => Err(error),
-                    }
-                });
-                let _ = send.send(result);
-            })
-            .map_err(|error| {
-                tracing::warn!(%error, "could not start deployment Lustre lookup");
-                unavailable()
-            })?;
-        match tokio::time::timeout(DEPLOYMENT_MOUNT_LOOKUP_WAIT, receive).await {
-            Ok(Ok(Ok(duplicate))) => Ok(duplicate),
-            error => {
-                tracing::warn!(?error, "could not look up the deployment Lustre mount");
-                Err(unavailable())
+        let memberships = self.cluster_memberships().await.map_err(database_error)?;
+        let members = self.deployment_ids.iter().filter(|id| {
+            memberships
+                .get(&(id.to_string(), true))
+                .is_some_and(|cluster| cluster.name == cluster_name)
+        });
+        let result = tokio::time::timeout(REGISTRATION_MOUNT_LOOKUP_WAIT, async {
+            // One cluster can only hold one worker at a time. A timed-out
+            // worker keeps its filesystem slot, so retries cannot skip it.
+            for id in members {
+                let mount = self
+                    .observations
+                    .current_mount(
+                        id,
+                        Some(self.registration_mount_lookups.clone()),
+                        REGISTRATION_MOUNT_LOOKUP_WAIT,
+                    )
+                    .await
+                    .ok()
+                    .flatten()
+                    .ok_or(())?;
+                let name = lustre_filesystem_name(mount.source()).ok_or(())?;
+                if name == filesystem {
+                    return Ok(true);
+                }
             }
+            Ok::<_, ()>(false)
+        })
+        .await;
+        match result {
+            Ok(Ok(duplicate)) => Ok(duplicate),
+            _ => Err(ApiError::ServiceUnavailable(
+                "无法确认集群内已部署的 Lustre 文件系统，请待挂载恢复后重试".into(),
+            )),
         }
     }
 
@@ -1623,7 +1624,6 @@ struct MountEntry {
     id: u64,
     stacked: bool,
     source: Option<String>,
-    read_only: bool,
     lustre_source: Option<String>,
 }
 
@@ -1633,7 +1633,6 @@ fn read_mount_instances() -> Result<BTreeMap<PathBuf, MountEntry>, ApiError> {
 }
 
 fn parse_mount_instances(input: &str) -> BTreeMap<PathBuf, MountEntry> {
-    let read_only = |flags: &str| flags.split(',').any(|option| option == "ro");
     input
         .lines()
         .filter_map(|line| {
@@ -1642,12 +1641,9 @@ fn parse_mount_instances(input: &str) -> BTreeMap<PathBuf, MountEntry> {
             let id = fields.next()?.parse().ok()?;
             let root = fields.nth(2)?;
             let path = decode_mount_field(fields.next()?)?;
-            let mount_flags = fields.next()?;
             let mut parts = right.split_ascii_whitespace();
             let is_lustre = parts.next()? == "lustre";
             let source = parts.next()?;
-            let superblock_flags = parts.next()?;
-            let read_only = read_only(mount_flags) || read_only(superblock_flags);
             // A subtree bind can share the same source; register full roots only.
             let lustre_source = is_lustre.then(|| decode_mount_field(source)).flatten();
             let source = if root == "/" { lustre_source.clone() } else { None };
@@ -1657,7 +1653,6 @@ fn parse_mount_instances(input: &str) -> BTreeMap<PathBuf, MountEntry> {
                     id,
                     stacked: false,
                     source,
-                    read_only,
                     lustre_source,
                 },
             ))
@@ -1734,10 +1729,16 @@ async fn prepare_mount_source(source: &str) -> Result<String, ApiError> {
 
 async fn resolve_mount_nid(nid: &str) -> io::Result<String> {
     let (address, network) = nid.rsplit_once('@').expect("parsed NID");
-    if parse_nid_ip(address).is_some() || parse_numeric_nid(address).is_some() {
+    if let Some(ip) = parse_nid_ip(address) {
+        return Ok(format!("{ip}@{network}"));
+    }
+    if parse_numeric_nid(address).is_some() {
         return Ok(nid.to_owned());
     }
-    let mut addresses = tokio::net::lookup_host((address, 0)).await?;
+    mount_nid_from_addresses(network, tokio::net::lookup_host((address, 0)).await?)
+}
+
+fn mount_nid_from_addresses(network: &str, mut addresses: impl Iterator<Item = SocketAddr>) -> io::Result<String> {
     let first = addresses
         .next()
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "NID hostname has no IP address"))?;
@@ -1746,10 +1747,7 @@ async fn resolve_mount_nid(nid: &str) -> io::Result<String> {
     } else {
         addresses.find(|address| address.is_ipv4()).unwrap_or(first).ip()
     };
-    Ok(match ip {
-        IpAddr::V4(ip) => format!("{ip}@{network}"),
-        IpAddr::V6(ip) => format!("[{ip}]@{network}"),
-    })
+    Ok(format!("{ip}@{network}"))
 }
 
 fn verified_mount_source(expected: &str, actual: &str) -> bool {
@@ -1924,9 +1922,25 @@ async fn run_mount_diagnostic_command(
 }
 
 async fn ping_nid(nid: String, wait: Duration) -> Result<(), MountCommandFailure> {
+    let deadline = Instant::now() + wait;
+    let source = match tokio::time::timeout_at(deadline, resolve_mount_nid(&nid)).await {
+        Ok(Ok(source)) => source,
+        Ok(Err(error)) => {
+            tracing::warn!(%nid, %error, "could not resolve a Lustre probe NID");
+            return Err(MountCommandFailure::Io(error));
+        }
+        Err(_) => return Err(MountCommandFailure::Timeout),
+    };
     let mut command = Command::new("/usr/sbin/lctl");
-    command.arg("ping").arg(&nid);
-    match run_mount_diagnostic_command(command, "ping", &nid, wait).await {
+    command.arg("ping").arg(&source);
+    match run_mount_diagnostic_command(
+        command,
+        "ping",
+        &source,
+        deadline.saturating_duration_since(Instant::now()),
+    )
+    .await
+    {
         Err(MountCommandFailure::Exit(code)) if code == nix::errno::Errno::ETIMEDOUT as i32 => {
             Err(MountCommandFailure::Timeout)
         }
@@ -2090,18 +2104,6 @@ mod mount_diagnostic_tests {
     use super::*;
 
     #[test]
-    fn mountinfo_detects_mount_and_superblock_read_only_flags() {
-        let mounts = parse_mount_instances(concat!(
-            "10 1 0:1 / /mnt/a rw - lustre mgs@tcp:/test ro,flock\n",
-            "11 1 0:1 / /mnt/b ro - lustre mgs@tcp:/test rw,flock\n",
-            "12 1 0:1 / /mnt/c rw - lustre mgs@tcp:/test rw,flock",
-        ));
-        assert!(mounts[Path::new("/mnt/a")].read_only);
-        assert!(mounts[Path::new("/mnt/b")].read_only);
-        assert!(!mounts[Path::new("/mnt/c")].read_only);
-    }
-
-    #[test]
     fn identifies_mount_targets_with_multiple_instances() {
         let mounts = parse_mount_instances(concat!(
             "10 1 0:1 / /mnt/a rw - lustre mgs@tcp:/test rw,flock\n",
@@ -2116,7 +2118,7 @@ mod mount_diagnostic_tests {
     async fn prepares_hostnames_before_mount_and_verifies_the_numeric_source() {
         let source = "localhost@tcp0,192.0.2.2@tcp:[2001:0db8::1]@tcp:/testfs";
         let prepared = prepare_mount_source(source).await.unwrap();
-        assert_eq!(prepared, "127.0.0.1@tcp0,192.0.2.2@tcp:[2001:0db8::1]@tcp:/testfs");
+        assert_eq!(prepared, "127.0.0.1@tcp0,192.0.2.2@tcp:2001:db8::1@tcp:/testfs");
         assert!(verified_mount_source(
             &prepared,
             "127.0.0.1@tcp,192.0.2.2@tcp:2001:db8::1@tcp:/testfs"
@@ -2129,6 +2131,116 @@ mod mount_diagnostic_tests {
             &prepared,
             "127.0.0.1@tcp,192.0.2.2@tcp:2001:db8::1@tcp:/otherfs"
         ));
+    }
+
+    #[test]
+    fn aaaa_only_resolution_produces_a_bare_ipv6_mount_nid() {
+        let addresses = ["[2001:db8::8]:0".parse().unwrap()];
+        assert_eq!(
+            mount_nid_from_addresses("tcp", addresses.into_iter()).unwrap(),
+            "2001:db8::8@tcp"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires isolated MariaDB"]
+    async fn unavailable_deployment_mount_blocks_same_cluster_add_and_hides_old_capacity() {
+        use axum_test::TestServer;
+        use serde_json::{Value, json};
+
+        let entries = EntryStore::connect(&std::env::var("RBH_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("deployment-link");
+        let id = FileSystemId::new("changed-deployment-link").unwrap();
+        let config = FileSystemConfig {
+            id: id.clone(),
+            backend: BackendKind::Lustre,
+            mount_path: path.clone(),
+            capabilities: BackendCapabilities::default(),
+        };
+        let observer = uuid::Uuid::new_v4().simple().to_string();
+        let observations = ResourceObservations::new(entries.pool().clone(), observer.clone(), vec![config.clone()]);
+        let mut app = crate::handlers::scoped_api_tests::state_without_database_connection();
+        app.entry_store = entries.clone();
+        let admin = ResourceAdministration::new(
+            app,
+            observations.clone(),
+            observer.clone(),
+            Some(root.path().canonicalize().unwrap()),
+        )
+        .unwrap();
+        entries.register_filesystem(&config).await.unwrap();
+        admin
+            .configure_deployment_clusters(&[(id.clone(), "test-cluster".to_owned())].into())
+            .await
+            .unwrap();
+
+        let server = TestServer::new(
+            admin
+                .clone()
+                .routes(PolicyWriters::trusted_gateway())
+                .layer(Extension(ConsoleGateway)),
+        )
+        .unwrap();
+        let add = server
+            .post("/api/filesystems/management")
+            .json(&json!({
+                "clusterName": "test-cluster",
+                "mount": { "type": "managed", "filesystem": "testfs", "mgsNids": "192.0.2.2@tcp" },
+            }))
+            .await;
+        add.assert_status(StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            add.json::<Value>()["error"],
+            "无法确认集群内已部署的 Lustre 文件系统，请待挂载恢复后重试"
+        );
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+
+        // The new symlink points at a local directory, while the previous
+        // Lustre mount is still visible in the fixture mount table.
+        std::os::unix::fs::symlink(root.path(), &path).unwrap();
+        let mut resource = serde_json::to_value(observations.get(&id).await.unwrap().unwrap()).unwrap();
+        resource["mountStatus"] = json!("mounted");
+        resource["collectionStatus"] = json!("collected");
+        resource["mount"] = json!({"source": "192.0.2.1@tcp:/testfs", "mountInfoId": 601, "readOnly": false});
+        resource["capacity"] = json!({
+            "status": "collected", "attemptedAt": 123, "sample": {
+                "observedAt": 123, "totalBytes": 100, "usedBytes": 40, "availableBytes": 60, "usedRatio": 0.4
+            }
+        });
+        sqlx::query("INSERT INTO filesystem_resource_snapshots (observer_id, filesystem_id, observed_at, observation) VALUES (?, ?, 123, ?)")
+            .bind(observer.as_bytes())
+            .bind(id.as_str())
+            .bind(Stored(json!({
+                "config": config,
+                "resource": resource,
+                "boot_id": null,
+                "history": {"mount_id": null, "filesystem": null, "pools": {}}
+            })))
+            .execute(entries.pool()).await.unwrap();
+        let view = observations.get(&id).await.unwrap().unwrap();
+        assert_eq!(
+            serde_json::to_value(&view).unwrap()["capacity"]["sample"]["totalBytes"],
+            100
+        );
+        // Depending on the hidden mount, mountinfo can contain even an
+        // exact path that is not visible through the current parent mount.
+        for previous_path in [Path::new("/mnt/previous-lustre"), path.as_path()] {
+            let mut view = observations.get(&id).await.unwrap().unwrap();
+            let mounts = parse_mount_instances(&format!(
+                "601 1 0:1 / {} rw - lustre 192.0.2.1@tcp:/testfs rw",
+                previous_path.display()
+            ));
+            admin
+                .apply_mount_instances(std::slice::from_mut(&mut view), &mounts)
+                .await;
+            let view = serde_json::to_value(view).unwrap();
+            assert_eq!(view["mountStatus"], "abnormal");
+            assert_eq!(view["reason"], "not_a_lustre_mount");
+            assert!(view["capacity"]["sample"].is_null());
+        }
     }
 
     #[test]

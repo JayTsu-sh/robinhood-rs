@@ -31,11 +31,11 @@ After the daemon starts:
 The Grafana dashboard is provisioned automatically from
 `grafana/dashboards/robinhood-rs.json` (a copy of the packaged JSON).
 
-Run a catalog and action-contract smoke check.
+Run a catalog and policy-resource smoke check.
 
 ```bash
 docker compose exec rbh-daemon rbh --filesystem lustre status
-curl -fsS http://localhost:8080/api/action-contracts/lustre.pool_migrate
+curl -fsS http://localhost:8080/api/selectors
 ```
 
 The image includes the Lustre user-space libraries and client tools. The stack has an empty

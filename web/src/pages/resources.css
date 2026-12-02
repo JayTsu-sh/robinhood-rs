@@ -20,16 +20,16 @@
   flex: 1 1 auto;
 }
 
-/* ---------------- 4 个指标项：LISA 内联统计条（按钮语义，颜色走设计令牌） ---------------- */
+/* ---------------- 3 个指标项：LISA 内联统计条（按钮语义，颜色走设计令牌） ---------------- */
 /*
  * 视觉对齐 LISA 任务列表页头统计：无卡片/边框/圆角，数字 20px 在上、
  * 标签 14px 在下，每项左侧 1px 竖线，整块底部一条分隔线。
- * 布局与 .rbh-stat-inline 一致：一行 8 个等分槽位，1200 以下 4 列、768 以下 2 列。
+ * 布局与 .rbh-stat-inline 一致：一行 6 个等分槽位，1200 以下 3 列、768 以下 2 列。
  * 这仍是可点击的筛选按钮，故保留 hover/active/focus-visible 反馈与各自的语义色。
  */
 .lustre-metrics {
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   align-items: flex-start;
   /* 与 .rbh-page-content 的 gap 叠加后保留 16px 段后间距（LISA 列表口径）。 */
   margin: 0 0 16px;
@@ -39,7 +39,7 @@
 
 @media (max-width: 1199.98px) {
   .lustre-metrics {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -61,6 +61,7 @@
   text-align: start;
   font: inherit;
   cursor: pointer;
+  /* 数字默认主色；语义色只用于图标与左竖线强调。 */
   --lustre-metric-text: var(--rbh-color-primary);
 }
 
@@ -137,6 +138,12 @@
 }
 
 /* ---------------- 表格内元素 ---------------- */
+/* 操作列最多平铺 3 个动作（挂载失败行）：Space 收紧为 nowrap 保持单行紧凑，
+   列宽已按 3 动作贴合分配，避免「编辑名称 移除 / 重试挂载」折成两行。 */
+.lustre-resources .rbh-action-column .ant-space {
+  flex-wrap: nowrap;
+}
+
 .lustre-resources .ant-table-cell .ant-tag {
   display: inline-flex;
   align-items: center;

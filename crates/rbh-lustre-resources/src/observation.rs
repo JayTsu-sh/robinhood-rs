@@ -73,14 +73,6 @@ impl ResourceView {
         self.preview_available = false;
     }
 
-    pub fn observed_mount(&self) -> Option<(&str, Option<u64>)> {
-        self.snapshot
-            .inventory
-            .mount
-            .as_ref()
-            .map(|mount| (mount.source.as_str(), mount.mount_info_id))
-    }
-
     pub fn confirm_live_mount(&mut self, source: &str, read_only: bool, mount_info_id: u64) {
         let inventory = &mut self.snapshot.inventory;
         // The mount table proves presence, while a failed mount probe can still

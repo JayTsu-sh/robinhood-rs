@@ -5,9 +5,10 @@ use std::{
 };
 
 use futures_util::{Stream, future::join_all, stream};
+use lustre_api::{LustreApiError, pools::PoolMount};
 use rbh_entry_store::{BackendKind, FileSystemConfig, FileSystemId};
 use sqlx::MySqlPool;
-use tokio::sync::{Mutex, broadcast, watch};
+use tokio::sync::{Mutex, Semaphore, broadcast, watch};
 
 use crate::{
     capacity::CapacityHistory,
@@ -182,6 +183,23 @@ impl ResourceObservations {
             .iter()
             .map(|probe| probe.view(saved.remove(&probe.config.id)))
             .collect())
+    }
+
+    /// Resolve the current mount of the configured path using its open directory.
+    #[tracing::instrument(skip(self), fields(filesystem = %id))]
+    pub async fn current_mount(
+        &self, id: &FileSystemId, concurrency: Option<Arc<Semaphore>>, wait: Duration,
+    ) -> Result<Option<PoolMount>, String> {
+        let probe = self.probe(id).ok_or_else(|| "mount_info_unavailable".to_owned())?;
+        match probe.probe.open_mount(probe.config.clone(), concurrency, wait).await {
+            Ok(Ok(mount)) => Ok(Some(mount)),
+            Ok(Err(LustreApiError::NotALustreMount(_))) => Ok(None),
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "could not resolve the configured Lustre path");
+                Err("mount_info_unavailable".to_owned())
+            }
+            Err(reason) => Err(reason.code().to_owned()),
+        }
     }
 
     /// Scheduled and manual refreshes join a collection already in progress for the same filesystem.

@@ -1,10 +1,9 @@
 import { policyFilesystemLabel } from '@/services/resourceManagement';
-import { Card, Descriptions, Empty, Flex, Typography } from 'antd';
+import { Card, Descriptions, Empty, Flex } from 'antd';
 import {
   candidateOrders, comparisons, conditionFields, namespaceComparisons, quantityText, steps,
   type ConditionGroup, type PolicySettings, type WizardValues,
 } from '@/domain/tieringPolicy';
-import type { PolicyRevision } from '@/services/policies';
 import { executionMode } from './ExecutionStatus';
 
 function conditions(group: ConditionGroup, empty: string) {
@@ -90,18 +89,4 @@ export function PolicyConfiguration({
   );
 
   return <Flex vertical gap={12}>{sections.map(renderCard)}</Flex>;
-}
-
-export function PolicyBindings({ bindings, columns = 1 }: {
-  bindings: PolicyRevision['resourceBindings']; columns?: number | Partial<Record<'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'xxl', number>>;
-}) {
-  return (
-    <Card size="small" title="资源修订">
-      {bindings?.length ? (
-        <Descriptions size="small" column={columns} items={bindings.map(({ kind, name, revision }) => ({
-          key: `${kind}/${name}`, label: kind, children: <span className="console-mono">{name} · 修订 {revision}</span>,
-        }))} />
-      ) : <Typography.Text type="secondary">此修订未记录资源绑定</Typography.Text>}
-    </Card>
-  );
 }

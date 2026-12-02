@@ -33,7 +33,7 @@ type ClusterRow = {
   health: ClusterHealth;
 };
 
-type ResourceFilter = 'normal' | 'abnormal'  | 'unassigned';
+type ResourceFilter = 'normal' | 'abnormal' | 'unassigned';
 
 /** LISA 列表分页：右下、每页 10、不可改页大小，单页也展示总数文案。 */
 const pagination: TablePaginationConfig = {
@@ -65,7 +65,7 @@ function resourceColumns(
     },
     {
       title: '操作',
-      width: 180,
+      width: 164,
       fixed: 'left',
       render: (_, { resource, registration, mountStatus }) => {
         if (!resource) return null;
@@ -95,7 +95,7 @@ function resourceColumns(
           }
         }
         if (!actions.length) return null;
-        return <ActionColumn actions={actions} showNum={actions.length} spaceSize={8} />;
+        return <ActionColumn actions={actions} showNum={actions.length} spaceSize={4} />;
       },
     },
     {
@@ -108,8 +108,10 @@ function resourceColumns(
     },
     {
       title: '挂载路径',
-      width: 140,
-      render: (_, { mountPath }) => <span className="console-mono lustre-long-value">{mountPath}</span>,
+      width: 260,
+      // 长路径单行省略（tooltip 显示全文），不再占三行折行挤压表高。
+      ellipsis: true,
+      render: (_, { mountPath }) => <span className="console-mono" title={mountPath}>{mountPath}</span>,
     },
     {
       title: '挂载状态',
@@ -397,7 +399,7 @@ export default function Resources() {
                 icon={<RedoOutlined aria-hidden />} loading={refreshing} onClick={refreshResources} />,
             ]}
             pagination={pagination}
-            scroll={{ x: 1265 }}
+            scroll={{ x: 1365 }}
             locale={{
               emptyText: <NoData description={allRows.length ? '没有符合筛选条件的文件系统' : '暂无 Lustre 资源'} />,
             }}

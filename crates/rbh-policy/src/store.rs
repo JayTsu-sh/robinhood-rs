@@ -62,6 +62,10 @@ pub struct PolicyStore {
     updates: tokio::sync::broadcast::Sender<PolicyUpdate>,
 }
 
+fn empty_bindings(bindings: &Option<Json<Vec<ResourceBinding>>>) -> bool {
+    bindings.as_ref().is_none_or(|list| list.0.is_empty())
+}
+
 #[derive(Debug, serde::Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct PolicyRevision {
@@ -70,6 +74,7 @@ pub struct PolicyRevision {
     pub id_exact: String,
     pub revision_exact: String,
     pub definition: Json<serde_json::Value>,
+    #[serde(rename = "selectorBindings", skip_serializing_if = "empty_bindings")]
     pub resource_bindings: Option<Json<Vec<ResourceBinding>>>,
     #[sqlx(skip)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -581,14 +586,7 @@ impl PolicyStore {
             .compile_revision(policy::parse(&row.definition)?, &bindings)
             .await?;
         policy
-            .preview_with_heat(
-                entries,
-                row.revision,
-                bindings,
-                self.read_heat.get(&policy.filesystem),
-                fid,
-                true,
-            )
+            .preview_with_heat(entries, row.revision, self.read_heat.get(&policy.filesystem), fid, true)
             .await
     }
 
@@ -601,7 +599,7 @@ impl PolicyStore {
         tracing::Span::current().record("filesystem", tracing::field::display(input.filesystem()));
         self.ensure_configured(input.filesystem())?;
         let mut tx = self.pool.begin_with("START TRANSACTION READ ONLY").await?;
-        let (policy, bindings) = Self::bind_policy(&mut tx, input).await?;
+        let (policy, _) = Self::bind_policy(&mut tx, input).await?;
         tx.commit().await?;
         let migration = policy
             .pool_migration()
@@ -617,30 +615,15 @@ impl PolicyStore {
             migration.validate_pools(&config.mount_path).await?;
         }
         policy
-            .preview_with_heat(
-                entries,
-                (),
-                bindings,
-                self.read_heat.get(&policy.filesystem),
-                None,
-                true,
-            )
+            .preview_with_heat(entries, (), self.read_heat.get(&policy.filesystem), None, true)
             .await
     }
 
     async fn preview_compiled<Revision>(
-        &self, entries: &EntryStore, policy: &CompiledPolicy, revision: Revision, bindings: Vec<ResourceBinding>,
-        fid: Option<lustre_api::LuFid>,
+        &self, entries: &EntryStore, policy: &CompiledPolicy, revision: Revision, fid: Option<lustre_api::LuFid>,
     ) -> Result<PreviewResult<Revision>, PolicyError> {
         policy
-            .preview_with_heat(
-                entries,
-                revision,
-                bindings,
-                self.read_heat.get(&policy.filesystem),
-                fid,
-                false,
-            )
+            .preview_with_heat(entries, revision, self.read_heat.get(&policy.filesystem), fid, false)
             .await
     }
 }
@@ -663,5 +646,45 @@ fn policy_write_error(error: sqlx::Error, name: &str) -> PolicyError {
     match &error {
         sqlx::Error::Database(db) if db.is_unique_violation() => PolicyError::NameConflict(name.to_string()),
         _ => PolicyError::Db(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::policy::resources::ResourceKind;
+
+    fn sample_revision(bindings: Option<Vec<ResourceBinding>>) -> PolicyRevision {
+        PolicyRevision {
+            id: 1,
+            revision: 1,
+            id_exact: "1".into(),
+            revision_exact: "1".into(),
+            definition: Json(serde_json::json!({})),
+            resource_bindings: bindings.map(Json),
+            latest_run: None,
+            next_run: None,
+        }
+    }
+
+    #[test]
+    fn policy_revision_serializes_selector_bindings_only_when_non_empty() {
+        for bindings in [None, Some(Vec::new())] {
+            let serialized = serde_json::to_value(sample_revision(bindings)).unwrap();
+            assert!(serialized.get("resourceBindings").is_none());
+            assert!(serialized.get("selectorBindings").is_none());
+        }
+
+        let serialized = serde_json::to_value(sample_revision(Some(vec![ResourceBinding {
+            kind: ResourceKind::Selector,
+            name: "cold-files".into(),
+            revision: 2,
+        }])))
+        .unwrap();
+        assert!(serialized.get("resourceBindings").is_none());
+        assert_eq!(
+            serialized["selectorBindings"],
+            serde_json::json!([{ "kind": "Selector", "name": "cold-files", "revision": 2 }])
+        );
     }
 }

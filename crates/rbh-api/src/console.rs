@@ -63,7 +63,7 @@ async fn list_filesystems(
 ) -> Result<Response, ApiError> {
     let mut rows = resources.list().await.map_err(snapshot_error)?;
     if let Some(Extension(admin)) = admin {
-        admin.apply_live_mounts(&mut rows);
+        admin.apply_live_mounts(&mut rows).await;
     }
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(rows)).into_response())
 }
@@ -84,7 +84,7 @@ async fn get_filesystem(
         .map_err(snapshot_error)?
         .ok_or_else(|| ApiError::NotFound(format!("Lustre 文件系统 {} 未注册", query.filesystem)))?;
     if let Some(Extension(admin)) = admin {
-        admin.apply_live_mounts(std::slice::from_mut(&mut resource));
+        admin.apply_live_mounts(std::slice::from_mut(&mut resource)).await;
     }
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(resource)).into_response())
 }

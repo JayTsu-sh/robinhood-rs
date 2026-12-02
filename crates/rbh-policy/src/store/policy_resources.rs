@@ -8,8 +8,8 @@ use super::{POLICY_REVISION_FIELDS, PolicyRevision, PolicyStore};
 use crate::{
     PolicyError,
     policy::{
-        self, ActionKind, CompiledPolicy, Policy,
-        resources::{ResourceBinding, ResourceKind, action_contract, contract_revision},
+        self, CompiledPolicy, Policy,
+        resources::{ResourceBinding, ResourceKind},
     },
 };
 
@@ -36,7 +36,6 @@ impl ResourceRevision {
             kind: self.kind,
             name: self.name.clone(),
             revision: self.revision,
-            server_definition: None,
         }
     }
 }
@@ -162,23 +161,11 @@ impl PolicyStore {
     ) -> Result<(CompiledPolicy, Vec<ResourceBinding>), PolicyError> {
         let resources = current_resources(tx).await?;
         let compiled = policy.compile(&selector_map(&resources))?;
-        let actions = compiled
-            .actions
-            .iter()
-            .map(|invocation| invocation.kind)
-            .chain(compiled.pool_migration().map(|_| ActionKind::PoolMigrate))
-            .collect::<std::collections::BTreeSet<_>>();
         let mut bindings: Vec<_> = resources
             .iter()
             .filter(|resource| resource.kind == ResourceKind::Selector && compiled.selectors.contains(&resource.name))
             .map(ResourceRevision::binding)
             .collect();
-        bindings.extend(actions.into_iter().map(|action| ResourceBinding {
-            kind: ResourceKind::ActionContract,
-            name: action.name().into(),
-            revision: contract_revision(action),
-            server_definition: Some(action_contract(action)),
-        }));
         sort_bindings(&mut bindings);
         Ok((compiled, bindings))
     }
