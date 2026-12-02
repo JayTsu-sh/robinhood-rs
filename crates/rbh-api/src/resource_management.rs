@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     io,
+    net::IpAddr,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Stdio,
@@ -17,6 +18,8 @@ use axum::{
     response::IntoResponse,
     routing::{get, post},
 };
+use futures_util::{StreamExt, stream};
+use lustre_api::{LustreApiError, pools::PoolMount};
 use rbh_entry_store::{
     BackendCapabilities, BackendKind, FileSystemConfig, FileSystemId, error::StoreError, store::EntryStore,
 };
@@ -26,7 +29,8 @@ use sqlx::types::Json as Stored;
 use tokio::{
     io::AsyncReadExt,
     process::Command,
-    sync::{Mutex, MutexGuard},
+    sync::{Mutex, MutexGuard, oneshot},
+    time::Instant,
 };
 
 use crate::{
@@ -37,7 +41,8 @@ use crate::{
 
 const MOUNT_WAIT: Duration = Duration::from_secs(30);
 const NID_DIAGNOSTIC_WAIT: Duration = Duration::from_secs(5);
-const MAX_DIAGNOSTIC_NIDS: usize = 4;
+const NID_PROBE_CONCURRENCY: usize = 4;
+const DEPLOYMENT_MOUNT_LOOKUP_WAIT: Duration = Duration::from_secs(5);
 const MAX_COMMAND_DIAGNOSTIC_BYTES: usize = 4096;
 
 /// Marks requests received through the dedicated console gateway socket.
@@ -52,6 +57,7 @@ pub struct ResourceAdministration {
     managed_root: Option<PathBuf>,
     deployment_ids: Arc<BTreeSet<FileSystemId>>,
     changes: Arc<Mutex<()>>,
+    deployment_mount_lookup: Arc<Mutex<()>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -266,6 +272,7 @@ impl ResourceAdministration {
             managed_root,
             deployment_ids,
             changes: Arc::default(),
+            deployment_mount_lookup: Arc::default(),
         })
     }
 
@@ -610,6 +617,11 @@ impl ResourceAdministration {
                 Err(bad("挂载路径已占用"))
             };
         }
+        // Resolve DNS before creating the mount. Verification after mount then
+        // uses the same numeric sources without a second DNS lookup.
+        let deadline = Instant::now() + MOUNT_WAIT;
+        let requested_source = registration.requested_source.as_deref().unwrap_or(&registration.source);
+        let prepared_source = prepare_mount_source(requested_source).await?;
         let created_directory = match std::fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.is_dir() && !metadata.is_symlink() => {
                 if std::fs::read_dir(&path).map_err(system_error)?.next().is_some() {
@@ -624,7 +636,9 @@ impl ResourceAdministration {
             }
             Err(error) => return Err(system_error(error)),
         };
-        let requested_source = registration.requested_source.as_deref().unwrap_or(&registration.source);
+        if read_mount_instances()?.contains_key(&path) {
+            return Err(bad("挂载路径已占用"));
+        }
         let options = ["nosuid", "nodev"]
             .into_iter()
             .chain(registration.options.iter().map(String::as_str))
@@ -639,20 +653,22 @@ impl ResourceAdministration {
                 "-o",
                 &options,
                 "--",
-                requested_source,
+                &prepared_source,
             ])
             .arg(&path);
-        let attempt = run_mount_diagnostic_command(command, "mount", requested_source, MOUNT_WAIT).await;
+        let attempt = run_mount_diagnostic_command(
+            command,
+            "mount",
+            &prepared_source,
+            deadline.saturating_duration_since(Instant::now()),
+        )
+        .await;
         let observed = read_mount_instances();
-        let matching_mount = if let Ok(mounts) = &observed
-            && let Some(mount) = mounts.get(&path)
-            && let Some(source) = mount.source.as_deref()
-            && verified_mount_source(requested_source, source).await
-        {
-            Some((mount.id, source))
-        } else {
-            None
-        };
+        let matching_mount = observed.as_ref().ok().and_then(|mounts| {
+            let mount = mounts.get(&path).filter(|mount| !mount.stacked)?;
+            let source = mount.source.as_deref()?;
+            verified_mount_source(&prepared_source, source).then_some((mount.id, source))
+        });
         if let Err(failure) = attempt {
             discard_new_mount(&path, matching_mount, created_directory).await;
             return Err(diagnose_mount_failure(requested_source, failure).await);
@@ -670,6 +686,13 @@ impl ResourceAdministration {
                 created_directory,
             }))
         } else {
+            if let Ok(mounts) = &observed
+                && let Some(mount) = mounts.get(&path)
+            {
+                tracing::warn!(path = %path.display(), mount_id = mount.id,
+                    actual = ?mount.lustre_source, expected = %prepared_source, stacked = mount.stacked,
+                    "could not identify the mount created by the Lustre command");
+            }
             discard_new_mount(&path, None, created_directory).await;
             observed?;
             Err(bad("实际挂载来源与注册配置不符"))
@@ -1126,27 +1149,21 @@ async fn check(
     let placeholder = FileSystemId::new("check-pending").expect("valid placeholder filesystem id");
     let (registration, _, _) = registration(&admin, placeholder, request)?;
     if registration.owner == Owner::Daemon {
-        let mut nids = configured_nids(&registration.source);
-        let probes = futures_util::future::join_all(
-            nids.by_ref()
-                .take(MAX_DIAGNOSTIC_NIDS)
-                .map(|nid| ping_nid(nid, MOUNT_WAIT)),
-        )
-        .await;
+        let (probes, complete) = probe_configured_nids(&registration.source, MOUNT_WAIT, ping_nid).await;
         if !probes.iter().any(Result::is_ok) {
             let (configured, _) = registration.source.rsplit_once(":/").expect("managed Lustre source");
-            if probes.is_empty() {
-                return Err(bad("无法从 MGS 配置提取 NID"));
+            if !complete {
+                return Err(nid_error(configured, &MountCommandFailure::Timeout));
             }
-            if nids.next().is_some() {
-                return Err(ApiError::ServiceUnavailable("未能确认所有 MGS NID 的连接状态".into()));
-            }
-            let failure = probes
-                .iter()
-                .filter_map(|result| result.as_ref().err())
+            let failures = || probes.iter().filter_map(|result| result.as_ref().err());
+            let failure = failures()
                 .find(|failure| matches!(failure, MountCommandFailure::Timeout))
-                .or_else(|| probes[0].as_ref().err())
-                .expect("no probe succeeded");
+                .or_else(|| {
+                    failures()
+                        .find(|failure| matches!(failure, MountCommandFailure::Io(_) | MountCommandFailure::Signaled))
+                })
+                .or_else(|| failures().next())
+                .ok_or_else(|| bad("无法从 MGS 配置提取 NID"))?;
             return Err(nid_error(configured, failure));
         }
     }
@@ -1175,26 +1192,28 @@ async fn register(
     let mounts = read_mounts()?;
     if let Some(filesystem) = lustre_filesystem_name(&resource.source) {
         let clusters = admin.cluster_memberships().await.map_err(database_error)?;
-        let already_registered = records
+        let already_registered = records.iter().any(|r| {
+            !r.removed
+                && r.owner != Owner::Deployment
+                && lustre_filesystem_name(&r.source) == Some(filesystem)
+                && clusters
+                    .get(&(r.id.to_string(), false))
+                    .is_some_and(|cluster| cluster.name == cluster_name)
+        });
+        let deployment_paths = catalog
             .iter()
-            .filter(|r| !r.removed && r.owner != Owner::Deployment)
-            .any(|r| {
-                lustre_filesystem_name(&r.source) == Some(filesystem)
-                    && clusters
-                        .get(&(r.id.to_string(), false))
-                        .is_some_and(|cluster| cluster.name == cluster_name)
-            })
-            || catalog.iter().any(|r| {
+            .filter(|r| {
                 clusters
                     .get(&(r.id.to_string(), true))
                     .is_some_and(|cluster| cluster.name == cluster_name)
-                    && mounts
-                        .get(&r.mount_path)
-                        .and_then(Option::as_deref)
-                        .and_then(lustre_filesystem_name)
-                        == Some(filesystem)
-            });
-        if already_registered {
+            })
+            .map(|r| r.mount_path.clone())
+            .collect();
+        if already_registered
+            || admin
+                .deployment_cluster_contains_filesystem(deployment_paths, filesystem)
+                .await?
+        {
             return Err(bad(&format!("该集群下的 Lustre 文件系统 {filesystem} 已登记")));
         }
     }
@@ -1260,6 +1279,53 @@ async fn register(
 }
 
 impl ResourceAdministration {
+    async fn deployment_cluster_contains_filesystem(
+        &self, paths: Vec<PathBuf>, filesystem: &str,
+    ) -> Result<bool, ApiError> {
+        if paths.is_empty() {
+            return Ok(false);
+        }
+        let unavailable = || ApiError::ServiceUnavailable("无法确认集群内已部署的 Lustre 文件系统，请稍后重试".into());
+        let slot = self
+            .deployment_mount_lookup
+            .clone()
+            .try_lock_owned()
+            .map_err(|_| unavailable())?;
+        let filesystem = filesystem.to_owned();
+        let (send, receive) = oneshot::channel();
+        // Hold the slot until the kernel lookup ends. A stuck Lustre path must
+        // not accumulate Tokio blocking workers or prevent daemon shutdown.
+        std::thread::Builder::new()
+            .name("rbh-lustre-deployment-lookup".into())
+            .spawn(move || {
+                let _slot = slot;
+                let result = paths.iter().try_fold(false, |found, path| {
+                    if found {
+                        return Ok(true);
+                    }
+                    // PoolMount opens the actual path and reads the kernel mount
+                    // ID, including for subdirectories, symlinks and binds.
+                    match PoolMount::open(path) {
+                        Ok(mount) => Ok(lustre_filesystem_name(mount.source()) == Some(filesystem.as_str())),
+                        Err(LustreApiError::NotALustreMount(_)) => Ok(false),
+                        Err(error) => Err(error),
+                    }
+                });
+                let _ = send.send(result);
+            })
+            .map_err(|error| {
+                tracing::warn!(%error, "could not start deployment Lustre lookup");
+                unavailable()
+            })?;
+        match tokio::time::timeout(DEPLOYMENT_MOUNT_LOOKUP_WAIT, receive).await {
+            Ok(Ok(Ok(duplicate))) => Ok(duplicate),
+            error => {
+                tracing::warn!(?error, "could not look up the deployment Lustre mount");
+                Err(unavailable())
+            }
+        }
+    }
+
     async fn persist_new_registration(
         &self, resource: &mut Registration, cluster_name: String, mounted_now: Option<NewMountAttempt>,
     ) -> Result<(FileSystemConfig, Cluster), ApiError> {
@@ -1281,13 +1347,7 @@ impl ResourceAdministration {
                 Err(error) => {
                     // The connection can fail after the commit reached MariaDB.
                     // Confirm the outcome before unmounting a possible live registration.
-                    let saved = sqlx::query_scalar::<_, bool>(
-                        "SELECT EXISTS(SELECT 1 FROM console_lustre_resources WHERE observer_id = ? AND filesystem_id = ?)",
-                    )
-                    .bind(self.observer.as_bytes())
-                    .bind(resource.id.as_str())
-                    .fetch_one(pool)
-                    .await;
+                    let saved = confirm_registration_commit(pool, self.observer.as_bytes(), &resource.id).await;
                     match saved {
                         Ok(true) => Ok((config, cluster)),
                         Ok(false) => Err(database_error(error)),
@@ -1322,6 +1382,22 @@ impl ResourceAdministration {
             .await
             .map_err(ApiError::ServiceUnavailable)
     }
+}
+
+async fn confirm_registration_commit(
+    pool: &sqlx::MySqlPool, observer: &[u8], id: &FileSystemId,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    // The unique-key lock also covers an INSERT whose COMMIT is still in flight.
+    let row: Option<String> = sqlx::query_scalar(
+        "SELECT CAST(filesystem_id AS CHAR) FROM console_lustre_resources WHERE observer_id = ? AND filesystem_id = ? FOR UPDATE",
+    )
+    .bind(observer)
+    .bind(id.as_str())
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(row.is_some())
 }
 
 #[tracing::instrument(skip_all)]
@@ -1545,6 +1621,7 @@ fn read_mounts() -> Result<BTreeMap<PathBuf, Option<String>>, ApiError> {
 
 struct MountEntry {
     id: u64,
+    stacked: bool,
     source: Option<String>,
     read_only: bool,
     lustre_source: Option<String>,
@@ -1578,13 +1655,18 @@ fn parse_mount_instances(input: &str) -> BTreeMap<PathBuf, MountEntry> {
                 PathBuf::from(path),
                 MountEntry {
                     id,
+                    stacked: false,
                     source,
                     read_only,
                     lustre_source,
                 },
             ))
         })
-        .collect()
+        .fold(BTreeMap::new(), |mut mounts, (path, mut mount)| {
+            mount.stacked = mounts.contains_key(&path);
+            mounts.insert(path, mount);
+            mounts
+        })
 }
 
 pub(crate) fn registered_mount_present(path: &Path, source: &str) -> Result<bool, ApiError> {
@@ -1599,6 +1681,7 @@ async fn discard_new_mount(path: &Path, mount: Option<(u64, &str)>, created_dire
     let cleanup = async {
         if let Some((id, source)) = mount
             && let Some(current) = read_mount_instances()?.get(path)
+            && !current.stacked
             && current.id == id
             && current.source.as_deref() == Some(source)
         {
@@ -1621,29 +1704,72 @@ async fn discard_new_mount(path: &Path, mount: Option<(u64, &str)>, created_dire
     }
 }
 
-async fn verified_mount_source(requested: &str, actual: &str) -> bool {
-    if requested == actual {
-        return true;
+async fn prepare_mount_source(source: &str) -> Result<String, ApiError> {
+    let nids: Vec<_> = configured_nids(source).collect();
+    let resolved = tokio::time::timeout(
+        NID_DIAGNOSTIC_WAIT,
+        futures_util::future::try_join_all(nids.iter().map(|nid| resolve_mount_nid(nid))),
+    )
+    .await;
+    let resolved = match resolved {
+        Ok(Ok(nids)) => nids,
+        Ok(Err(error)) => {
+            tracing::warn!(%source, %error, "could not resolve a Lustre mount NID");
+            return Err(bad("无法解析 MGS NID 中的主机名，请核对 NID 配置"));
+        }
+        Err(_) => return Err(ApiError::ServiceUnavailable("解析 MGS NID 中的主机名超时".into())),
+    };
+
+    let mut prepared = String::with_capacity(source.len());
+    let mut tail = source;
+    for (original, replacement) in nids.into_iter().zip(resolved) {
+        let index = tail.find(original).expect("NID from the mount source");
+        prepared.push_str(&tail[..index]);
+        prepared.push_str(&replacement);
+        tail = &tail[index + original.len()..];
     }
-    if requested.rsplit_once(":/").map(|(_, path)| path) != actual.rsplit_once(":/").map(|(_, path)| path) {
-        return false;
-    }
-    let requested: Vec<_> = configured_nids(requested).collect();
-    let actual: Vec<_> = configured_nids(actual).collect();
-    if requested.is_empty() || requested.len() != actual.len() {
-        return false;
-    }
-    let checks = requested
-        .into_iter()
-        .zip(actual)
-        .map(|(expected, observed)| matching_nid(expected, observed));
-    tokio::time::timeout(NID_DIAGNOSTIC_WAIT, futures_util::future::join_all(checks))
-        .await
-        .is_ok_and(|matches| matches.into_iter().all(std::convert::identity))
+    prepared.push_str(tail);
+    Ok(prepared)
 }
 
-async fn matching_nid(expected: &str, observed: &str) -> bool {
-    use std::net::IpAddr;
+async fn resolve_mount_nid(nid: &str) -> io::Result<String> {
+    let (address, network) = nid.rsplit_once('@').expect("parsed NID");
+    if parse_nid_ip(address).is_some() || parse_numeric_nid(address).is_some() {
+        return Ok(nid.to_owned());
+    }
+    let mut addresses = tokio::net::lookup_host((address, 0)).await?;
+    let first = addresses
+        .next()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "NID hostname has no IP address"))?;
+    let ip = if first.is_ipv4() {
+        first.ip()
+    } else {
+        addresses.find(|address| address.is_ipv4()).unwrap_or(first).ip()
+    };
+    Ok(match ip {
+        IpAddr::V4(ip) => format!("{ip}@{network}"),
+        IpAddr::V6(ip) => format!("[{ip}]@{network}"),
+    })
+}
+
+fn verified_mount_source(expected: &str, actual: &str) -> bool {
+    if expected == actual {
+        return true;
+    }
+    if expected.rsplit_once(":/").map(|(_, path)| path) != actual.rsplit_once(":/").map(|(_, path)| path) {
+        return false;
+    }
+    let expected: Vec<_> = configured_nids(expected).collect();
+    let actual: Vec<_> = configured_nids(actual).collect();
+    !expected.is_empty()
+        && expected.len() == actual.len()
+        && expected
+            .into_iter()
+            .zip(actual)
+            .all(|(expected, observed)| matching_nid(expected, observed))
+}
+
+fn matching_nid(expected: &str, observed: &str) -> bool {
     if expected == observed {
         return true;
     }
@@ -1652,24 +1778,26 @@ async fn matching_nid(expected: &str, observed: &str) -> bool {
     if normalized_network(expected_network) != normalized_network(actual_network) {
         return false;
     }
-    let parse_ip = |address: &str| -> Option<IpAddr> {
-        address
-            .strip_prefix('[')
-            .and_then(|address| address.strip_suffix(']'))
-            .unwrap_or(address)
-            .parse()
-            .ok()
-    };
-    let Some(actual_ip) = parse_ip(actual_address) else {
-        return expected_address == actual_address;
-    };
-    if let Some(expected_ip) = parse_ip(expected_address) {
-        return expected_ip == actual_ip;
-    }
-    match tokio::net::lookup_host((expected_address, 0)).await {
-        Ok(mut addresses) => addresses.any(|address| address.ip() == actual_ip),
-        Err(_) => false,
-    }
+    expected_address == actual_address
+        || parse_nid_ip(expected_address).is_some_and(|ip| parse_nid_ip(actual_address) == Some(ip))
+        || parse_numeric_nid(expected_address).is_some_and(|number| parse_numeric_nid(actual_address) == Some(number))
+}
+
+fn parse_nid_ip(address: &str) -> Option<IpAddr> {
+    address
+        .strip_prefix('[')
+        .and_then(|address| address.strip_suffix(']'))
+        .unwrap_or(address)
+        .parse()
+        .ok()
+}
+
+fn parse_numeric_nid(address: &str) -> Option<u64> {
+    address
+        .strip_prefix("0x")
+        .or_else(|| address.strip_prefix("0X"))
+        .and_then(|hex| u64::from_str_radix(hex, 16).ok())
+        .or_else(|| address.parse().ok())
 }
 
 fn normalized_network(network: &str) -> (&str, Option<u32>) {
@@ -1795,10 +1923,10 @@ async fn run_mount_diagnostic_command(
     Err(failure)
 }
 
-async fn ping_nid(nid: &str, wait: Duration) -> Result<(), MountCommandFailure> {
+async fn ping_nid(nid: String, wait: Duration) -> Result<(), MountCommandFailure> {
     let mut command = Command::new("/usr/sbin/lctl");
-    command.arg("ping").arg(nid);
-    match run_mount_diagnostic_command(command, "ping", nid, wait).await {
+    command.arg("ping").arg(&nid);
+    match run_mount_diagnostic_command(command, "ping", &nid, wait).await {
         Err(MountCommandFailure::Exit(code)) if code == nix::errno::Errno::ETIMEDOUT as i32 => {
             Err(MountCommandFailure::Timeout)
         }
@@ -1824,14 +1952,39 @@ async fn diagnose_mount_failure(source: &str, failure: MountCommandFailure) -> A
             "Lustre 文件系统 {filesystem} 挂载失败。请检查本机 Lustre 客户端服务。"
         ));
     }
-    let mut nids = configured_nids(source);
-    let probes = futures_util::future::join_all(
-        nids.by_ref()
-            .take(MAX_DIAGNOSTIC_NIDS)
-            .map(|nid| ping_nid(nid, NID_DIAGNOSTIC_WAIT)),
-    )
-    .await;
-    mount_failure_message(filesystem, &failure, &probes, nids.next().is_none())
+    let (probes, complete) = probe_configured_nids(source, NID_DIAGNOSTIC_WAIT, ping_nid).await;
+    mount_failure_message(filesystem, &failure, &probes, complete)
+}
+
+async fn probe_configured_nids<Probe>(
+    source: &str, budget: Duration, mut ping: impl FnMut(String, Duration) -> Probe,
+) -> (Vec<Result<(), MountCommandFailure>>, bool)
+where
+    Probe: std::future::Future<Output = Result<(), MountCommandFailure>>,
+{
+    let nids: Vec<_> = configured_nids(source).map(str::to_owned).collect();
+    let batches = nids.len().div_ceil(NID_PROBE_CONCURRENCY);
+    let deadline = Instant::now() + budget;
+    let mut results = Vec::new();
+    let complete = tokio::time::timeout_at(deadline, async {
+        for (index, batch) in nids.chunks(NID_PROBE_CONCURRENCY).enumerate() {
+            // Reserve time for later batches, and pass any time an earlier
+            // batch did not use to the remaining NIDs.
+            let wait = deadline.saturating_duration_since(Instant::now()) / (batches - index) as u32;
+            let mut probes =
+                stream::iter(batch.iter().cloned().map(|nid| ping(nid, wait))).buffer_unordered(NID_PROBE_CONCURRENCY);
+            while let Some(result) = probes.next().await {
+                let reachable = result.is_ok();
+                results.push(result);
+                if reachable {
+                    return;
+                }
+            }
+        }
+    })
+    .await
+    .is_ok();
+    (results, complete)
 }
 
 fn mount_failure_message(
@@ -1948,16 +2101,34 @@ mod mount_diagnostic_tests {
         assert!(!mounts[Path::new("/mnt/c")].read_only);
     }
 
-    #[tokio::test]
-    async fn validates_normalized_nids_and_filesystem_for_new_mounts() {
-        let request = "192.0.2.1@tcp0:[2001:0db8::1]@tcp:/testfs";
-        assert!(verified_mount_source(request, "192.0.2.1@tcp:2001:db8::1@tcp:/testfs").await);
-        assert!(!verified_mount_source(request, "192.0.2.9@tcp:2001:db8::1@tcp:/testfs").await);
-        assert!(!verified_mount_source(request, "192.0.2.1@tcp:2001:db8::1@tcp:/otherfs").await);
+    #[test]
+    fn identifies_mount_targets_with_multiple_instances() {
+        let mounts = parse_mount_instances(concat!(
+            "10 1 0:1 / /mnt/a rw - lustre mgs@tcp:/test rw,flock\n",
+            "11 10 0:2 / /mnt/a rw - lustre other@tcp:/test rw,flock\n",
+            "12 1 0:3 / /mnt/b rw - lustre mgs@tcp:/test rw,flock",
+        ));
+        assert!(mounts[Path::new("/mnt/a")].stacked);
+        assert!(!mounts[Path::new("/mnt/b")].stacked);
+    }
 
-        let dns_request = "localhost@tcp:/testfs";
-        assert!(verified_mount_source(dns_request, "127.0.0.1@tcp:/testfs").await);
-        assert!(!verified_mount_source(dns_request, "192.0.2.1@tcp:/testfs").await);
+    #[tokio::test]
+    async fn prepares_hostnames_before_mount_and_verifies_the_numeric_source() {
+        let source = "localhost@tcp0,192.0.2.2@tcp:[2001:0db8::1]@tcp:/testfs";
+        let prepared = prepare_mount_source(source).await.unwrap();
+        assert_eq!(prepared, "127.0.0.1@tcp0,192.0.2.2@tcp:[2001:0db8::1]@tcp:/testfs");
+        assert!(verified_mount_source(
+            &prepared,
+            "127.0.0.1@tcp,192.0.2.2@tcp:2001:db8::1@tcp:/testfs"
+        ));
+        assert!(!verified_mount_source(
+            &prepared,
+            "192.0.2.9@tcp,192.0.2.2@tcp:2001:db8::1@tcp:/testfs"
+        ));
+        assert!(!verified_mount_source(
+            &prepared,
+            "127.0.0.1@tcp,192.0.2.2@tcp:2001:db8::1@tcp:/otherfs"
+        ));
     }
 
     #[test]
@@ -1996,6 +2167,83 @@ mod mount_diagnostic_tests {
         );
         assert!(matches!(inconclusive, ApiError::ServiceUnavailable(message)
             if message == "Lustre 文件系统 testfs 挂载失败。无法确认 MGS NID 是否可达。"));
+    }
+
+    #[tokio::test]
+    async fn connection_probe_checks_nids_after_the_first_batch() {
+        use std::cell::Cell;
+
+        let in_flight = Cell::new(0);
+        let high_water = Cell::new(0);
+        let (probes, complete) = probe_configured_nids(
+            "a@tcp,b@tcp,c@tcp,d@tcp,e@tcp:/testfs",
+            Duration::from_secs(10),
+            |nid, wait| {
+                let in_flight = &in_flight;
+                let high_water = &high_water;
+                async move {
+                    if nid == "e@tcp" {
+                        assert!(wait > Duration::from_secs(5));
+                    }
+                    in_flight.set(in_flight.get() + 1);
+                    high_water.set(high_water.get().max(in_flight.get()));
+                    tokio::task::yield_now().await;
+                    in_flight.set(in_flight.get() - 1);
+                    if nid == "e@tcp" {
+                        Ok(())
+                    } else {
+                        Err(MountCommandFailure::Timeout)
+                    }
+                }
+            },
+        )
+        .await;
+        assert!(complete);
+        assert_eq!(high_water.get(), 4);
+        assert!(probes.last().unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires isolated MariaDB"]
+    async fn registration_confirmation_waits_for_the_original_transaction() {
+        let pool = sqlx::MySqlPool::connect(&std::env::var("RBH_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
+        let observer = uuid::Uuid::new_v4();
+        let id = FileSystemId::new("commit-confirmation").unwrap();
+
+        for commit in [false, true] {
+            let mut tx = pool.begin().await.unwrap();
+            sqlx::query(
+                "INSERT INTO console_lustre_resources (observer_id, filesystem_id, metadata) VALUES (?, ?, '{}')",
+            )
+            .bind(observer.as_bytes().as_slice())
+            .bind(id.as_str())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+
+            let confirming = confirm_registration_commit(&pool, observer.as_bytes(), &id);
+            tokio::pin!(confirming);
+            assert!(
+                tokio::time::timeout(Duration::from_millis(100), &mut confirming)
+                    .await
+                    .is_err()
+            );
+            if commit {
+                tx.commit().await.unwrap();
+            } else {
+                tx.rollback().await.unwrap();
+            }
+            assert_eq!(confirming.await.unwrap(), commit);
+        }
+
+        sqlx::query("DELETE FROM console_lustre_resources WHERE observer_id = ? AND filesystem_id = ?")
+            .bind(observer.as_bytes().as_slice())
+            .bind(id.as_str())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
