@@ -127,6 +127,13 @@
   overflow-wrap: anywhere;
 }
 
+.resource-overview .ant-tag.ant-tag-success,
+.resource-mount-table .ant-tag.ant-tag-success {
+  border-color: transparent;
+  background: var(--rbh-pill-success-bg);
+  color: var(--rbh-pill-success-text);
+}
+
 .resource-mount-options {
   display: flex;
   flex-wrap: wrap;
