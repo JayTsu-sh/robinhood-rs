@@ -1,6 +1,6 @@
 import { CheckCircleFilled, CloseCircleFilled, ExclamationCircleFilled, LoadingOutlined } from '@ant-design/icons';
 import { Card, Col, Row, Space, Statistic } from 'antd';
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { EMPTY_TEXT } from '../utils/symbols';
 import '../../styles/components.css';
 
@@ -91,17 +91,15 @@ export default function StatisticCards({ items, lg, className }: StatisticCardsP
  * 规则全部收敛在 `.rbh-stat-inline` 作用域内，不影响详情页/预览页的 antd Statistic。
  */
 export function StatisticInline({ items, className }: StatisticInlineProps) {
+  const idPrefix = useId();
   return (
     <div className={className ? `rbh-stat-inline ${className}` : 'rbh-stat-inline'}>
       {items.map(({ key, title, value, icon, accent, active, ariaLabel, onClick }) => {
-        const content = (
-          <Statistic
-            key={onClick ? undefined : key}
-            title={icon ? <span className="rbh-stat-inline-label">{icon}{title}</span> : title}
-            value={value ?? EMPTY_TEXT}
-          />
-        );
-        if (!onClick) return content;
+        const titleNode = icon ? <span className="rbh-stat-inline-label">{icon}{title}</span> : title;
+        if (!onClick) {
+          return <Statistic key={key} title={titleNode} value={value ?? EMPTY_TEXT} />;
+        }
+        const valueId = `${idPrefix}-${key}`;
         const accentClass = accent ? ` rbh-stat-inline-accent-${accent}` : '';
         const activeClass = active ? ' rbh-stat-inline-button-active' : '';
         return (
@@ -111,9 +109,18 @@ export function StatisticInline({ items, className }: StatisticInlineProps) {
             className={`rbh-stat-inline-button${accentClass}${activeClass}`}
             aria-pressed={Boolean(active)}
             aria-label={ariaLabel}
+            aria-describedby={valueId}
             onClick={onClick}
           >
-            {content}
+            <Statistic
+              title={titleNode}
+              value={value ?? EMPTY_TEXT}
+              formatter={(val) => (
+                <span id={valueId}>
+                  {typeof val === 'number' ? val.toLocaleString('en-US') : val}
+                </span>
+              )}
+            />
           </button>
         );
       })}

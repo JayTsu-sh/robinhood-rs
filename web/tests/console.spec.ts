@@ -249,6 +249,8 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   const disabledMetric = page.getByRole('button', { name: '筛选已停用策略' });
   await expect(page.getByRole('button', { name: /完成对象/ })).toHaveCount(0);
   await expect(enabledMetric).toHaveAttribute('aria-pressed', 'false');
+  await expect(enabledMetric).toHaveAccessibleDescription('0');
+  await expect(disabledMetric).toHaveAccessibleDescription('1');
   await enabledMetric.click();
   await expect(enabledMetric).toHaveAttribute('aria-pressed', 'true');
   await expect(enabledMetric).toContainText('已启用策略 · 已筛选');

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ResourceRegistration } from '../src/services/resourceManagement';
 import type { Capacity, FilesystemResource } from '../src/services/tiering';
 import { drawerTitle } from './page-title';
@@ -877,6 +877,17 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
     await expect(ostTable.getByRole('columnheader', { name })).toHaveCount(0);
   }
 
+  // 单次 evaluate 同步读取同一帧几何信息，避免抽屉滑入动画期间两次 boundingBox() 跨帧产生偏移。
+  async function expectRatioRightOfTrack(cell: Locator) {
+    const layout = await cell.evaluate((node) => {
+      const track = node.querySelector('[role="progressbar"]')?.getBoundingClientRect();
+      const ratio = node.querySelector('.rbh-capacity-ratio')?.getBoundingClientRect();
+      return track && ratio ? { trackRight: track.x + track.width, ratioLeft: ratio.x } : null;
+    });
+    expect(layout).not.toBeNull();
+    expect(layout!.ratioLeft).toBeGreaterThanOrEqual(layout!.trackRight);
+  }
+
   const row = (name: string) => ostTable.getByRole('row').filter({
     has: page.getByRole('cell', { name, exact: true }),
   });
@@ -889,14 +900,7 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
   await expect(tiny.locator('.rbh-capacity-fill')).toHaveCSS('width', '6px');
   const tinyRatio = tiny.locator('.rbh-capacity-ratio');
   await expect(tinyRatio).toHaveText('<0.01%');
-  // 单次 evaluate 同步读取同一帧几何信息，避免抽屉滑入动画期间两次 boundingBox() 跨帧产生偏移。
-  const tinyLayout = await tiny.evaluate((cell) => {
-    const track = cell.querySelector('[role="progressbar"]')?.getBoundingClientRect();
-    const ratio = cell.querySelector('.rbh-capacity-ratio')?.getBoundingClientRect();
-    return track && ratio ? { trackRight: track.x + track.width, ratioLeft: ratio.x } : null;
-  });
-  expect(tinyLayout).not.toBeNull();
-  expect(tinyLayout!.ratioLeft).toBeGreaterThanOrEqual(tinyLayout!.trackRight);
+  await expectRatioRightOfTrack(tiny);
 
   const high = row('OST0001').getByRole('cell').nth(2);
   await expect(high).toContainText('可用 100 B');
@@ -909,10 +913,7 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
   await expect(high.locator('.rbh-capacity-fill')).toHaveCSS('background-color', 'rgb(206, 17, 38)');
   const highRatio = high.locator('.rbh-capacity-ratio');
   await expect(highRatio).toHaveText('90%');
-  const [highTrackBox, highRatioBox] = await Promise.all([highBar.boundingBox(), highRatio.boundingBox()]);
-  expect(highTrackBox).not.toBeNull();
-  expect(highRatioBox).not.toBeNull();
-  expect(highRatioBox!.x).toBeGreaterThanOrEqual(highTrackBox!.x + highTrackBox!.width);
+  await expectRatioRightOfTrack(high);
 
   // OST 两维：内联数据只有总量 / 已用 / 可用，严禁出现「不可用」。
   await expect(high).toContainText('总量 1,000 B');
