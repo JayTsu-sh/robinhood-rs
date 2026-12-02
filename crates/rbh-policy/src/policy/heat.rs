@@ -1,6 +1,11 @@
 //! Sample and evaluate business-client read heat signals.
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use lustre_api::{
@@ -15,6 +20,8 @@ use tokio::sync::Mutex;
 pub use crate::store::HeatSampler;
 
 pub mod agent;
+#[cfg(test)]
+mod preview_tests;
 use agent::{AgentConfig, HeatFailure, MAX_BATCH_SIZE, SampleRequest, SampleResult, sample_mount};
 
 use super::{CompiledPolicy, PreviewResult, invalid, valid_name};
@@ -26,21 +33,111 @@ const MISMATCH: &str = "heat_decay_mismatch";
 pub(crate) const NOT_CONFIGURED: &str = "heat_not_configured";
 const CLIENT_UNAVAILABLE: &str = "heat_client_unavailable";
 
-pub(crate) fn deferral_reason(status: Option<&str>) -> &'static str {
+pub(crate) fn deferral_reason(status: &str) -> &'static str {
     match status {
-        Some(STALE) => STALE,
-        Some(MISMATCH) => MISMATCH,
-        Some(CLIENT_UNAVAILABLE) => CLIENT_UNAVAILABLE,
-        Some(MISSING) | None => MISSING,
-        Some(_) => "heat_status_unrecognized",
+        STALE => STALE,
+        MISMATCH => MISMATCH,
+        CLIENT_UNAVAILABLE => CLIENT_UNAVAILABLE,
+        MISSING => MISSING,
+        _ => "heat_status_unrecognized",
     }
 }
 
-pub(super) fn score_column(field: &str) -> Option<&'static str> {
-    match field {
-        "lustre.heat.readsample" => Some("read_samples"),
-        "lustre.heat.readbyte" => Some("read_bytes"),
-        _ => None,
+#[derive(Clone, Copy)]
+pub(super) enum ReadScore {
+    Samples,
+    Bytes,
+}
+
+impl ReadScore {
+    pub(super) fn from_field(field: &str) -> Option<Self> {
+        match field {
+            "lustre.heat.readsample" => Some(Self::Samples),
+            "lustre.heat.readbyte" => Some(Self::Bytes),
+            _ => None,
+        }
+    }
+
+    pub(super) fn column(self) -> &'static str {
+        match self {
+            Self::Samples => "read_samples",
+            Self::Bytes => "read_bytes",
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ScoreThresholds {
+    samples: BTreeSet<u64>,
+    bytes: BTreeSet<u64>,
+}
+
+impl ScoreThresholds {
+    pub(super) fn record(&mut self, field: ReadScore, value: u64) {
+        let boundaries = match field {
+            ReadScore::Samples => &mut self.samples,
+            ReadScore::Bytes => &mut self.bytes,
+        };
+        boundaries.extend([value, value + 1]);
+    }
+
+    pub(super) fn into_probes(self) -> ScoreProbes {
+        ScoreProbes {
+            samples: probe_values(self.samples),
+            bytes: probe_values(self.bytes),
+        }
+    }
+}
+
+pub(super) struct ScoreProbes {
+    samples: Vec<u64>,
+    bytes: Vec<u64>,
+}
+
+fn probe_values(mut boundaries: BTreeSet<u64>) -> Vec<u64> {
+    // One representative from each score interval determines the truth of
+    // every comparison. Cap the work per file for large policies. With an
+    // incomplete set, an unproven cause stays a generic condition deferral.
+    const LIMIT: usize = 16;
+    boundaries.insert(0);
+    if boundaries.len() <= LIMIT {
+        return boundaries.into_iter().collect();
+    }
+    let values: Vec<_> = boundaries.into_iter().collect();
+    (0..LIMIT)
+        .map(|index| values[index * (values.len() - 1) / (LIMIT - 1)])
+        .collect()
+}
+
+fn push_probe_column(query: &mut QueryBuilder<MySql>, field: ReadScore, values: &[u64]) {
+    let mut values = values.iter();
+    query
+        .push("SELECT CAST(")
+        .push_bind(*values.next().expect("zero is a representative score"))
+        .push(" AS UNSIGNED) AS ")
+        .push(field.column());
+    for &value in values {
+        query
+            .push(" UNION ALL SELECT CAST(")
+            .push_bind(value)
+            .push(" AS UNSIGNED)");
+    }
+}
+
+impl ScoreProbes {
+    fn push_resolves(
+        &self, query: &mut QueryBuilder<MySql>, policy: &CompiledPolicy, database_time_micros: Option<i64>,
+        branch: Option<i64>,
+    ) {
+        // Shadow the missing read_heat row with one consistent pair of
+        // scores throughout the real filter and first-match expressions.
+        query.push("EXISTS (SELECT 1 FROM (SELECT samples.read_samples, bytes.read_bytes FROM (");
+        push_probe_column(query, ReadScore::Samples, &self.samples);
+        query.push(") AS samples CROSS JOIN (");
+        push_probe_column(query, ReadScore::Bytes, &self.bytes);
+        query.push(") AS bytes) AS read_heat WHERE ");
+        policy.push_branch_match(query, database_time_micros, branch);
+        query.push(" IS NOT NULL)");
     }
 }
 
@@ -167,10 +264,11 @@ impl HeatProfile {
     pub(crate) async fn sample_batch(
         &self, pool: &MySqlPool, policy: &CompiledPolicy, mut after: [u8; 16],
     ) -> Result<(usize, [u8; 16]), PolicyError> {
-        let mut fids = batch_fids(pool, policy, after, self.config.batch_size).await?;
+        let root = policy.namespace_root(&self.filesystem.mount_path).await?;
+        let mut fids = batch_fids(pool, policy, root.as_ref(), after, self.config.batch_size).await?;
         if fids.is_empty() && after != [0; 16] {
             after = [0; 16];
-            fids = batch_fids(pool, policy, after, self.config.batch_size).await?;
+            fids = batch_fids(pool, policy, root.as_ref(), after, self.config.batch_size).await?;
         }
         if fids.is_empty() {
             return Ok((0, [0; 16]));
@@ -228,10 +326,10 @@ pub(super) const UNKNOWN_SCORES: &str =
     " JOIN (SELECT NULL AS read_samples, NULL AS read_bytes, NULL AS heat_status) AS read_heat ";
 
 async fn batch_fids(
-    pool: &MySqlPool, policy: &CompiledPolicy, after: [u8; 16], limit: u16,
+    pool: &MySqlPool, policy: &CompiledPolicy, root: Option<&[u8; 16]>, after: [u8; 16], limit: u16,
 ) -> Result<Vec<LuFid>, PolicyError> {
     let mut query = QueryBuilder::new("");
-    policy.push_namespace_paths(&mut query, None);
+    policy.push_namespace_paths(&mut query, root, None);
     query.push("SELECT object_id FROM scoped_entries AS entries");
     query
         .push(UNKNOWN_SCORES)
@@ -445,8 +543,19 @@ struct PreviewTotals {
     bytes: u64,
 }
 
-pub(super) fn missing_reason(profile: Option<&HeatProfile>) -> &'static str {
-    if profile.is_some() { MISSING } else { NOT_CONFIGURED }
+pub(crate) fn push_unavailable_sample_reason(
+    query: &mut QueryBuilder<MySql>, policy: &CompiledPolicy, profile: Option<&HeatProfile>,
+    database_time_micros: Option<i64>, branch: Option<i64>,
+) {
+    query.push("CASE WHEN read_heat.read_samples IS NULL");
+    if let Some(probes) = &policy.heat_probes {
+        query.push(" AND ");
+        probes.push_resolves(query, policy, database_time_micros, branch);
+    }
+    query
+        .push(" THEN COALESCE(read_heat.heat_status, ")
+        .push_bind(if profile.is_some() { MISSING } else { NOT_CONFIGURED })
+        .push(") END");
 }
 
 pub(super) async fn preview<Revision>(
@@ -460,15 +569,16 @@ pub(super) async fn preview<Revision>(
         .begin_with("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
         .await?;
     let now = Utc::now();
-    let missing = missing_reason(profile);
     // Compute candidate sums and deferred counts from the same snapshot.
-    let mut query = QueryBuilder::new(format!(
-        "SELECT CASE WHEN matched IS NULL THEN COALESCE(heat_status, '{missing}') END AS deferred_reason,
+    let mut query = QueryBuilder::new(
+        "SELECT CASE WHEN matched IS NULL THEN heat_reason END AS deferred_reason,
          CAST(COUNT(*) AS UNSIGNED) AS row_count,
          CAST(SUM(matched IS TRUE) AS UNSIGNED) AS candidate_count,
          CAST(SUM(IF(matched IS TRUE, size, 0)) AS UNSIGNED) AS bytes
-         FROM (SELECT size, heat_status, "
-    ));
+         FROM (SELECT size, ",
+    );
+    push_unavailable_sample_reason(&mut query, policy, profile, None, None);
+    query.push(" AS heat_reason, ");
     policy.push_match(&mut query, None);
     query.push(" AS matched FROM scoped_entries AS entries ");
     if let Some(profile) = profile {
@@ -583,14 +693,14 @@ pub(crate) fn push_scores(
 
 pub(crate) async fn dispatch_deferrals(
     tx: &mut sqlx::Transaction<'_, MySql>, policy: &CompiledPolicy, profile: &HeatProfile, now: DateTime<Utc>,
-    database_time_micros: Option<i64>, after: &[u8], through: Option<&[u8]>,
+    root: Option<&[u8; 16]>, database_time_micros: Option<i64>, range: (&[u8], Option<&[u8]>),
 ) -> Result<BTreeMap<String, u64>, PolicyError> {
+    let (after, through) = range;
     let mut query = QueryBuilder::new("");
-    policy.push_namespace_paths(&mut query, None);
-    query.push("SELECT COALESCE(heat_status, ");
-    query
-        .push_bind(MISSING)
-        .push(") AS reason, CAST(COUNT(*) AS UNSIGNED) FROM scoped_entries AS entries ");
+    policy.push_namespace_paths(&mut query, root, None);
+    query.push("SELECT ");
+    push_unavailable_sample_reason(&mut query, policy, Some(profile), database_time_micros, None);
+    query.push(" AS reason, CAST(COUNT(*) AS UNSIGNED) FROM scoped_entries AS entries ");
     push_scores(&mut query, profile, now, None);
     query
         .push(" WHERE entries.filesystem_id = ")
@@ -602,7 +712,7 @@ pub(crate) async fn dispatch_deferrals(
     }
     query.push(" AND ");
     policy.push_match(&mut query, database_time_micros);
-    query.push(" IS NULL GROUP BY reason");
+    query.push(" IS NULL GROUP BY reason HAVING reason IS NOT NULL");
     Ok(query.build_query_as().fetch_all(&mut **tx).await?.into_iter().collect())
 }
 

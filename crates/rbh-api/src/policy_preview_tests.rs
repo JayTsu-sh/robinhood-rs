@@ -91,7 +91,9 @@ async fn scoped_draft_preview_evaluates_all_links_without_creating_a_policy_or_r
             EntryKind::Directory,
             0,
             2,
-            Some(EntryKey::new(filesystem.clone(), parent)),
+            // A subtree scan can clear the first directory's parent in the
+            // entry row while its previously indexed namespace edge survives.
+            (dir != allowed).then(|| EntryKey::new(filesystem.clone(), parent)),
         )
         .await;
         link(dir, parent, name).await;
@@ -168,6 +170,48 @@ async fn scoped_draft_preview_evaluates_all_links_without_creating_a_policy_or_r
             .iter()
             .any(|sample| sample["rule"] == "matches-path")
     );
+    namespace["spec"]["target"]["where"] = json!({"field": "object.path", "op": "eq", "value": "/a"});
+    let response = server.post("/api/policies/preview").json(&namespace).await;
+    response.assert_status_ok();
+    assert_eq!(response.json::<serde_json::Value>()["candidateCount"], 0);
+
+    // On a first scan of /team, there may be no evidence of its parent at all.
+    // A false short-path match would enter the preview's scope-deferral count.
+    assert!(
+        entries
+            .remove_scoped_namespace_edge(&filesystem, root, b"team")
+            .await
+            .unwrap()
+    );
+    let response = server.post("/api/policies/preview").json(&namespace).await;
+    response.assert_status_ok();
+    let first_subtree_scan = response.json::<serde_json::Value>();
+    assert_eq!(first_subtree_scan["candidateCount"], 0);
+    assert_eq!(first_subtree_scan["directoryScope"]["deferredByReason"], json!({}));
+
+    namespace["spec"]["target"]["where"] = json!({"all": [
+        {"field": "object.size", "op": "eq", "value": 100},
+        {"field": "object.name", "op": "ne", "value": "other"}
+    ]});
+    let response = server.post("/api/policies/preview").json(&namespace).await;
+    response.assert_status_ok();
+    assert_eq!(
+        response.json::<serde_json::Value>()["directoryScope"]["deferredByReason"],
+        json!({})
+    );
+    namespace["spec"]["target"]["where"]["all"][1] =
+        json!({"not": {"field": "object.name", "op": "eq", "value": "other"}});
+    let response = server.post("/api/policies/preview").json(&namespace).await;
+    response.assert_status_ok();
+    assert_eq!(
+        response.json::<serde_json::Value>()["directoryScope"]["deferredByReason"],
+        json!({})
+    );
+    link(allowed, root, "team").await;
+    let response = server.post("/api/policies/preview").json(&namespace).await;
+    response.assert_status_ok();
+    assert_eq!(response.json::<serde_json::Value>()["candidateCount"], 1);
+
     assert_eq!(
         preview["directoryScope"],
         json!({
@@ -210,6 +254,28 @@ async fn scoped_draft_preview_evaluates_all_links_without_creating_a_policy_or_r
     assert_eq!(heat["candidateCount"], 0);
     assert_eq!(heat["directoryScope"], preview["directoryScope"]);
     assert_eq!(heat["readHeat"]["deferredByReason"], json!({"heat_not_configured": 1}));
+    assert!(
+        heat["sampleFiles"].as_array().unwrap().iter().any(|sample| {
+            sample["outcome"] == "condition_unknown" && sample["heatReason"] == "heat_not_configured"
+        })
+    );
+
+    let mut residence = document.clone();
+    residence["spec"]["target"]["where"] = json!({"field": "object.size", "op": "gte", "value": 64});
+    residence["spec"]["rules"]["entries"][0]["action"]["params"]["minResidence"] = "7d".into();
+    let response = server.post("/api/policies/preview").json(&residence).await;
+    response.assert_status_ok();
+    let residence = response.json::<serde_json::Value>();
+    assert_eq!(residence["candidateCount"], 0);
+    let samples = residence["sampleFiles"].as_array().unwrap();
+    assert!(samples.iter().any(|sample| {
+        sample["paths"] == json!(["/team/a", "/team/project/a"]) && sample["outcome"] == "residence_pending"
+    }));
+    assert!(
+        samples
+            .iter()
+            .any(|sample| { sample["paths"] == json!(["/team/too-small"]) && sample["outcome"] == "filtered" })
+    );
 
     let listed = server.get("/api/policies?configuredOnly=true").await;
     listed.assert_status_ok();

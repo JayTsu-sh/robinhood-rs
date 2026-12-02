@@ -5,13 +5,21 @@ export interface DirectoryScopeSummary {
   deferredByReason: Record<string, number>;
 }
 
+export interface ReadHeatPreview {
+  clients: string[];
+  decay: { periodSeconds: number; percentage: number } | null;
+  maxAgeSeconds: number | null;
+  deferredByReason: Record<string, number>;
+}
+
 export interface PolicyPreview {
   revision: number | null;
   candidateCount: number;
   estimatedBytes: number;
   estimatedBytesExact?: string;
   directoryScope?: DirectoryScopeSummary;
-  sampleFiles?: { fid: string; paths: string[]; rule: string | null; outcome: string }[];
+  readHeat?: ReadHeatPreview;
+  sampleFiles?: { fid: string; paths: string[]; rule: string | null; outcome: string; heatReason?: string }[];
 }
 
 export function previewPolicyDocument(document: object, signal: AbortSignal) {

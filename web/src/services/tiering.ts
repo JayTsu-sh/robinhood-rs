@@ -71,6 +71,7 @@ export interface FilesystemResource {
   mdts?: MdtResource[] | null;
   mdtReason?: string | null;
   tieringAvailable: boolean;
+  readHeatConfigured?: boolean;
   reason: string | null;
 }
 
