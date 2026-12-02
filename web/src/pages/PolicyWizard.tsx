@@ -105,6 +105,8 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     previewRequest.current?.abort();
     setPreview(undefined);
     setStep(0);
+    setViaPreview(false);
+    setPreviewFrom(0);
     setConfirmed(0);
     setInvalid([{ name: ['clusterId'], message }]);
   }, [form]);
@@ -124,6 +126,8 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     previewRequest.current?.abort();
     setPreview(undefined);
     setStep(0);
+    setViaPreview(false);
+    setPreviewFrom(0);
     setConfirmed(0);
   }, [form, poolsKey, values.filesystem, values.sourcePool, values.targetPool, membershipError]);
 
@@ -181,6 +185,8 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
       }
       if (issues.length) {
         setStep(stage);
+        setViaPreview(false);
+        setPreviewFrom(0);
         setConfirmed((previous) => Math.min(previous, stage));
         setInvalid(issues);
         invalidatePreview();
@@ -195,9 +201,10 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     const config = readValues();
     if (validate(config, [step])) {
       setValues(config);
-      setConfirmed((previous) => Math.max(previous, step + 1));
+      // Only confirming the next contiguous step can advance create-mode progress.
+      setConfirmed((previous) => step <= previous ? Math.max(previous, step + 1) : previous);
       setStep(step + 1);
-      setViaPreview(false);
+      setViaPreview(false); setPreviewFrom(0);
     }
   }
 
@@ -208,6 +215,8 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     setBase(revision);
     setSettings(policy);
     setStep(0);
+    setViaPreview(false);
+    setPreviewFrom(0);
     setConfirmed(0);
     setDirty(modified);
     setInvalid([]);
@@ -303,6 +312,8 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
           await retryResources();
         } else if (field) {
           setStep(0);
+          setViaPreview(false);
+          setPreviewFrom(0);
           setConfirmed(0);
           setInvalid([{ name: [field], message }]);
           invalidatePreview();
@@ -324,7 +335,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
       <div className="rbh-wizard-scroll" ref={scrollRef}>
         <Card className="rbh-card rbh-wizard-steps">
           <Steps current={step} labelPlacement="vertical"
-            onChange={(index) => { if (!isEdit) return; setStep(index); setInvalid([]); setViaPreview(false); }}
+            onChange={(index) => { if (!isEdit) return; setStep(index); setInvalid([]); setViaPreview(false); setPreviewFrom(0); }}
             items={steps.map(({ short }, index) => ({
               title: short, disabled: busy || (!isEdit && index > confirmed), status: index < confirmed && index !== step ? 'finish' : undefined,
             }))} />
@@ -373,8 +384,8 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
           </Flex>
           <Flex gap={8} wrap>
             {step === 5 && viaPreview
-              ? <Button disabled={busy} onClick={() => { setInvalid([]); setViaPreview(false); setStep(previewFrom); }}>返回步骤</Button>
-              : <Button disabled={step === 0 || busy} onClick={() => { setInvalid([]); setViaPreview(false); setStep(step - 1); }}>上一步</Button>}
+              ? <Button disabled={busy} onClick={() => { setInvalid([]); setViaPreview(false); setPreviewFrom(0); setStep(previewFrom); }}>返回步骤</Button>
+              : <Button disabled={step === 0 || busy} onClick={() => { setInvalid([]); setViaPreview(false); setPreviewFrom(0); setStep(step - 1); }}>上一步</Button>}
             {step < 5 && <Button disabled={busy || recoveryRequired} type="primary" onClick={next}>下一步</Button>}
           </Flex>
           <Flex style={{ flex: 1 }} justify="end" gap={8} wrap>

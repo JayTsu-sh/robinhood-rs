@@ -97,7 +97,7 @@ export interface PolicySettings {
   mode: ActivationMode;
 }
 
-export interface DirectoryScope { root: string; excludedSubtrees: string[]; recursive?: boolean }
+export interface DirectoryScope { root: string; excludedSubtrees?: string[]; recursive?: boolean }
 type Condition = true | ClauseExpression | { all: ClauseExpression[] } | { any: ClauseExpression[] };
 interface ClauseExpression { field: Field; op: string; value: string | number }
 export interface PolicyAction {
@@ -343,8 +343,14 @@ export function readEditablePolicy(document: PolicyDefinition) {
       pauseErrorRate: spec.execution.failurePause && String(spec.execution.failurePause.percent),
       pauseMinFailures: spec.execution.failurePause && String(spec.execution.failurePause.minFailures),
     };
+    // The API treats omitted excludedSubtrees as an empty list.
+    const normalizedInput = scope && !Object.hasOwn(scope, 'excludedSubtrees')
+      ? { ...document, spec: { ...spec, target: {
+        ...spec.target, directoryScope: { ...scope, excludedSubtrees: [] },
+      } } }
+      : document;
     // Only configurations that can be submitted without losing fields are editable.
-    return equalJson(document, policyDocument(decoded, settings)) ? { values: decoded, settings } : null;
+    return equalJson(normalizedInput, policyDocument(decoded, settings)) ? { values: decoded, settings } : null;
   } catch {
     return null;
   }
