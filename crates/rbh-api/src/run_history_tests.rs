@@ -58,6 +58,10 @@ async fn insert_run(entries: &EntryStore, policy: u64, revision: u64, state: &st
 async fn migration_alerts_count_recent_confirmed_automatic_reversals_for_both_policies() {
     let (entries, server, cooling, filesystem) = history_fixture("reversals").await;
     let (_, _, warming, _) = history_fixture("reverse-policy").await;
+    let (_, _, retiring, _) = history_fixture("deleted-reversal-policy").await;
+    let retired_manual = insert_run(&entries, retiring, 1, "finished", "manual").await;
+    let retired_manual_return = insert_run(&entries, retiring, 1, "finished", "manual").await;
+    let retired_scheduled = insert_run(&entries, retiring, 1, "finished", "scheduled").await;
     let down = insert_run(&entries, cooling, 1, "finished", "scheduled").await;
     let up = insert_run(&entries, warming, 1, "finished", "scheduled").await;
     let down_again = insert_run(&entries, cooling, 1, "finished", "scheduled").await;
@@ -89,6 +93,14 @@ async fn migration_alerts_count_recent_confirmed_automatic_reversals_for_both_po
         (9, down, "hot", "cold", 300),
         (9, unresolved, "cold", "other", 160),
         (9, up, "cold", "hot", 200),
+        // Removing the manual moves must never splice the surviving policies together.
+        (10, down, "hot", "cold", 400),
+        (10, retired_manual, "cold", "hot", 300),
+        (10, retired_manual_return, "hot", "cold", 200),
+        (10, up, "cold", "hot", 100),
+        // Cache an alert involving the retiring policy to check eviction at commit.
+        (11, retired_scheduled, "hot", "cold", 300),
+        (11, up, "cold", "hot", 200),
     ] {
         let observed_pool = if file == 5 && run == up { "other" } else { target };
         let observed_age_seconds = if file == 7 && run == down { 90_000 } else { age_seconds };
@@ -122,6 +134,19 @@ async fn migration_alerts_count_recent_confirmed_automatic_reversals_for_both_po
         .iter()
         .filter(|alert| alert["filesystem"] == filesystem)
         .collect();
+    assert_eq!(matching.len(), 2, "{alerts:?}");
+    let retiring_id = retiring.to_string();
+    assert!(matching.iter().any(|alert| alert["secondPolicyId"] == retiring_id));
+
+    server
+        .delete(&format!("/api/policies/{retiring}"))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let alerts = server.get("/api/policies/migration-alerts").await.json::<Vec<Value>>();
+    let matching: Vec<_> = alerts
+        .iter()
+        .filter(|alert| alert["filesystem"] == filesystem)
+        .collect();
     assert_eq!(matching.len(), 1, "{alerts:?}");
     let alert = matching[0];
     assert_eq!(alert["firstPolicyId"], cooling.to_string());
@@ -132,6 +157,64 @@ async fn migration_alerts_count_recent_confirmed_automatic_reversals_for_both_po
     assert_eq!(alert["repeatedFiles"], 1);
     assert_eq!(alert["latestRunId"], down_again.to_string());
     assert!(alert["latestAt"].is_string());
+
+    check_barrier_expiry(&entries, &filesystem, retiring).await;
+}
+
+async fn check_barrier_expiry(entries: &EntryStore, filesystem: &str, fixture_policy_id: u64) {
+    // Reserve synthetic operation IDs above the real operations in this test database.
+    let first_id = (1_u64 << 63) + 1024 * fixture_policy_id;
+    let recent_id = first_id + 1001;
+    let future_id = recent_id + 1;
+    let fid = fid_codec::encode(&LuFid::new(0x200000401, 12, 0));
+    let mut insert =
+        sqlx::QueryBuilder::new("INSERT INTO migration_alert_barriers (operation_id, filesystem, fid, finished_at) ");
+    insert.push_values(first_id..=future_id, |mut row, id| {
+        let timestamp = match id {
+            id if id == recent_id => "UTC_TIMESTAMP(6) - INTERVAL 23 HOUR",
+            id if id == future_id => "UTC_TIMESTAMP(6) + INTERVAL 1 HOUR",
+            _ => "UTC_TIMESTAMP(6) - INTERVAL 25 HOUR",
+        };
+        row.push_bind(id)
+            .push_bind(filesystem)
+            .push_bind(fid.as_slice())
+            .push(timestamp);
+    });
+    insert.build().execute(entries.pool()).await.unwrap();
+
+    let store = rbh_policy::PolicyStore::new(entries.pool().clone());
+    assert_eq!(store.purge_expired_migration_alert_barriers().await.unwrap(), 1000);
+    let remaining_expired: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM migration_alert_barriers WHERE operation_id >= ? AND operation_id < ?",
+    )
+    .bind(first_id)
+    .bind(recent_id)
+    .fetch_one(entries.pool())
+    .await
+    .unwrap();
+    assert!(remaining_expired > 0, "one cleanup must leave work for the next batch");
+
+    // Other fixtures can contribute expired rows in the same disposable database.
+    let expired: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM migration_alert_barriers WHERE finished_at < UTC_TIMESTAMP(6) - INTERVAL 24 HOUR",
+    )
+    .fetch_one(entries.pool())
+    .await
+    .unwrap();
+    for _ in 0..(expired as u64).div_ceil(1000) {
+        let count = store.purge_expired_migration_alert_barriers().await.unwrap();
+        assert!((1..=1000).contains(&count));
+    }
+    assert_eq!(store.purge_expired_migration_alert_barriers().await.unwrap(), 0);
+    let remaining: Vec<u64> = sqlx::query_scalar(
+        "SELECT operation_id FROM migration_alert_barriers WHERE operation_id BETWEEN ? AND ? ORDER BY operation_id",
+    )
+    .bind(first_id)
+    .bind(future_id)
+    .fetch_all(entries.pool())
+    .await
+    .unwrap();
+    assert_eq!(remaining, [recent_id, future_id]);
 }
 
 #[tokio::test]
@@ -280,8 +363,6 @@ async fn run_history_filters_before_paging_and_reads_pinned_revisions() {
     assert_eq!(row["idExact"], policy.to_string());
     assert_eq!(row["revisionExact"], "9007199254740993");
 
-    let response = server.delete(&format!("/api/policies/{policy}")).await;
-    response.assert_status(StatusCode::NO_CONTENT);
     let response = server.get(&format!("/api/runs/{old}")).await;
     response.assert_status_ok();
     let run = response.json::<Value>();
@@ -297,6 +378,24 @@ async fn run_history_filters_before_paging_and_reads_pinned_revisions() {
     assert!(run.get("requestedBy").is_none());
     assert_eq!(run["estimatedBytesExact"], "9007199254740993");
     assert!(run["startedAt"].is_null());
+    sqlx::query("INSERT INTO policy_run_controls (run_id, action) VALUES (?, 'pause')")
+        .bind(old)
+        .execute(entries.pool())
+        .await
+        .unwrap();
+    let response = server.delete(&format!("/api/policies/{policy}")).await;
+    response.assert_status(StatusCode::NO_CONTENT);
+    for id in [old, recent] {
+        server.get(&format!("/api/runs/{id}")).await.assert_status_not_found();
+    }
+    assert_eq!(server.get(&list).await.json::<Value>()["items"], json!([]));
+    let controls: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM policy_run_controls WHERE run_id = ?")
+        .bind(old)
+        .fetch_one(entries.pool())
+        .await
+        .unwrap();
+    assert_eq!(controls, 0);
+    server.get(&format!("/api/runs/{unrelated}")).await.assert_status_ok();
     let revision = server.get(&format!("/api/policies/{policy}/revisions/1")).await;
     revision.assert_status_ok();
     assert_eq!(

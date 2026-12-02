@@ -14,10 +14,10 @@ import { statisticIcon } from '@/components/Statistic';
 import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { CapacityStatus, MountStatus, STALE_AFTER_SECONDS, staleLabel, useObservationClock } from '@/components/ResourceStatus';
 import {
-  HealthWarning, PoolFailureList, failedPools, filesystemAbnormal, memberHealth, mountIssueDetail, reasonText,
+  HealthWarning, PoolFailureList, failedPools, filesystemAbnormal, memberHealth, mountAbnormal, mountIssueDetail, reasonText,
   type ClusterHealth,
 } from '@/services/resourceHealth';
-import { withLiveMountStatus, type ResourceRegistration } from '@/services/resourceManagement';
+import { type ResourceRegistration } from '@/services/resourceManagement';
 import { filesystemDetailsPath, listFilesystems, type FilesystemResource } from '@/services/tiering';
 import { useInventory } from '@/services/useInventory';
 import { useResourceEvents } from '@/services/useResourceEvents';
@@ -86,7 +86,7 @@ function resourceColumns(
             node: <Button type="link" size="small" danger className="lustre-table-button lustre-removal-button"
               onClick={() => selectRemoval(registration)}>移除</Button>,
           });
-          if (mountStatus !== 'mounted' && registration.lastMountError && !registration.removePending) {
+          if (mountStatus === 'abnormal' && !registration.removePending) {
             actions.push({
               key: 'retry',
               title: '重试挂载',
@@ -122,9 +122,9 @@ function resourceColumns(
         return (
           <div className="lustre-status-cell">
             <MountStatus status={mountStatus} />
-            {mountStatus !== 'mounted' && error && (
+            {mountStatus === 'abnormal' && error && (
               <Popover title="最近挂载失败" trigger="click" content={<div className="lustre-mount-error">{error}</div>}>
-                <Button type="link" size="small" className="lustre-table-button">挂载异常</Button>
+                <Button type="link" size="small" className="lustre-table-button">错误详情</Button>
               </Popover>
             )}
           </div>
@@ -143,13 +143,12 @@ function resourceColumns(
             </div>
           );
         }
-        const labels = { normal: '正常', abnormal: '异常', pending: '待确认' };
+        const labels = { normal: '正常', abnormal: '异常' };
         return (
           <div className="lustre-status-cell">
             <Tag color={health === 'normal' ? 'success' : health === 'abnormal' ? 'error' : 'default'}>{labels[health]}</Tag>
             {resource.observedAt !== null && now - resource.observedAt >= STALE_AFTER_SECONDS
               && <Tag color="warning">{staleLabel('快照')}</Tag>}
-            {health === 'pending' && <div className="lustre-cell-note">{reasonText(resource.reason) ?? '正在等待首次资源快照'}</div>}
             {health === 'abnormal' && mountIssueDetail(resource) &&
               <div className="lustre-cell-note lustre-long-value">{mountIssueDetail(resource)}</div>}
             {filesystemAbnormal(resource) && (
@@ -166,7 +165,7 @@ function resourceColumns(
       title: '容量使用',
       width: 340,
       render: (_, { resource }) => {
-        if (!resource) return '--';
+        if (!resource || mountAbnormal(resource)) return EMPTY_TEXT;
         const { capacity } = resource;
         const sample = capacity.sample;
         return <>
@@ -227,7 +226,6 @@ export default function Resources() {
   const navigate = useNavigate();
   const location = useLocation();
   const filter = params.get('health');
-  // pending 筛选随统计卡一并删除：未知 health 值一律按无筛选处理（展示全量）。
   const healthFilter = filter === 'normal' || filter === 'abnormal' || filter === 'unassigned'
     ? filter : null;
   const detailId = params.get('filesystem');
@@ -255,9 +253,8 @@ export default function Resources() {
     wasDetailOpen.current = Boolean(detailId);
   }, [detailId, refresh, reloadManagement]);
 
-  const allRows: ClusterRow[] = (state.status === 'ready' ? state.data : []).map((snapshot) => {
-    const registration = registrations.get(snapshot.id);
-    const resource = withLiveMountStatus(snapshot, registration);
+  const allRows: ClusterRow[] = (state.status === 'ready' ? state.data : []).map((resource) => {
+    const registration = registrations.get(resource.id);
     return {
       key: resource.id, resource, registration, mountPath: resource.mountPath, mountStatus: resource.mountStatus,
       source: resource.mount?.source || registration?.source, health: memberHealth(resource),
@@ -276,14 +273,12 @@ export default function Resources() {
       continue;
     }
     const previous = clusters.get(id);
-    if (!previous || health === 'abnormal' || (previous === 'normal' && health === 'pending')) {
+    if (!previous || health === 'abnormal') {
       clusters.set(id, health);
     }
   }
-  // pending 集群不单独成项也不并入异常（评审决定删除待确认统计）：处于 pending
-  // 的集群不计入任何一项，三项之和可能小于集群总数，属已知取舍。
   const healthCounts = { normal: 0, abnormal: 0 };
-  for (const health of clusters.values()) if (health !== 'pending') healthCounts[health] += 1;
+  for (const health of clusters.values()) healthCounts[health] += 1;
   const rows = allRows.filter(({ registration }) => {
     const id = registration?.cluster?.id;
     // 归属信息不可用时统计与筛选都无从计算：保留全量行，不能把列表过滤成空。

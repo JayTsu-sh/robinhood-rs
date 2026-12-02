@@ -9,6 +9,7 @@ mod repository;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use application::{ResourceObservations, ResourceUpdate};
+pub use collector::MountLookup;
 pub use observation::{ResourceSnapshot, ResourceView};
 
 fn unix_now() -> u64 {

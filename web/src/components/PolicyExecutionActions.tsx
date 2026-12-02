@@ -15,7 +15,7 @@ type Action = keyof typeof labels;
 const explanations: Record<Exclude<Action, 'run'>, string> = {
   enable: '启用后可以手动运行，策略也会按配置自动触发。',
   disable: '停用后会停止后续运行和新文件处理。已开始的文件操作仍可能完成。',
-  delete: '删除后会停止后续运行，并解除策略与文件系统的关联。历史版本和执行记录将保留。',
+  delete: '删除后将停止后续运行，解除策略与文件系统的关联，并删除该策略的全部执行记录。',
 };
 
 interface Props {

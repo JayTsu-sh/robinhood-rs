@@ -20,7 +20,7 @@ use rbh_policy::PolicyStore;
 use serde::{Deserialize, Serialize};
 use tower_http::{services::ServeDir, trace::TraceLayer};
 
-use crate::handlers::ApiError;
+use crate::{ResourceAdministration, handlers::ApiError};
 
 pub(crate) fn router(resources: ResourceObservations, policies: PolicyStore, assets_dir: PathBuf) -> Router {
     let resources = Router::new()
@@ -80,11 +80,13 @@ impl ConsoleFilesystem {
 #[tracing::instrument(skip_all)]
 async fn list_filesystems(
     State(resources): State<ResourceObservations>, Extension(policies): Extension<PolicyStore>,
+    admin: Option<Extension<ResourceAdministration>>,
 ) -> Result<Response, ApiError> {
-    let rows: Vec<_> = resources
-        .list()
-        .await
-        .map_err(snapshot_error)?
+    let mut rows = resources.list().await.map_err(snapshot_error)?;
+    if let Some(Extension(admin)) = admin {
+        admin.apply_live_mounts(&mut rows).await;
+    }
+    let rows: Vec<_> = rows
         .into_iter()
         .map(|resource| ConsoleFilesystem::new(resource, &policies))
         .collect();
@@ -99,13 +101,16 @@ struct FilesystemQuery {
 #[tracing::instrument(skip_all, fields(filesystem = %query.filesystem))]
 async fn get_filesystem(
     State(resources): State<ResourceObservations>, Extension(policies): Extension<PolicyStore>,
-    Query(query): Query<FilesystemQuery>,
+    admin: Option<Extension<ResourceAdministration>>, Query(query): Query<FilesystemQuery>,
 ) -> Result<Response, ApiError> {
-    let resource = resources
+    let mut resource = resources
         .get(&query.filesystem)
         .await
         .map_err(snapshot_error)?
         .ok_or_else(|| ApiError::NotFound(format!("Lustre 文件系统 {} 未注册", query.filesystem)))?;
+    if let Some(Extension(admin)) = admin {
+        admin.apply_live_mounts(std::slice::from_mut(&mut resource)).await;
+    }
     let response = ConsoleFilesystem::new(resource, &policies);
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(response)).into_response())
 }

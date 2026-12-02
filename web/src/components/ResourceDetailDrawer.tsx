@@ -11,11 +11,11 @@ import {
 } from '@/components/ResourceStatus';
 import { getFilesystem, listTieringPolicies, type FilesystemResource } from '@/services/tiering';
 import {
-  PoolFailureList, failedPools, filesystemAbnormal, mountIssueDetail, reasonText,
+  PoolFailureList, failedPools, filesystemAbnormal, mountAbnormal, mountIssueDetail, reasonText,
 } from '@/services/resourceHealth';
 import { useInventory } from '@/services/useInventory';
 import { useResourceEvents } from '@/services/useResourceEvents';
-import { withLiveMountStatus, type ResourceRegistration } from '@/services/resourceManagement';
+import { type ResourceRegistration } from '@/services/resourceManagement';
 import ResourceStorage from '@/pages/ResourceStorage';
 import '@/pages/resource-details.css';
 
@@ -58,7 +58,7 @@ function HealthSummary({ resource, mountError }: { resource: FilesystemResource;
     {
       label: '挂载点',
       status: <><MountStatus status={resource.mountStatus} />{readOnly && <Tag color="warning">异常</Tag>}</>,
-      detail: resource.mountStatus === 'unknown' && pending && !mountError ? null : mountDetail,
+      detail: mountDetail,
     },
     {
       label: '文件系统',
@@ -100,17 +100,19 @@ function Overview({ resource, now, mountError }: { resource: FilesystemResource;
         </Space>
       </Card>
       <Card className="rbh-card" title={<SectionHeading>容量摘要</SectionHeading>}>
-        <div className="resource-capacity-status">
-          <CapacityStatus capacity={capacity} now={now} hideFresh />
-        </div>
-        {/* 与列表、OST、MDT 共用同一格式化与配色，概览不再并排四格。 */}
-        <CapacityBar label="文件系统容量使用率" className="resource-capacity-summary"
-          sample={capacity.sample ? {
-            total: capacity.sample.totalBytes,
-            used: capacity.sample.usedBytes,
-            available: capacity.sample.availableBytes,
-            ratio: capacity.sample.usedRatio,
-          } : null} />
+        {mountAbnormal(resource) ? <CapacityBar sample={null} /> : <>
+          <div className="resource-capacity-status">
+            <CapacityStatus capacity={capacity} now={now} hideFresh />
+          </div>
+          {/* 与列表、OST、MDT 共用同一格式化与配色，概览不再并排四格。 */}
+          <CapacityBar label="文件系统容量使用率" className="resource-capacity-summary"
+            sample={capacity.sample ? {
+              total: capacity.sample.totalBytes,
+              used: capacity.sample.usedBytes,
+              available: capacity.sample.availableBytes,
+              ratio: capacity.sample.usedRatio,
+            } : null} />
+        </>}
       </Card>
       <Card className="rbh-card" title={<SectionHeading>关联分层策略</SectionHeading>}>
         <RelatedPolicies filesystem={resource.id} />
@@ -178,7 +180,7 @@ export default function ResourceDetailDrawer({ id, onClose }: Props) {
   const requestedTab = params.get('tab');
   const tab = requestedTab === 'storage' || requestedTab === 'mount' ? requestedTab : 'overview';
   const now = useObservationClock();
-  const resource = state.status === 'ready' && state.data ? withLiveMountStatus(state.data, registration) : null;
+  const resource = state.status === 'ready' ? state.data : null;
 
   function changeTab(key: string) {
     const next = new URLSearchParams(params);

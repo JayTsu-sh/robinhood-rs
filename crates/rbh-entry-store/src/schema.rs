@@ -7,6 +7,7 @@ const SCHEMA_VERSION: u32 = 1;
 const REQUIRED_TABLES: &[&str] = &[
     "changelog_cursor",
     "classifiers",
+    "console_lustre_mount_attempts",
     "console_lustre_resource_ids",
     "console_lustre_resources",
     "entries",
@@ -14,6 +15,7 @@ const REQUIRED_TABLES: &[&str] = &[
     "filesystem_resource_snapshots",
     "filesystems",
     "lustre_read_heat",
+    "migration_alert_barriers",
     "names",
     "policies",
     "policy_configuration_lock",
@@ -25,6 +27,7 @@ const REQUIRED_TABLES: &[&str] = &[
     "policy_runs",
     "policy_worker_lock",
     "removed_entries",
+    "retired_console_filesystem_ids",
     "scoped_entries",
     "scoped_namespace_edges",
     "scoped_removed_entries",
@@ -100,7 +103,10 @@ mod tests {
     fn checks_schema_version_and_matches_schema_sql() {
         assert!(matches!(
             check_version(0),
-            Err(StoreError::SchemaVersion { actual: 0, expected: 1 })
+            Err(StoreError::SchemaVersion {
+                actual: 0,
+                expected: SCHEMA_VERSION
+            })
         ));
         assert!(check_version(SCHEMA_VERSION).is_ok());
         assert!(

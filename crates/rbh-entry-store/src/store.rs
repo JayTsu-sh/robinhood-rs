@@ -150,6 +150,10 @@ impl EntryStore {
                 .fetch_one(&mut **tx)
                 .await?;
         require_registration_origin(&config.id, origin, "deployment")?;
+        // Lock the live catalog key first, in the same order as retirement.
+        if Self::console_id_retired(&config.id, tx).await? {
+            require_registration_origin(&config.id, "console".to_owned(), "deployment")?;
+        }
 
         sqlx::query("UPDATE filesystems SET backend_kind = ?, mount_path = ?, capabilities = ? WHERE id = ?")
             .bind(config.backend.as_str())
@@ -177,10 +181,29 @@ impl EntryStore {
         .execute(&mut **tx)
         .await;
         match result {
-            Ok(_) => Ok(true),
+            Ok(_) => {
+                if Self::console_id_retired(&config.id, tx).await? {
+                    sqlx::query("DELETE FROM filesystems WHERE id = ?")
+                        .bind(config.id.as_str())
+                        .execute(&mut **tx)
+                        .await?;
+                    return Ok(false);
+                }
+                Ok(true)
+            }
             Err(sqlx::Error::Database(error)) if error.is_unique_violation() => Ok(false),
             Err(error) => Err(error.into()),
         }
+    }
+
+    async fn console_id_retired(id: &FileSystemId, tx: &mut sqlx::MySqlTransaction<'_>) -> Result<bool> {
+        let reservation: Option<String> = sqlx::query_scalar(
+            "SELECT CAST(filesystem_id AS CHAR) FROM retired_console_filesystem_ids WHERE filesystem_id = ? FOR UPDATE",
+        )
+        .bind(id.as_str())
+        .fetch_optional(&mut **tx)
+        .await?;
+        Ok(reservation.is_some())
     }
 
     /// Restore the catalog configuration committed with a console registration.

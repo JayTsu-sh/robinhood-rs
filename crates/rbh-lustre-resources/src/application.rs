@@ -5,13 +5,14 @@ use std::{
 };
 
 use futures_util::{Stream, future::join_all, stream};
+use lustre_api::{LustreApiError, pools::PoolMount};
 use rbh_entry_store::{BackendKind, FileSystemConfig, FileSystemId};
 use sqlx::MySqlPool;
 use tokio::sync::{Mutex, broadcast, watch};
 
 use crate::{
     capacity::CapacityHistory,
-    collector::FilesystemProbe,
+    collector::{FilesystemProbe, MountLookup},
     observation::{ResourceSnapshot, ResourceView},
     repository::{Observation, SnapshotRepository},
 };
@@ -39,6 +40,7 @@ struct RegisteredResource {
     config: Arc<FileSystemConfig>,
     probe: FilesystemProbe,
     refresh: Mutex<Option<RefreshResult>>,
+    save_snapshot: Mutex<bool>,
 }
 
 impl RegisteredResource {
@@ -47,6 +49,7 @@ impl RegisteredResource {
             config: Arc::new(config),
             probe: FilesystemProbe::default(),
             refresh: Mutex::new(None),
+            save_snapshot: Mutex::new(true),
         })
     }
 
@@ -125,6 +128,14 @@ impl ResourceObservations {
             .or_insert_with(|| RegisteredResource::new(config));
     }
 
+    /// Change the write permission after any in-flight snapshot write completes.
+    #[tracing::instrument(skip(self), fields(filesystem = %id))]
+    pub async fn set_snapshot_writes(&self, id: &FileSystemId, enabled: bool) {
+        if let Some(probe) = self.probe(id) {
+            *probe.save_snapshot.lock().await = enabled;
+        }
+    }
+
     pub fn unregister(&self, id: &FileSystemId) {
         self.probes.write().expect("resource registry lock").remove(id);
     }
@@ -140,6 +151,15 @@ impl ResourceObservations {
 
     pub fn contains(&self, id: &FileSystemId) -> bool {
         self.probe(id).is_some()
+    }
+
+    pub fn registered_mount_paths(&self) -> BTreeMap<FileSystemId, std::path::PathBuf> {
+        self.probes
+            .read()
+            .expect("resource registry lock")
+            .iter()
+            .map(|(id, probe)| (id.clone(), probe.config.mount_path.clone()))
+            .collect()
     }
 
     pub fn registered_ids(&self) -> Vec<FileSystemId> {
@@ -172,6 +192,27 @@ impl ResourceObservations {
             .iter()
             .map(|probe| probe.view(saved.remove(&probe.config.id)))
             .collect())
+    }
+
+    /// Resolve the current mount of the configured path using its open directory.
+    #[tracing::instrument(skip(self, lookup), fields(filesystem = %id))]
+    pub async fn current_mount(
+        &self, id: &FileSystemId, lookup: MountLookup, deadline: tokio::time::Instant,
+    ) -> Result<Option<PoolMount>, String> {
+        let probe = self.probe(id).ok_or_else(|| "mount_info_unavailable".to_owned())?;
+        match probe
+            .probe
+            .open_mount(probe.config.clone(), Some(lookup), deadline)
+            .await
+        {
+            Ok(Ok(mount)) => Ok(Some(mount)),
+            Ok(Err(LustreApiError::NotALustreMount(_))) => Ok(None),
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "could not resolve the configured Lustre path");
+                Err("mount_info_unavailable".to_owned())
+            }
+            Err(reason) => Err(reason.code().to_owned()),
+        }
     }
 
     /// Scheduled and manual refreshes join a collection already in progress for the same filesystem.
@@ -227,6 +268,10 @@ impl ResourceObservations {
     async fn observe_and_save(&self, probe: &RegisteredResource) -> Result<(), String> {
         let config = &probe.config;
         let collection = probe.probe.observe(config.clone()).await;
+        let save_snapshot = probe.save_snapshot.lock().await;
+        if !*save_snapshot {
+            return Ok(());
+        }
         // Retry the database write against the latest complete samples. The
         // Lustre calls have already finished and need not be repeated.
         tokio::time::timeout(Duration::from_secs(8), async {

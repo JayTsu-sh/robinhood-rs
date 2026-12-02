@@ -339,7 +339,7 @@ and reports missing parents and stale catalog paths as distinct typed errors.
 | GET / POST | `/api/policies`  | CRUD |
 | GET    | `/api/policies/migration-alerts` | Confirmed automatic pool reversals grouped by policy pair. The snapshot covers the preceding 24 hours and the server may reuse it for up to 15 seconds. |
 | GET / PUT | `/api/policies/{id}` | Read or update a policy |
-| DELETE | `/api/policies/{id}` | Retire the policy and preserve its history. Supports `If-Match`. Returns `409` for active runs or pending operations. |
+| DELETE | `/api/policies/{id}` | Retire the policy and delete its runs, file operations, and run controls. Supports `If-Match`. Returns `409` for active runs or pending operations. |
 | POST   | `/api/policies/{id}/run` | Manual one-shot run |
 | POST   | `/api/policies/{id}/preview` | Read-only candidate totals |
 | POST   | `/api/scans`         | Start an async scan |
@@ -351,9 +351,10 @@ are retained only under `/api/compat/lustre/` as an explicit migration boundary.
 ### Database and policy configuration
 
 Initialize a new MariaDB database with [schema.sql](crates/rbh-entry-store/schema.sql).
-Compose imports it when its database volume is created. The daemon checks the
-schema version at startup. For an incompatible development database, create
-a separate empty database and point `RBH_DATABASE_URL` at it.
+This release supports fresh installations with an empty catalog. Compose imports the
+schema when it creates the database volume. The daemon verifies the schema at startup.
+Existing catalogs, including historical policy revisions containing ActionContract
+bindings, are outside this release's deployment scope.
 
 For an existing database, add the migration history index to enable migration
 alerts. The query requires the index to keep polling off the full history table.
@@ -451,8 +452,8 @@ separate governance resources or per-run approval.
   cross-run policy-level circuit breakers are not supported.
 - Set `spec.enabled` to `false` with `PUT` to stop new submissions. Pending requests
   continue reconciling against their bound revision. Use `DELETE` after all runs
-  have ended and pending requests have been reconciled. Operation history remains
-  available by policy ID after deletion.
+  have ended and pending requests have been reconciled. Deletion also removes
+  the policy's execution history and operation records.
 
 ### Policy execution history
 
@@ -505,6 +506,11 @@ selectors. Read pinned selector definitions at
 `GET /api/selectors/{name}/revisions/{revision}` or inspect pinned references at
 `GET /api/policies/{id}/revisions/{revision}`. References from enabled policies
 and from other selectors block selector deletion.
+
+Expired migration-alert sequence barriers are cleaned in the background at daemon
+startup and every 60 seconds. Each delete is limited to 1,000 rows older than
+24 hours. After a nonempty batch, cleanup continues after a one-second pause.
+Failures are logged and retried after 60 seconds.
 
 ### Lustre pool migration
 

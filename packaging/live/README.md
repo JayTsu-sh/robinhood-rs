@@ -70,6 +70,10 @@ verifies health, the mount, gateway behaviour, API mount state and database
 rows. Any failed verification rolls back containers, paths and configs
 automatically. MariaDB is never recreated.
 
+This procedure applies to a deployment initialized with this release's fresh
+database schema. Reusing catalogs from previous versions is outside the supported
+installation scope.
+
 Stored paths live in `console_lustre_resources.metadata.path`,
 `filesystems.mount_path`, and `filesystem_resource_snapshots.observation`;
 the rewrite covers all three.

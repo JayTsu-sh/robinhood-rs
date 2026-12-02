@@ -112,11 +112,62 @@ children of that directory. Enable resource management writes through the
 trusted HTTP gateway or a configured writer token. Install the Lustre mount
 helpers and their shared libraries from the same client release.
 
-**卸载并移除** unmounts an application-managed mount and removes its active
-registration. The daemon blocks removal while a policy references the filesystem,
-a scan runs, or a filesystem operation is pending reconciliation. Catalog data and
-run history remain. To restore active managed mounts after replacing a Pod, reuse
-the same MariaDB database and `RBH_CONSOLE_OBSERVER_ID`.
+The managed registration endpoint (`POST /api/filesystems/management`) persists a
+registration only after the requested source is mounted. Failed attempts return
+a non-2xx JSON response with an `error` message and clean up the new mount directory.
+An unsuccessful mount reports a user-facing reachability or mount error. The
+daemon logs Lustre command output. Before creating the private mount directory,
+it journals the requested path in MariaDB. It records the directory's device and
+inode before mounting. Restart or a retry reconciles interrupted admission and
+unmounts only a verified instance. If the daemon stopped before recording the
+directory identity or mount ID, or the mount or directory has since been
+replaced, it logs the path and keeps the registration blocked. Inspect that path
+in the daemon mount namespace, resolve the outstanding mount, then retry the registration.
+
+If a container replacement changes the mount namespace on the same boot, the
+daemon leaves the journal entry for the operator. To release a reservation,
+stop admission for this observer and inspect its entry in MariaDB:
+
+```sql
+SELECT attempt_id, metadata FROM console_lustre_mount_attempts
+WHERE observer_id = '<observer-id>';
+```
+
+Identify the recorded boot, mount namespace, path and source. Confirm the old
+daemon and mount helper have exited and that the old namespace has been
+destroyed or its recorded mount has been removed. After confirming the exact
+attempt, release its reservation and restart the daemon:
+
+```sql
+DELETE FROM console_lustre_mount_attempts
+WHERE observer_id = '<observer-id>' AND attempt_id = '<verified-attempt-uuid>';
+```
+
+If MariaDB becomes unavailable while acknowledging a registration or removal
+commit, the daemon keeps the uncertain operation for reconciliation. Once MariaDB
+is healthy, restart the daemon with the same observer ID before retrying console
+writes. Startup reloads the committed registrations and reconciles the journal,
+including a commit whose acknowledgement was lost.
+
+When changing a deployment symlink target, let active filesystem registration
+and remount requests finish first. Preflight checks observe each deployment path
+individually. They share a deadline and recheck earlier aliases, but concurrent
+external retargeting of multiple paths cannot be validated as one atomic snapshot.
+Changes to the mount topology invalidate the saved preflight result.
+
+The same Lustre filesystem name can only be
+registered once per cluster, including registrations that use different HA NIDs.
+The inventory and detail APIs return a `mountStatus` of `mounted` or `abnormal`,
+with a reason for an abnormal mount. Capacity collection is independent of
+mount verification.
+
+**卸载并移除** unmounts an application-managed mount and deletes its registration,
+catalog, cluster membership and resource snapshot. The daemon blocks removal
+while a policy references the filesystem, a scan runs, or a filesystem operation
+is pending reconciliation. Lustre files and policy run history remain. The
+`unmount` action is an alias for `unmount_and_remove`. To restore active managed
+mounts after replacing a Pod, reuse the same MariaDB database and
+`RBH_CONSOLE_OBSERVER_ID`.
 
 ## Enable pool migration under systemd
 

@@ -36,7 +36,7 @@ assert status == 200 and len(script) > 10000, ('console JS', status)
 if mode == 'new':
     status, body = call('POST', '/api/filesystems/management', json.dumps({
         'name': '',
-        'mount': {'type': 'managed', 'filesystem': 'testfs', 'mgsNids': '192.0.2.1@tcp', 'mountNow': False},
+        'mount': {'type': 'managed', 'filesystem': 'testfs', 'mgsNids': '192.0.2.1@tcp'},
     }), {'Origin': origin, 'Content-Type': 'application/json'})
     assert status == 400 and json.loads(body).get('error'), ('tokenless writer validation', status)
     status, _ = call('GET', '/api/health', headers={'Origin': 'http://different.invalid'})

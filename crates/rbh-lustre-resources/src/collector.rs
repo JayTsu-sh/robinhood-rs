@@ -63,7 +63,15 @@ impl From<OstPool> for PoolResource {
 const PROBE_LIMIT: Duration = Duration::from_secs(5);
 const OST_CONCURRENCY: usize = 8;
 
+/// Admission to descriptor lookups initiated by console requests.
+#[derive(Debug)]
+pub enum MountLookup {
+    Inventory(Arc<Semaphore>),
+    Registration(Arc<Semaphore>),
+}
+
 pub(crate) struct FilesystemProbe {
+    mount_slot: Arc<Mutex<()>>,
     inventory_slot: Arc<Mutex<()>>,
     capacity_slot: Arc<Mutex<()>>,
     mdt_slot: Arc<Mutex<()>>,
@@ -74,6 +82,7 @@ pub(crate) struct FilesystemProbe {
 impl Default for FilesystemProbe {
     fn default() -> Self {
         Self {
+            mount_slot: Arc::default(),
             inventory_slot: Arc::default(),
             capacity_slot: Arc::default(),
             mdt_slot: Arc::default(),
@@ -109,24 +118,91 @@ impl ResourceCollection {
 }
 
 impl FilesystemProbe {
-    pub(crate) async fn observe(&self, config: Arc<FileSystemConfig>) -> ResourceCollection {
-        let probe_config = config.clone();
-        let (mut inventory, mounted) = match run_probe(self.inventory_slot.clone(), "rbh-lustre-inventory", move || {
-            probe_filesystem(&probe_config)
+    pub(crate) async fn open_mount(
+        &self, config: Arc<FileSystemConfig>, lookup: Option<MountLookup>, deadline: Instant,
+    ) -> Result<Result<PoolMount, LustreApiError>, ProbeFailure> {
+        self.run_mount_probe(lookup, deadline, move || PoolMount::open(&config.mount_path))
+            .await
+    }
+
+    async fn run_mount_probe<T: Send + 'static>(
+        &self, lookup: Option<MountLookup>, deadline: Instant, probe: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, ProbeFailure> {
+        timeout_at(deadline, async {
+            let (slot, permit) = match lookup {
+                Some(MountLookup::Inventory(pool)) => loop {
+                    // Wait on only one resource at a time. A slow path must not
+                    // reserve global capacity; queueing for capacity must not
+                    // prevent collection or registration on a healthy path.
+                    let permit = pool.clone().acquire_owned().await.map_err(|_| ProbeFailure::Failed)?;
+                    if let Ok(slot) = self.mount_slot.clone().try_lock_owned() {
+                        break (slot, Some(permit));
+                    }
+                    drop(permit);
+                    let slot = self.mount_slot.clone().lock_owned().await;
+                    if let Ok(permit) = pool.clone().try_acquire_owned() {
+                        break (slot, Some(permit));
+                    }
+                },
+                Some(MountLookup::Registration(pool)) => {
+                    let slot = self.mount_slot.clone().lock_owned().await;
+                    let permit = pool.try_acquire_owned().map_err(|_| ProbeFailure::Failed)?;
+                    (slot, Some(permit))
+                }
+                None => (self.mount_slot.clone().lock_owned().await, None),
+            };
+            if Instant::now() >= deadline {
+                return Err(ProbeFailure::TimedOut);
+            }
+            blocking_probe("rbh-lustre-mount", move || {
+                let (_slot, _permit) = (slot, permit);
+                probe()
+            })
+            .await
         })
         .await
+        .map_err(|_| ProbeFailure::TimedOut)?
+    }
+
+    pub(crate) async fn observe(&self, config: Arc<FileSystemConfig>) -> ResourceCollection {
+        let mut mount_identity = None;
+        let mut observed_targets = None;
+        let (mut inventory, mounted) = match self
+            .open_mount(config.clone(), None, Instant::now() + PROBE_LIMIT)
+            .await
         {
-            Ok(result) => result,
+            Ok(Ok(mount)) => {
+                let mount = Arc::new(mount);
+                let inventory_mount = mount.clone();
+                let result = run_probe(self.inventory_slot.clone(), "rbh-lustre-inventory", move || {
+                    // Pool inventory and fallback identity can block after the mount is verified.
+                    (inventory_mount.ost_pools(), inventory_mount.identity())
+                })
+                .await;
+                let pools = match result {
+                    Ok((pools, identity)) => {
+                        mount_identity = identity;
+                        pools.map_err(|error| lustre_error_message(&error))
+                    }
+                    Err(reason) => Err(reason.code().to_owned()),
+                };
+                (filesystem_inventory(&config, &mount, pools), Some(mount))
+            }
+            Ok(Err(LustreApiError::NotALustreMount(_))) => (
+                FilesystemInventory::unavailable(CollectionStatus::Unavailable, "not_a_lustre_mount".to_owned()),
+                None,
+            ),
+            Ok(Err(error)) => (
+                FilesystemInventory::unavailable(CollectionStatus::Error, lustre_error_message(&error)),
+                None,
+            ),
             Err(reason) => (
-                FilesystemInventory::unavailable(MountStatus::Unknown, reason.code().to_owned()),
+                FilesystemInventory::unavailable(CollectionStatus::Error, reason.code().to_owned()),
                 None,
             ),
         };
         let observed_at = unix_now();
-        let mut mount_identity = None;
-        let mut observed_targets = None;
-        if let Some((mount, mount_id)) = mounted {
-            mount_identity = mount_id;
+        if let Some(mount) = mounted {
             let indices = inventory
                 .pools
                 .iter()
@@ -135,7 +211,6 @@ impl FilesystemProbe {
                 .flatten()
                 .copied()
                 .collect();
-            let mount = Arc::new(mount);
             let mdt_mount = mount.clone();
             let (measurements, (mdts, mdt_reason)) = tokio::join!(
                 self.measure_capacity(mount, indices),
@@ -369,47 +444,31 @@ async fn blocking_probe<T: Send + 'static>(
     receive.await.map_err(|_| ProbeFailure::Failed)
 }
 
-fn probe_filesystem(config: &FileSystemConfig) -> (FilesystemInventory, Option<(PoolMount, Option<MountIdentity>)>) {
-    let mounted = match PoolMount::open(&config.mount_path) {
-        Ok(mounted) => mounted,
-        Err(LustreApiError::NotALustreMount(_)) => {
-            return (
-                FilesystemInventory::unavailable(MountStatus::Unmounted, "not_a_lustre_mount".to_owned()),
-                None,
-            );
-        }
-        Err(error) => {
-            return (
-                FilesystemInventory::unavailable(MountStatus::Unknown, lustre_error_message(&error)),
-                None,
-            );
-        }
-    };
+fn filesystem_inventory(
+    config: &FileSystemConfig, mounted: &PoolMount, pools: Result<Vec<OstPool>, String>,
+) -> FilesystemInventory {
     let mount = MountResource {
         source: mounted.source().to_owned(),
         read_only: mounted.read_only(),
+        mount_info_id: mounted.mount_info_id(),
     };
-    let mount_id = mounted.identity();
-    let mut pools: Vec<_> = match mounted.ost_pools() {
+    let mut pools: Vec<_> = match pools {
         Ok(pools) => pools.into_iter().map(PoolResource::from).collect(),
-        Err(error) => {
-            return (
-                FilesystemInventory {
-                    mount_status: MountStatus::Mounted,
-                    mount: Some(mount),
-                    capacity: Capacity::pending(),
-                    collection_status: CollectionStatus::Error,
-                    pools: None,
-                    ost_indices: None,
-                    osts: None,
-                    mdt_names: None,
-                    mdts: None,
-                    mdt_reason: None,
-                    tiering_available: false,
-                    reason: Some(lustre_error_message(&error)),
-                },
-                Some((mounted, mount_id)),
-            );
+        Err(reason) => {
+            return FilesystemInventory {
+                mount_status: MountStatus::Mounted,
+                mount: Some(mount),
+                capacity: Capacity::pending(),
+                collection_status: CollectionStatus::Error,
+                pools: None,
+                ost_indices: None,
+                osts: None,
+                mdt_names: None,
+                mdts: None,
+                mdt_reason: None,
+                tiering_available: false,
+                reason: Some(reason),
+            };
         }
     };
     pools.sort_by(|a, b| a.name.cmp(&b.name));
@@ -420,32 +479,23 @@ fn probe_filesystem(config: &FileSystemConfig) -> (FilesystemInventory, Option<(
     };
     let reason = if mounted.read_only() {
         Some("read_only_mount")
-    } else if !config.supports_lustre_hsm() {
-        Some("lustre_hsm_capability_required")
-    } else if !config.supports_lustre_pool_migration() {
-        Some("stripe_and_ost_capabilities_required")
-    } else if pools.iter().filter(|pool| pool.eligible).take(2).count() < 2 {
-        Some("two_eligible_pools_required")
     } else {
-        None
+        crate::observation::writable_tiering_issue(config, &pools)
     };
-    (
-        FilesystemInventory {
-            mount_status: MountStatus::Mounted,
-            mount: Some(mount),
-            capacity: Capacity::pending(),
-            collection_status,
-            pools: Some(pools),
-            ost_indices: None,
-            osts: None,
-            mdt_names: None,
-            mdts: None,
-            mdt_reason: None,
-            tiering_available: reason.is_none(),
-            reason: reason.map(str::to_owned),
-        },
-        Some((mounted, mount_id)),
-    )
+    FilesystemInventory {
+        mount_status: MountStatus::Mounted,
+        mount: Some(mount),
+        capacity: Capacity::pending(),
+        collection_status,
+        pools: Some(pools),
+        ost_indices: None,
+        osts: None,
+        mdt_names: None,
+        mdts: None,
+        mdt_reason: None,
+        tiering_available: reason.is_none(),
+        reason: reason.map(str::to_owned),
+    }
 }
 
 fn lustre_error_message(error: &LustreApiError) -> String {
@@ -460,10 +510,182 @@ mod tests {
     use super::*;
     use lustre_api::mdt::InodeUsage;
 
+    #[tokio::test]
+    async fn concurrent_mount_requests_do_not_exceed_the_worker_limit_after_timeout() {
+        let permits = Arc::new(Semaphore::new(3));
+        let (release, waiting) = std::sync::mpsc::channel::<()>();
+        let waiting = Arc::new(SyncMutex::new(waiting));
+        let requests = (0..12).map(|_| {
+            let permits = permits.clone();
+            let waiting = waiting.clone();
+            async move {
+                FilesystemProbe::default()
+                    .run_mount_probe(
+                        Some(MountLookup::Registration(permits)),
+                        Instant::now() + Duration::from_millis(100),
+                        move || {
+                            let _ = waiting.lock().unwrap().recv();
+                        },
+                    )
+                    .await
+            }
+        });
+        let results = futures_util::future::join_all(requests).await;
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| matches!(result, Err(ProbeFailure::TimedOut)))
+                .count(),
+            3
+        );
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| matches!(result, Err(ProbeFailure::Failed)))
+                .count(),
+            9
+        );
+        assert_eq!(permits.available_permits(), 0);
+        drop(release);
+    }
+
+    #[tokio::test]
+    async fn inventory_waits_for_healthy_workers_until_the_list_deadline() {
+        let permits = Arc::new(Semaphore::new(2));
+        let held = permits.clone().acquire_many_owned(2).await.unwrap();
+        let deadline = Instant::now() + PROBE_LIMIT;
+        let lookups = (0..12).map(|_| {
+            let permits = permits.clone();
+            async move {
+                FilesystemProbe::default()
+                    .run_mount_probe(Some(MountLookup::Inventory(permits)), deadline, || ())
+                    .await
+            }
+        });
+        let requests = futures_util::future::join_all(lookups);
+        tokio::pin!(requests);
+        assert!(futures_util::poll!(&mut requests).is_pending());
+        drop(held);
+        assert!(requests.await.into_iter().all(|result| result.is_ok()));
+    }
+
+    #[tokio::test]
+    async fn waiting_for_inventory_budget_does_not_block_registration_on_the_same_path() {
+        let probe = FilesystemProbe::default();
+        let inventory = Arc::new(Semaphore::new(1));
+        let held = inventory.clone().acquire_owned().await.unwrap();
+        let deadline = Instant::now() + PROBE_LIMIT;
+        let queued = probe.run_mount_probe(Some(MountLookup::Inventory(inventory)), deadline, || ());
+        tokio::pin!(queued);
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        let registration = MountLookup::Registration(Arc::new(Semaphore::new(1)));
+        assert!(probe.run_mount_probe(Some(registration), deadline, || ()).await.is_ok());
+        drop(held);
+        assert!(queued.await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn inventory_waiting_on_a_busy_path_releases_global_budget() {
+        let busy = FilesystemProbe::default();
+        let healthy = FilesystemProbe::default();
+        let held = busy.mount_slot.clone().lock_owned().await;
+        let pool = Arc::new(Semaphore::new(1));
+        let deadline = Instant::now() + PROBE_LIMIT;
+        let queued = busy.run_mount_probe(Some(MountLookup::Inventory(pool.clone())), deadline, || ());
+        tokio::pin!(queued);
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        assert!(
+            healthy
+                .run_mount_probe(Some(MountLookup::Inventory(pool)), deadline, || ())
+                .await
+                .is_ok()
+        );
+        drop(held);
+        assert!(queued.await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn expired_deadline_does_not_start_a_mount_worker() {
+        let (started, mut received) = oneshot::channel();
+        let result = FilesystemProbe::default()
+            .run_mount_probe(None, Instant::now(), move || started.send(()))
+            .await;
+        assert!(matches!(result, Err(ProbeFailure::TimedOut)));
+        assert!(matches!(received.try_recv(), Err(oneshot::error::TryRecvError::Closed)));
+    }
+
+    #[tokio::test]
+    async fn a_stuck_mount_keeps_its_slot_without_consuming_another_filesystems_slot() {
+        let blocked = Arc::new(FilesystemProbe::default());
+        let healthy = FilesystemProbe::default();
+        let permits = Arc::new(Semaphore::new(2));
+        let (started, ready) = oneshot::channel();
+        let (release, waiting) = std::sync::mpsc::channel();
+        let blocked_task = tokio::spawn({
+            let blocked = blocked.clone();
+            let permits = permits.clone();
+            async move {
+                blocked
+                    .run_mount_probe(
+                        Some(MountLookup::Registration(permits)),
+                        Instant::now() + PROBE_LIMIT,
+                        move || {
+                            let _ = started.send(());
+                            let _ = waiting.recv();
+                        },
+                    )
+                    .await
+            }
+        });
+        ready.await.unwrap();
+        blocked_task.abort();
+        assert!(blocked_task.await.is_err());
+        assert_eq!(permits.available_permits(), 1);
+        let same_mount = tokio::time::timeout(
+            Duration::from_millis(30),
+            blocked.run_mount_probe(
+                Some(MountLookup::Registration(permits.clone())),
+                Instant::now() + PROBE_LIMIT,
+                || (),
+            ),
+        )
+        .await;
+        assert!(same_mount.is_err());
+        assert_eq!(permits.available_permits(), 1);
+        assert!(matches!(
+            healthy
+                .run_mount_probe(
+                    Some(MountLookup::Registration(permits.clone())),
+                    Instant::now() + PROBE_LIMIT,
+                    || 42
+                )
+                .await,
+            Ok(42)
+        ));
+        let last_permit = permits.acquire().await.unwrap();
+        let saturated = tokio::time::timeout(
+            Duration::from_millis(100),
+            healthy.run_mount_probe(
+                Some(MountLookup::Registration(permits.clone())),
+                Instant::now() + PROBE_LIMIT,
+                || 43,
+            ),
+        )
+        .await;
+        assert!(matches!(saturated, Ok(Err(ProbeFailure::Failed))));
+        assert!(matches!(
+            healthy.run_mount_probe(None, Instant::now() + PROBE_LIMIT, || 43).await,
+            Ok(43)
+        ));
+        drop(last_permit);
+        release.send(()).unwrap();
+    }
+
     #[test]
     fn incomplete_mdt_query_keeps_targets_from_the_same_mount() {
         let collection = |mount, observed_at, names: &[&str], error: Option<&str>| {
-            let mut inventory = FilesystemInventory::unavailable(MountStatus::Mounted, String::new());
+            let mut inventory = FilesystemInventory::unavailable(CollectionStatus::Error, String::new());
+            inventory.mount_status = MountStatus::Mounted;
             inventory.mdts = Some(
                 names
                     .iter()

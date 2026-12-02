@@ -275,6 +275,14 @@ CREATE TABLE `console_lustre_resources` (
   PRIMARY KEY (`observer_id`, `filesystem_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
 
+-- Private admission journal. Rows are never exposed as registered filesystems.
+CREATE TABLE console_lustre_mount_attempts (
+  observer_id varbinary(255) NOT NULL,
+  attempt_id char(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  metadata JSON NOT NULL,
+  PRIMARY KEY (observer_id, attempt_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
+
 CREATE TABLE `console_lustre_resource_ids` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   PRIMARY KEY (`id`)
@@ -359,6 +367,16 @@ CREATE TABLE `policy_operations` (
   CONSTRAINT `policy_operations_ibfk_1` FOREIGN KEY (`run_id`) REFERENCES `policy_runs` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
 
+-- Keep deleted moves as anonymous sequence breaks for migration alerts.
+CREATE TABLE `migration_alert_barriers` (
+  `operation_id` bigint unsigned NOT NULL,
+  `filesystem` varchar(64) NOT NULL,
+  `fid` binary(16) NOT NULL,
+  `finished_at` datetime(6) NOT NULL,
+  PRIMARY KEY (`operation_id`),
+  KEY `idx_migration_alert_barriers_finished` (`finished_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
+
 CREATE TABLE `policy_run_controls` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `run_id` bigint unsigned NOT NULL,
@@ -374,6 +392,10 @@ INSERT INTO policy_worker_lock (id) VALUES (1);
 
 -- Record completion only after the tables and required rows exist.
 -- Keep the version and required table checks in src/schema.rs in sync with this file.
+CREATE TABLE retired_console_filesystem_ids (
+  filesystem_id varchar(64) NOT NULL PRIMARY KEY
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
+
 CREATE TABLE rbh_schema_baseline (
   id tinyint unsigned NOT NULL PRIMARY KEY CHECK (id = 1),
   version int unsigned NOT NULL

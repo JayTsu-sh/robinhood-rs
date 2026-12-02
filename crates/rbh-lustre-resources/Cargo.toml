@@ -11,6 +11,7 @@ futures-util = { workspace = true }
 lustre-api = { path = "../lustre-api" }
 rbh-entry-store = { path = "../rbh-entry-store" }
 serde = { workspace = true }
+serde_json = { workspace = true }
 sqlx = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

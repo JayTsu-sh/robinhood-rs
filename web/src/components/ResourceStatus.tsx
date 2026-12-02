@@ -5,8 +5,7 @@ import type { Capacity, FilesystemResource } from '@/services/tiering';
 
 const mountLabels = {
   mounted: ['success', '已挂载'],
-  unmounted: ['default', '未挂载'],
-  unknown: ['warning', '未知'],
+  abnormal: ['error', '挂载异常'],
 } as const;
 
 /* 采集状态属于信息型 tag（评审决定）：已采集不再占用 success 语义绿，

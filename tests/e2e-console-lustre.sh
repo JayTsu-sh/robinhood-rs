@@ -361,7 +361,7 @@ for attempt in {1..40}; do
 done
 status=$(post "$management/$managed_id" '{"action":"unmount_and_remove"}' "$output/busy-removal.json")
 docker exec "$old_container" touch /tmp/qa-busy-release
-[[ $status == 400 ]] && jq -e '.error | contains("busy")' "$output/busy-removal.json" >/dev/null \
+[[ $status == 400 ]] && jq -e '.error | contains("挂载点是否仍在使用")' "$output/busy-removal.json" >/dev/null \
     || fail "Expected Linux to reject removal of a busy managed mount, got HTTP $status."
 get "$management" | jq -e --arg id "$managed_id" 'any(.resources[]; .id == $id and .autoMount and .desiredMounted)' \
     > "$output/busy-removal-keeps-intent.json" || fail 'A failed removal changed the restore intent.'

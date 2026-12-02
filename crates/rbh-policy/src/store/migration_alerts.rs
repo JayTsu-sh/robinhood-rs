@@ -30,6 +30,19 @@ pub(super) struct CachedMigrationAlerts {
 const MIGRATION_ALERT_TTL: Duration = Duration::from_secs(15);
 
 impl PolicyStore {
+    /// Delete at most 1,000 expired sequence barriers without locking policy configuration.
+    #[tracing::instrument(skip(self))]
+    pub async fn purge_expired_migration_alert_barriers(&self) -> Result<u64, PolicyError> {
+        let result = sqlx::query(
+            "DELETE FROM migration_alert_barriers
+             WHERE finished_at < UTC_TIMESTAMP(6) - INTERVAL 24 HOUR
+             ORDER BY finished_at, operation_id LIMIT 1000",
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected())
+    }
+
     #[tracing::instrument(skip(self))]
     pub async fn migration_alerts(&self) -> Result<Vec<MigrationAlert>, PolicyError> {
         // All console sessions see the same history. Share one refresh across concurrent reads.
@@ -72,6 +85,10 @@ impl PolicyStore {
                        CASE WHEN JSON_TYPE(JSON_EXTRACT(o.completion_evidence, '$.observedAtMicros')) = 'INTEGER'
                        THEN CAST(JSON_VALUE(o.completion_evidence, '$.observedAtMicros') AS SIGNED) END AS observed
                 FROM candidates c JOIN policy_operations o ON o.id = c.id JOIN policy_runs r ON r.id = o.run_id
+                UNION ALL
+                SELECT operation_id, NULL, CAST(filesystem AS BINARY), fid, NULL, NULL, NULL, NULL, NULL
+                FROM migration_alert_barriers
+                WHERE finished_at >= UTC_TIMESTAMP(6) - INTERVAL 24 HOUR
             ), observations AS (
                 SELECT recent.*,
                        CASE WHEN observed BETWEEN TIMESTAMPDIFF(MICROSECOND, '1970-01-01', UTC_TIMESTAMP(6) - INTERVAL 24 HOUR)

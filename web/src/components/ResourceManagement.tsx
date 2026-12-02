@@ -94,7 +94,7 @@ export default function ResourceManagement({
       mount: {
         type: 'managed', filesystem: values.filesystem, mgsNids: values.nids?.trim(),
         options: values.options?.split(',').map((value) => value.trim()).filter(Boolean),
-        autoMount: true, mountNow: true,
+        autoMount: true,
       },
     } : {
       action,
@@ -111,7 +111,7 @@ export default function ResourceManagement({
       if (command === 'check') {
         setRetry(undefined);
         setToken('');
-        setNotice('MGS NID 可达。添加时将尝试挂载文件系统。');
+        setNotice('MGS NID 可达。文件系统挂载成功后才会添加。');
       } else {
         close();
         onRefresh();
@@ -174,14 +174,15 @@ export default function ResourceManagement({
     </>
   );
 
+  const submitLabel = retry ? '验证并继续' : action === 'add' ? '添加' : '确认';
   const footer = (
     <Flex align="center" gap={8} justify="end">
       {action === 'add' && !retry && <Button disabled={!!operation} loading={operation === 'check'}
         onClick={() => submit('check')}>测试连接</Button>}
       <Button onClick={close} disabled={!!operation}>返回</Button>
-      <Button type="primary"
+      <Button type="primary" aria-label={submitLabel}
         loading={!!operation} disabled={!!retry && !token.trim()}
-        onClick={() => submit(retry ?? 'save')}>{retry ? '验证并继续' : action === 'add' ? '添加' : '确认'}</Button>
+        onClick={() => submit(retry ?? 'save')}>{submitLabel}</Button>
     </Flex>
   );
 
