@@ -308,7 +308,7 @@ browser execution migration policy-execution.spec.ts --workers=1
 
 origin=http://127.0.0.1:${ports[execution]}
 get() { curl --noproxy '*' -fsS --max-time 15 "$origin$1"; }
-runs=$(get '/api/runs?state=finished' | jq -er '.items | select(length == 4) | sort_by(.id) | .[].idExact')
+runs=$(get '/api/runs?state=finished' | jq -er '.items | select(length == 5) | sort_by(.id) | .[].idExact')
 while IFS= read -r run; do
     get "/api/runs/$run/reports/run" > "$output/migration-report-$run.json"
 done <<< "$runs"
@@ -316,7 +316,8 @@ jq -s 'map({run:.run.idExact, trigger:(if .run.triggerSource == "scheduled" then
     state:.run.state, completedBytes:.operationResults.completedLogicalBytes,
     completedPools:[.operations[] | select(.state == "completed") | .completionEvidence.pool]})' \
     "$output"/migration-report-*.json > "$output/migration-summary.json"
-jq -e 'length == 4 and (map(.completedPools) | flatten | length == 5 and all(.[]; . == "cold"))' \
+jq -e '(map(select(.trigger == "manual" and .completedPools == ["hot", "hot"])) | length == 1) and
+    (map(.completedPools) | flatten | sort) == ["cold", "cold", "cold", "cold", "cold", "hot", "hot"]' \
     "$output/migration-summary.json" >/dev/null
 
 policy=$(jq -er '.run.policyIdExact' "$output/migration-report-${runs%%$'\n'*}.json")

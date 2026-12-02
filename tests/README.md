@@ -215,10 +215,13 @@ daemon and run `npm --prefix web run test:e2e -- policy-execution.spec.ts`.
 The test creates fixtures, previews and saves a policy through the
 six-step wizard, enables it, runs it, and downloads its execution report.
 It also verifies periodic scheduling and uses `lfs` to check the placement
-of migrated, excluded, and HSM-managed files. The parallel migration check
-observes two throttled operations in flight and verifies the target pool,
-FID, and contents of both files. Setting any `RBH_CONSOLE_EXECUTION_TEST_*`
-fixture variable opts into the test and makes missing settings fail setup.
+of migrated, excluded, and HSM-managed files. The manual warming run uses a
+saved directory scope and checks that both selected files return to `hot`
+with the same FIDs and contents and the out-of-scope file remains in `cold`.
+The parallel migration check observes two throttled operations in flight and
+verifies the target pool, FID, and contents of both files. Setting any
+`RBH_CONSOLE_EXECUTION_TEST_*` fixture variable opts into the test and makes
+missing settings fail setup.
 
 Use matching Lustre client tools and shared libraries for the test host.
 Check `lfs getname -n "$RBH_CONSOLE_EXECUTION_TEST_MOUNT"` before launching
@@ -232,6 +235,26 @@ Lustre group locking and the swap's data-version guard protect file I/O.
 A rename on another client may still land between the namespace check and
 the layout exchange. Providing atomic directory-scope enforcement would
 require a server-side namespace guard across the exchange.
+
+### Automatic warming
+
+Use the same lab filesystem on three distinct Lustre client mounts. The
+executor uses one mount. Enable `file_heat` on the two business mounts with
+`heat_period_second=60` and `heat_decay_percentage=80`. The tests need existing
+writable directories `.rbh-tiering-lab/hot` and `.rbh-tiering-lab/cold` with
+matching default pool layouts for their temporary files.
+
+```sh
+RBH_INTEGRATION=1 \
+  RBH_TEST_DATABASE_URL=mysql://root@127.0.0.1/rbh_preview_test \
+  RBH_TEST_LUSTRE_MOUNT=/mnt/rbh-executor \
+  RBH_TEST_HEAT_BUSINESS_MOUNTS=/mnt/rbh-reader-a:/mnt/rbh-reader-b \
+  cargo test --locked -p rbh-api --lib read_heat_tests:: -- --test-threads=1
+```
+
+The tests cover cold-pool residence, missing and stale samples, and migration
+of the file with repeated reads. They verify the target OSTs, FID, hard links,
+and contents on Lustre.
 
 ### What's covered where
 
