@@ -559,9 +559,6 @@ impl PolicyStore {
         }
         // Preserve adjacency for surviving policies without retaining deleted
         // runs, policy identities, or operation details in their history.
-        sqlx::query("DELETE FROM migration_alert_barriers WHERE finished_at < UTC_TIMESTAMP(6) - INTERVAL 24 HOUR")
-            .execute(&mut *tx)
-            .await?;
         sqlx::query(
             "INSERT INTO migration_alert_barriers (operation_id, filesystem, fid, finished_at)
              SELECT o.id, o.filesystem, o.fid, o.finished_at FROM policy_operations o

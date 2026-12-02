@@ -157,6 +157,64 @@ async fn migration_alerts_count_recent_confirmed_automatic_reversals_for_both_po
     assert_eq!(alert["repeatedFiles"], 1);
     assert_eq!(alert["latestRunId"], down_again.to_string());
     assert!(alert["latestAt"].is_string());
+
+    check_barrier_expiry(&entries, &filesystem, retiring).await;
+}
+
+async fn check_barrier_expiry(entries: &EntryStore, filesystem: &str, fixture_policy_id: u64) {
+    // Reserve synthetic operation IDs above the real operations in this test database.
+    let first_id = (1_u64 << 63) + 1024 * fixture_policy_id;
+    let recent_id = first_id + 1001;
+    let future_id = recent_id + 1;
+    let fid = fid_codec::encode(&LuFid::new(0x200000401, 12, 0));
+    let mut insert =
+        sqlx::QueryBuilder::new("INSERT INTO migration_alert_barriers (operation_id, filesystem, fid, finished_at) ");
+    insert.push_values(first_id..=future_id, |mut row, id| {
+        let timestamp = match id {
+            id if id == recent_id => "UTC_TIMESTAMP(6) - INTERVAL 23 HOUR",
+            id if id == future_id => "UTC_TIMESTAMP(6) + INTERVAL 1 HOUR",
+            _ => "UTC_TIMESTAMP(6) - INTERVAL 25 HOUR",
+        };
+        row.push_bind(id)
+            .push_bind(filesystem)
+            .push_bind(fid.as_slice())
+            .push(timestamp);
+    });
+    insert.build().execute(entries.pool()).await.unwrap();
+
+    let store = rbh_policy::PolicyStore::new(entries.pool().clone());
+    assert_eq!(store.purge_expired_migration_alert_barriers().await.unwrap(), 1000);
+    let remaining_expired: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM migration_alert_barriers WHERE operation_id >= ? AND operation_id < ?",
+    )
+    .bind(first_id)
+    .bind(recent_id)
+    .fetch_one(entries.pool())
+    .await
+    .unwrap();
+    assert!(remaining_expired > 0, "one cleanup must leave work for the next batch");
+
+    // Other fixtures can contribute expired rows in the same disposable database.
+    let expired: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM migration_alert_barriers WHERE finished_at < UTC_TIMESTAMP(6) - INTERVAL 24 HOUR",
+    )
+    .fetch_one(entries.pool())
+    .await
+    .unwrap();
+    for _ in 0..(expired as u64).div_ceil(1000) {
+        let count = store.purge_expired_migration_alert_barriers().await.unwrap();
+        assert!((1..=1000).contains(&count));
+    }
+    assert_eq!(store.purge_expired_migration_alert_barriers().await.unwrap(), 0);
+    let remaining: Vec<u64> = sqlx::query_scalar(
+        "SELECT operation_id FROM migration_alert_barriers WHERE operation_id BETWEEN ? AND ? ORDER BY operation_id",
+    )
+    .bind(first_id)
+    .bind(future_id)
+    .fetch_all(entries.pool())
+    .await
+    .unwrap();
+    assert_eq!(remaining, [recent_id, future_id]);
 }
 
 #[tokio::test]

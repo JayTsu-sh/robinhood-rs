@@ -507,6 +507,11 @@ selectors. Read pinned selector definitions at
 `GET /api/policies/{id}/revisions/{revision}`. References from enabled policies
 and from other selectors block selector deletion.
 
+Expired migration-alert sequence barriers are cleaned in the background at daemon
+startup and every 60 seconds. Each delete is limited to 1,000 rows older than
+24 hours. After a nonempty batch, cleanup continues after a one-second pause.
+Failures are logged and retried after 60 seconds.
+
 ### Lustre pool migration
 
 Register the Lustre mount with HSM, stripe and OST capabilities. A pool

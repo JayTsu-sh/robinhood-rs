@@ -10,6 +10,7 @@ mod heat_agent;
 mod heat_sampling;
 pub use heat_agent::{HeatAgentError, run_heat_agent};
 mod hsm_poller;
+mod maintenance;
 mod resource_collection;
 mod runtime;
 mod signals;
@@ -520,6 +521,7 @@ pub async fn run() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&listen_addr)
         .await
         .with_context(|| format!("failed to bind {listen_addr}"))?;
+    let maintenance_store = state.policy_store.clone();
     let gateway = if let Some(path) = gateway_socket {
         let writers = rbh_api::PolicyWriters::trusted_gateway();
         let root = rbh_api::router_with_console(state, writers.clone(), console_resources.clone(), console_dir)
@@ -558,6 +560,8 @@ pub async fn run() -> anyhow::Result<()> {
         tokio::try_join!(tcp, gateway).map(|_| ())
     });
 
+    let maintenance_task = tokio::spawn(maintenance::run(maintenance_store, daemon_cancel.clone()));
+
     // sd_notify(READY=1) — no-op outside systemd, used by `Type=notify`
     // units so the unit blocks in `activating` until the HTTP bind
     // succeeds. `MAINPID=self` lets systemd follow restarts of the
@@ -593,6 +597,10 @@ pub async fn run() -> anyhow::Result<()> {
     };
     daemon_cancel.cancel();
     console_resources.stop();
+
+    if let Err(error) = maintenance_task.await {
+        tracing::warn!(%error, "database maintenance task failed");
+    }
 
     // Tell systemd we're stopping so it can update unit state before
     // the process exits and suppresses its own timeout warnings.
