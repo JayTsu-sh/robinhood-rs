@@ -42,6 +42,7 @@ const MOUNT_WAIT: Duration = Duration::from_secs(30);
 const NID_DIAGNOSTIC_WAIT: Duration = Duration::from_secs(5);
 const NID_PROBE_CONCURRENCY: usize = 4;
 const REGISTRATION_MOUNT_LOOKUP_CONCURRENCY: usize = 8;
+const INVENTORY_MOUNT_LOOKUP_CONCURRENCY: usize = 8;
 const INVENTORY_MOUNT_LOOKUP_WAIT: Duration = Duration::from_millis(500);
 const REGISTRATION_MOUNT_LOOKUP_WAIT: Duration = Duration::from_secs(5);
 const MAX_COMMAND_DIAGNOSTIC_BYTES: usize = 4096;
@@ -59,6 +60,7 @@ pub struct ResourceAdministration {
     deployment_ids: Arc<BTreeSet<FileSystemId>>,
     changes: Arc<Mutex<()>>,
     registration_mount_lookups: Arc<Semaphore>,
+    inventory_mount_lookups: Arc<Semaphore>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -274,6 +276,7 @@ impl ResourceAdministration {
             deployment_ids,
             changes: Arc::default(),
             registration_mount_lookups: Arc::new(Semaphore::new(REGISTRATION_MOUNT_LOOKUP_CONCURRENCY)),
+            inventory_mount_lookups: Arc::new(Semaphore::new(INVENTORY_MOUNT_LOOKUP_CONCURRENCY)),
         })
     }
 
@@ -454,15 +457,39 @@ impl ResourceAdministration {
     }
 
     async fn apply_mount_instances(&self, views: &mut [ResourceView], mounts: &BTreeMap<PathBuf, MountEntry>) {
-        // Mountinfo can list a child hidden by an overmount of its parent.
-        // Verify the configured path with a bounded directory open before
-        // reusing any observation, even when mountinfo has an exact pathname.
-        let live = futures_util::future::join_all(views.iter().map(|view| {
-            self.observations
-                .current_mount(view.id(), None, INVENTORY_MOUNT_LOOKUP_WAIT)
+        let mut unverified = Vec::new();
+        for view in views {
+            let Some(entry) = visible_exact_mount(Path::new(view.mount_path()), mounts) else {
+                unverified.push(view);
+                continue;
+            };
+            // A Lustre subtree bind can be a file. Verify directory bindings
+            // through a descriptor before treating them as deployed paths.
+            if entry.source.is_none() && entry.lustre_source.is_some() {
+                unverified.push(view);
+                continue;
+            }
+
+            let expected = self.app.policy_store.console_mount_source(view.id());
+            match (expected.as_deref(), entry.source.as_deref()) {
+                (Some(expected), Some(source)) if expected == source => {
+                    view.confirm_live_mount(source, entry.read_only, entry.id);
+                }
+                (Some(_), _) => view.mark_mount_abnormal("mount_source_mismatch"),
+                (None, Some(source)) => view.confirm_live_mount(source, entry.read_only, entry.id),
+                (None, None) => view.mark_mount_abnormal("not_a_lustre_mount"),
+            }
+        }
+
+        let live = futures_util::future::join_all(unverified.iter().map(|view| {
+            self.observations.current_mount(
+                view.id(),
+                Some(self.inventory_mount_lookups.clone()),
+                INVENTORY_MOUNT_LOOKUP_WAIT,
+            )
         }))
         .await;
-        for (view, result) in views.iter_mut().zip(live) {
+        for (view, result) in unverified.into_iter().zip(live) {
             let expected = self.app.policy_store.console_mount_source(view.id());
             let exact = mounts.get(Path::new(view.mount_path()));
             if let Some(expected) = expected {
@@ -1622,9 +1649,28 @@ fn read_mounts() -> Result<BTreeMap<PathBuf, Option<String>>, ApiError> {
 
 struct MountEntry {
     id: u64,
+    parent_id: u64,
     stacked: bool,
+    read_only: bool,
     source: Option<String>,
     lustre_source: Option<String>,
+}
+
+fn visible_exact_mount<'a>(path: &Path, mounts: &'a BTreeMap<PathBuf, MountEntry>) -> Option<&'a MountEntry> {
+    let entry = mounts.get(path).filter(|entry| !entry.stacked)?;
+    let mut child = entry;
+    for ancestor in path.ancestors().skip(1).filter_map(|ancestor| mounts.get(ancestor)) {
+        // An old child can remain in mountinfo after another mount covers
+        // its parent path. Only trust a complete, unstacked parent chain.
+        if ancestor.stacked || child.parent_id != ancestor.id {
+            return None;
+        }
+        child = ancestor;
+    }
+    mounts
+        .get(Path::new("/"))
+        .filter(|root| root.id == child.id)
+        .map(|_| entry)
 }
 
 fn read_mount_instances() -> Result<BTreeMap<PathBuf, MountEntry>, ApiError> {
@@ -1639,11 +1685,15 @@ fn parse_mount_instances(input: &str) -> BTreeMap<PathBuf, MountEntry> {
             let (left, right) = line.split_once(" - ")?;
             let mut fields = left.split_ascii_whitespace();
             let id = fields.next()?.parse().ok()?;
-            let root = fields.nth(2)?;
+            let parent_id = fields.next()?.parse().ok()?;
+            let root = fields.nth(1)?;
             let path = decode_mount_field(fields.next()?)?;
+            let mount_flags = fields.next()?;
             let mut parts = right.split_ascii_whitespace();
             let is_lustre = parts.next()? == "lustre";
             let source = parts.next()?;
+            let superblock_flags = parts.next()?;
+            let read_only = |flags: &str| flags.split(',').any(|flag| flag == "ro");
             // A subtree bind can share the same source; register full roots only.
             let lustre_source = is_lustre.then(|| decode_mount_field(source)).flatten();
             let source = if root == "/" { lustre_source.clone() } else { None };
@@ -1651,7 +1701,9 @@ fn parse_mount_instances(input: &str) -> BTreeMap<PathBuf, MountEntry> {
                 PathBuf::from(path),
                 MountEntry {
                     id,
+                    parent_id,
                     stacked: false,
+                    read_only: read_only(mount_flags) || read_only(superblock_flags),
                     source,
                     lustre_source,
                 },
@@ -2104,6 +2156,33 @@ mod mount_diagnostic_tests {
     use super::*;
 
     #[test]
+    fn exact_mount_visibility_requires_the_current_parent_chain() {
+        let mounts = parse_mount_instances(concat!(
+            "1 0 0:1 / / rw - tmpfs tmpfs rw\n",
+            "2 1 0:2 / /srv/top rw - ext4 /dev/data rw\n",
+            "3 2 0:3 / /srv/top/healthy rw - lustre mgs@tcp:/test ro,flock\n",
+            "4 1 0:4 / /srv/top/hidden rw - lustre mgs@tcp:/test rw\n",
+            "5 4 0:5 / /srv/top/hidden/child ro - lustre mgs@tcp:/test rw\n",
+            "6 1 0:6 / /stacked rw - tmpfs tmpfs rw\n",
+            "7 6 0:7 / /stacked rw - tmpfs tmpfs rw\n",
+            "8 7 0:8 / /stacked/data rw - lustre mgs@tcp:/test rw\n",
+            "9 1 0:9 / /mnt/ro ro - lustre mgs@tcp:/test rw\n",
+        ));
+        let visible = visible_exact_mount(Path::new("/srv/top/healthy"), &mounts).unwrap();
+        assert_eq!(visible.id, 3);
+        assert!(visible.read_only);
+        assert!(visible_exact_mount(Path::new("/mnt/ro"), &mounts).unwrap().read_only);
+        for path in [
+            "/srv/top/hidden",
+            "/srv/top/hidden/child",
+            "/stacked/data",
+            "/srv/top/healthy/alias",
+        ] {
+            assert!(visible_exact_mount(Path::new(path), &mounts).is_none(), "{path}");
+        }
+    }
+
+    #[test]
     fn identifies_mount_targets_with_multiple_instances() {
         let mounts = parse_mount_instances(concat!(
             "10 1 0:1 / /mnt/a rw - lustre mgs@tcp:/test rw,flock\n",
@@ -2241,6 +2320,26 @@ mod mount_diagnostic_tests {
             assert_eq!(view["reason"], "not_a_lustre_mount");
             assert!(view["capacity"]["sample"].is_null());
         }
+
+        // In a namespace with an exact, visible Lustre root at this path,
+        // prove that capacity survives even when every lookup slot is busy.
+        let _saturated = admin
+            .inventory_mount_lookups
+            .clone()
+            .acquire_many_owned(INVENTORY_MOUNT_LOOKUP_CONCURRENCY as u32)
+            .await
+            .unwrap();
+        let visible = parse_mount_instances(&format!(
+            "1 0 0:1 / / rw - tmpfs tmpfs rw\n601 1 0:2 / {} rw - lustre 192.0.2.1@tcp:/testfs rw",
+            path.display()
+        ));
+        let mut view = observations.get(&id).await.unwrap().unwrap();
+        admin
+            .apply_mount_instances(std::slice::from_mut(&mut view), &visible)
+            .await;
+        let view = serde_json::to_value(view).unwrap();
+        assert_eq!(view["mountStatus"], "mounted");
+        assert_eq!(view["capacity"]["sample"]["totalBytes"], 100);
     }
 
     #[test]

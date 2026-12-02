@@ -487,6 +487,41 @@ mod tests {
     use lustre_api::mdt::InodeUsage;
 
     #[tokio::test]
+    async fn concurrent_mount_requests_do_not_exceed_the_worker_limit_after_timeout() {
+        let permits = Arc::new(Semaphore::new(3));
+        let (release, waiting) = std::sync::mpsc::channel::<()>();
+        let waiting = Arc::new(SyncMutex::new(waiting));
+        let requests = (0..12).map(|_| {
+            let permits = permits.clone();
+            let waiting = waiting.clone();
+            async move {
+                FilesystemProbe::default()
+                    .run_mount_probe(Some(permits), Duration::from_millis(100), move || {
+                        let _ = waiting.lock().unwrap().recv();
+                    })
+                    .await
+            }
+        });
+        let results = futures_util::future::join_all(requests).await;
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| matches!(result, Err(ProbeFailure::TimedOut)))
+                .count(),
+            3
+        );
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| matches!(result, Err(ProbeFailure::Failed)))
+                .count(),
+            9
+        );
+        assert_eq!(permits.available_permits(), 0);
+        drop(release);
+    }
+
+    #[tokio::test]
     async fn a_stuck_mount_keeps_its_slot_without_consuming_another_filesystems_slot() {
         let blocked = Arc::new(FilesystemProbe::default());
         let healthy = FilesystemProbe::default();

@@ -1,10 +1,10 @@
 export const steps = [
-  { id: 'basics', title: '基本信息' },
-  { id: 'filter', title: '文件筛选策略' },
-  { id: 'rules', title: '冷热分层策略' },
-  { id: 'trigger', title: '触发策略' },
-  { id: 'execution', title: '执行参数' },
-  { id: 'review', title: '确认与预览' },
+  { id: 'basics', title: '基本信息', short: '基本信息' },
+  { id: 'filter', title: '文件筛选策略', short: '文件筛选' },
+  { id: 'rules', title: '冷热分层策略', short: '冷热分类' },
+  { id: 'trigger', title: '触发策略', short: '触发策略' },
+  { id: 'execution', title: '执行参数', short: '执行参数' },
+  { id: 'review', title: '确认与预览', short: '确认与预览' },
 ] as const;
 export type WizardStep = typeof steps[number]['id'];
 export const poolMigration = 'lustre.pool_migrate';
@@ -14,30 +14,54 @@ export const sizeUnits = { B: 'B', KiB: 'KiB', MiB: 'MiB', GiB: 'GiB', TiB: 'TiB
 export const intervalUnits = { m: '分钟', h: '小时', d: '天' };
 export const durationUnits = { ms: '毫秒', s: '秒', ...intervalUnits };
 const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-export const conditionFields = {
-  'object.size': '文件大小',
-  'object.last_access': '最后访问时间',
-  'object.last_modified': '最后修改时间',
-  'object.last_changed': '最后状态变更时间',
-  'object.uid': 'UID',
-  'object.gid': 'GID',
-  'object.project_id': '项目 ID',
-  'object.path': '完整路径',
-  'object.name': '文件名',
+const conditionFields = {
+  'object.size': { label: '文件大小', kind: 'size' },
+  'object.last_access': { label: '最后访问时间', kind: 'age' },
+  'object.last_modified': { label: '最后修改时间', kind: 'age' },
+  'object.last_changed': { label: '最后状态变更时间', kind: 'age' },
+  'object.uid': { label: '所属用户（UID）', kind: 'identity' },
+  'object.gid': { label: '所属组（GID）', kind: 'identity' },
+  'object.project_id': { label: '项目 ID', kind: 'identity' },
+  'object.path': { label: '文件系统内路径', kind: 'namespace' },
+  'object.name': { label: '文件名', kind: 'namespace' },
+  'lustre.heat.readsample': { label: '读取次数热度', kind: 'heat' },
+  'lustre.heat.readbyte': { label: '读取字节热度', kind: 'heat' },
+} as const;
+export type Field = keyof typeof conditionFields;
+export type ConditionContext = 'filter' | 'rules';
+export const commonConditionFields: Record<ConditionContext, readonly Field[]> = {
+  filter: ['object.name', 'object.path', 'object.uid', 'object.gid', 'object.size'],
+  rules: ['object.last_modified', 'object.last_access', 'lustre.heat.readsample', 'lustre.heat.readbyte', 'object.size'],
 };
+// Keep project ID readable in existing documents. Lustre scans do not collect it.
+export const selectableConditionFields = (Object.keys(conditionFields) as Field[])
+  .filter((field) => field !== 'object.project_id');
+const ruleFieldLabels: Partial<Record<Field, string>> = {
+  'object.last_modified': '距上次修改',
+  'object.last_access': '距上次访问',
+  'object.last_changed': '距上次状态变更',
+};
+export function conditionFieldLabel(field: Field, context: ConditionContext) {
+  return (context === 'rules' ? ruleFieldLabels[field] : undefined) ?? conditionFields[field].label;
+}
 export const comparisons = { eq: '=', ne: '≠', lt: '<', lte: '≤', gt: '>', gte: '≥' };
 export const namespaceComparisons = { eq: '=', ne: '≠', glob: '通配匹配' };
 export const ageComparisons = { older_than: '超过', lt: '<', lte: '≤', gt: '>', gte: '≥' };
 const readableAgeComparisons = { ...ageComparisons, ...comparisons };
+export const conditionInputs = {
+  age: { operators: ageComparisons, op: 'older_than', unit: 'd' },
+  size: { operators: comparisons, op: 'gte', unit: 'MiB' },
+  identity: { operators: comparisons, op: 'eq', unit: '' },
+  heat: { operators: comparisons, op: 'gte', unit: '' },
+  namespace: { operators: namespaceComparisons, op: 'glob', unit: '' },
+};
+export const ruleMatchModes = { conditions: '按条件匹配', remaining: '匹配前面规则尚未命中的候选文件' };
 export const candidateOrders = {
   fid: '按 FID', oldest_access: '最久未访问优先', newest_access: '最近访问优先',
   oldest_modification: '最久未修改优先', largest_first: '大文件优先',
 };
-export function isIdentityField(field: Field) {
-  return field === 'object.uid' || field === 'object.gid' || field === 'object.project_id';
-}
-export function isNamespaceField(field: Field) {
-  return field === 'object.path' || field === 'object.name';
+export function conditionFieldKind(field: Field) {
+  return conditionFields[field].kind;
 }
 const sizeFactors = Object.fromEntries(Object.keys(sizeUnits).map((unit, i) => [unit, BigInt(1024 ** i)]));
 const durationFactors = { ms: BigInt(1), s: BigInt(1000), m: BigInt(60000), h: BigInt(3600000), d: BigInt(86400000) };
@@ -46,13 +70,18 @@ const maxI64 = BigInt('9223372036854775807');
 
 type Join = 'all' | 'any';
 type ActivationMode = 'preview' | 'enforced';
-export type Field = keyof typeof conditionFields;
 export type FieldPath = (string | number)[];
 export interface Quantity { amount: string; unit: string }
 // Form.List moves these indices with their rows. Newly added rows have no saved counterpart.
-export interface Clause extends Quantity { field: Field; op: string; originalIndex?: number; sizeWasNumeric?: boolean }
+export interface Clause extends Quantity { field?: Field; op: string; originalIndex?: number; sizeWasNumeric?: boolean }
 export interface ConditionGroup { join: Join; clauses: Clause[]; originalForm?: 'standalone' | 'exclusion-list' }
-export interface Rule { name: string; decision: 'execute' | 'skip'; condition: ConditionGroup; originalIndex?: number }
+export interface Rule {
+  name: string;
+  decision: 'execute' | 'skip';
+  matchMode?: keyof typeof ruleMatchModes;
+  condition: ConditionGroup;
+  originalIndex?: number;
+}
 
 export interface WizardValues {
   clusterId?: string;
@@ -83,6 +112,7 @@ export interface WizardValues {
   maxLogicalBytes: Quantity;
   maxDuration: Quantity;
   maxFileBytes: Quantity;
+  minResidence: Quantity;
   candidateOrder?: keyof typeof candidateOrders;
   maxRate?: string;
   minTargetFree?: string;
@@ -103,7 +133,7 @@ interface ClauseExpression { field: Field; op: string; value: string | number }
 export interface PolicyAction {
   type?: string;
   params?: { sourcePool?: string; targetPool?: string; maxFileBytes?: string | number;
-    maxMibPerSecond?: number; minTargetFreePercent?: number; retries?: number; maxConcurrency?: number };
+    minResidence?: string; maxMibPerSecond?: number; minTargetFreePercent?: number; retries?: number; maxConcurrency?: number };
 }
 interface RuleEntry {
   name?: string;
@@ -157,6 +187,7 @@ export function newWizardValues(): WizardValues {
     maxLogicalBytes: { amount: '100', unit: 'GiB' },
     maxDuration: { amount: '30', unit: 'm' },
     maxFileBytes: { amount: '10', unit: 'GiB' },
+    minResidence: { amount: '', unit: 'h' },
   };
 }
 
@@ -165,9 +196,10 @@ export function quantityText({ amount, unit }: Quantity) {
 }
 
 function conditionValue({ field, amount, unit, sizeWasNumeric }: Clause): ClauseExpression['value'] {
-  if (isNamespaceField(field)) return amount;
-  if (isIdentityField(field)) return Number(amount);
-  if (field === 'object.size') {
+  const kind = field && conditionFieldKind(field);
+  if (kind === 'namespace') return amount;
+  if (kind === 'identity' || kind === 'heat') return Number(amount);
+  if (kind === 'size') {
     if (amount === '0') return 0;
     const bytes = Number(amount);
     if (sizeWasNumeric && unit === 'B' && Number.isSafeInteger(bytes)) return bytes;
@@ -176,9 +208,10 @@ function conditionValue({ field, amount, unit, sizeWasNumeric }: Clause): Clause
 }
 
 function conditionExpression({ join, clauses, originalForm }: ConditionGroup): Condition {
-  const expressions = clauses.map((clause): ClauseExpression => ({
-    field: clause.field, op: clause.op, value: conditionValue(clause),
-  }));
+  const expressions = clauses.map((clause): ClauseExpression => {
+    if (!clause.field) throw new Error('Missing policy condition field');
+    return { field: clause.field, op: clause.op, value: conditionValue(clause) };
+  });
   if (!expressions.length) return true;
   if (originalForm === 'standalone' && join === 'all' && expressions.length === 1) return expressions[0];
   return join === 'all' ? { all: expressions } : { any: expressions };
@@ -218,14 +251,16 @@ export function policyDocument(values: WizardValues, settings: PolicySettings) {
       rules: {
         defaults: { action: { type: poolMigration, params: {
           sourcePool, targetPool, maxFileBytes: quantityText(values.maxFileBytes),
+          ...(values.minResidence.amount && { minResidence: quantityText(values.minResidence) }),
           ...(values.maxRate && { maxMibPerSecond: Number(values.maxRate) }),
           ...(values.minTargetFree && { minTargetFreePercent: Number(values.minTargetFree) }),
           ...(values.retries && { retries: Number(values.retries) }),
           ...(values.maxConcurrency && { maxConcurrency: Number(values.maxConcurrency) }),
         } } },
         exclude: exclusionExpressions(values.exclude),
-        entries: values.rules.map(({ name: label, decision, condition }, index) => ({
-          name: label.trim(), priority: values.rules.length - index, match: conditionExpression(condition), decision,
+        entries: values.rules.map(({ name: label, decision, matchMode, condition }, index) => ({
+          name: label.trim(), priority: values.rules.length - index,
+          match: matchMode === 'remaining' ? true : conditionExpression(condition), decision,
         })),
       },
       execution: {
@@ -266,23 +301,24 @@ function readGroup(expression: unknown): ConditionGroup {
   const join = group.all ? 'all' : 'any';
   const clauses = group[join]?.map(({ field, op, value }, originalIndex) => {
     if (!Object.hasOwn(conditionFields, field)) throw new Error('Unsupported policy condition');
-    const identity = isIdentityField(field);
-    if (isNamespaceField(field)) {
-      if (!Object.hasOwn(namespaceComparisons, op) || typeof value !== 'string') throw new Error('Unsupported path filter');
+    const kind = conditionFieldKind(field);
+    const operators = kind === 'age' ? readableAgeComparisons : conditionInputs[kind].operators;
+    if (!Object.hasOwn(operators, op)) throw new Error('Unsupported comparison');
+    if (kind === 'namespace') {
+      if (typeof value !== 'string') throw new Error('Unsupported path filter');
       return { originalIndex, field, op, amount: value, unit: '' };
     }
-    const supported = Object.hasOwn(field === 'object.size' || identity ? comparisons : readableAgeComparisons, op);
-    if (!supported) throw new Error('Unsupported comparison');
-    if (identity) {
-      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 0xffffffff) {
-        throw new Error('Unsupported identity');
+    if (kind === 'identity' || kind === 'heat') {
+      const limit = kind === 'identity' ? 0xffffffff : Number.MAX_SAFE_INTEGER;
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > limit) {
+        throw new Error('Unsupported numeric condition');
       }
       return { originalIndex, field, op, amount: String(value), unit: '' };
     }
-    if (field === 'object.size' && typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+    if (kind === 'size' && typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
       return { originalIndex, field, op, amount: String(value), unit: 'B', sizeWasNumeric: true };
     }
-    return { originalIndex, field, op, ...readQuantity(value, field === 'object.size' ? sizeUnits : durationUnits) };
+    return { originalIndex, field, op, ...readQuantity(value, kind === 'size' ? sizeUnits : durationUnits) };
   });
   if (!clauses?.length) throw new Error('Unsupported policy condition group');
   return { join, clauses, originalForm: wasStandalone ? 'standalone' : undefined };
@@ -321,7 +357,7 @@ export function readEditablePolicy(document: PolicyDefinition) {
         : readGroup(exclusions[0] ?? true),
       rules: spec.rules.entries.map(({ name, decision, match }, originalIndex) => {
         if (!name || (decision !== 'skip' && decision !== 'execute')) throw new Error('Unsupported rule');
-        return { originalIndex, name, decision, condition: readGroup(match) };
+        return { originalIndex, name, decision, matchMode: match === true ? 'remaining' : 'conditions', condition: readGroup(match) };
       }),
       trigger,
       interval: interval ? readQuantity(interval, intervalUnits) : values.interval,
@@ -335,6 +371,7 @@ export function readEditablePolicy(document: PolicyDefinition) {
       maxLogicalBytes: readQuantity(budget.maxObjectLogicalBytes, sizeUnits),
       maxDuration: readQuantity(budget.maxDuration, durationUnits),
       maxFileBytes: readQuantity(params.maxFileBytes, sizeUnits),
+      minResidence: params.minResidence === undefined ? values.minResidence : readQuantity(params.minResidence, durationUnits),
       maxRate: params.maxMibPerSecond === undefined ? undefined : String(params.maxMibPerSecond),
       minTargetFree: params.minTargetFreePercent === undefined ? undefined : String(params.minTargetFreePercent),
       retries: params.retries === undefined ? undefined : String(params.retries),
@@ -377,6 +414,22 @@ type FilesystemForValidation = {
 };
 
 export interface FieldIssue { name: FieldPath; message: string }
+
+function policyUsesReadHeat(values: WizardValues) {
+  const groups = [
+    values.include, values.exclude,
+    ...values.rules.filter(({ matchMode }) => matchMode === 'conditions').map(({ condition }) => condition),
+  ];
+  return groups.some(({ clauses }) => clauses.some(({ field }) => field && conditionFieldKind(field) === 'heat'));
+}
+
+export function readHeatActivationIssue(
+  values: WizardValues, settings: PolicySettings, filesystem?: { readHeatConfigured?: boolean },
+) {
+  if (settings.enabled && settings.mode === 'enforced' && !filesystem?.readHeatConfigured && policyUsesReadHeat(values)) {
+    return '当前文件系统未配置读取热度采样，无法启用实际迁移';
+  }
+}
 
 function integer(value: string, zero = false) {
   if (typeof value !== 'string' || value.length > 20 || !/^(0|[1-9]\d*)$/.test(value)) return undefined;
@@ -423,17 +476,25 @@ export function validateStep(
   const checkGroup = (field: FieldPath, group: ConditionGroup, original?: ConditionGroup) => {
     group.clauses.forEach((clause, i) => {
       const path = [...field, 'clauses', i];
-      if (isNamespaceField(clause.field)) {
+      const kind = clause.field && conditionFieldKind(clause.field);
+      if (!kind) {
+        report([...path, 'field'], '请选择条件字段');
+      } else if (kind === 'namespace') {
         if (!v.scoped) report([...path, 'field'], '路径和文件名条件需要限定目录范围');
         if (!clause.amount || clause.amount.includes('\0') || new TextEncoder().encode(clause.amount).length > 4095) {
           report([...path, 'amount'], '请输入有效路径或通配模式');
         } else if (clause.field === 'object.path' && clause.op !== 'glob' && !clause.amount.startsWith('/')) {
-          report([...path, 'amount'], '完整路径须以 / 开头');
+          report([...path, 'amount'], '文件系统内路径须以 / 开头');
         }
-      } else if (isIdentityField(clause.field)) {
+      } else if (kind === 'identity') {
         const value = integer(clause.amount, true);
         if (value === undefined || value > 0xffffffffn) report([...path, 'amount'], '请输入 0–4294967295 的整数');
-      } else if (clause.field === 'object.size') {
+      } else if (kind === 'heat') {
+        const score = integer(clause.amount, true);
+        if (score === undefined || score > BigInt(Number.MAX_SAFE_INTEGER)) {
+          report([...path, 'amount'], '请输入可精确表示的非负整数热度分值');
+        }
+      } else if (kind === 'size') {
         checkQuantity(path, clause, sizeFactors, maxI64, true);
       } else {
         const saved = clause.originalIndex === undefined ? undefined : original?.clauses[clause.originalIndex];
@@ -477,12 +538,17 @@ export function validateStep(
     }
     case 'rules': {
       const names = new Set<string>();
-      v.rules.forEach(({ name, condition, originalIndex }, i) => {
+      v.rules.forEach(({ name, matchMode, condition, originalIndex }, i) => {
         const label = name?.trim();
         if (!label || names.has(label)) report(['rules', i, 'name'], '规则名称须非空且唯一');
         names.add(label);
-        const original = originalIndex === undefined ? undefined : initial?.rules[originalIndex];
-        checkGroup(['rules', i, 'condition'], condition, original?.condition);
+        if (!matchMode) {
+          report(['rules', i, 'matchMode'], '请选择规则匹配方式');
+        } else if (matchMode === 'conditions') {
+          if (!condition.clauses.length) report(['rules', i, 'matchMode'], '请添加至少一条规则条件');
+          const original = originalIndex === undefined ? undefined : initial?.rules[originalIndex];
+          checkGroup(['rules', i, 'condition'], condition, original?.condition);
+        }
       });
       if (!v.rules.length || ((settings.enabled || !v.scoped) && !v.rules.some(({ decision }) => decision === 'execute'))) {
         report(['rules'], '当前配置至少需要一条池迁移规则');
@@ -518,6 +584,11 @@ export function validateStep(
       checkQuantity(['maxLogicalBytes'], v.maxLogicalBytes, sizeFactors, maxU64);
       checkQuantity(['maxDuration'], v.maxDuration, durationFactors, maxU64);
       checkQuantity(['maxFileBytes'], v.maxFileBytes, sizeFactors, maxI64);
+      if (v.minResidence.amount) {
+        checkQuantity(['minResidence'], v.minResidence, durationFactors, maxI64 / 1000n);
+      } else if (settings.mode === 'enforced' && policyUsesReadHeat(v)) {
+        report(['minResidence', 'amount'], '热度驱动的实际迁移需要设置源池最短驻留时间');
+      }
       if (v.maxRate && (integer(v.maxRate) ?? 0n) === 0n) report(['maxRate'], '请输入正整数');
       if (v.maxRate && (integer(v.maxRate) ?? 0n) > 0xffffffffn) report(['maxRate'], '带宽超出支持范围');
       if (v.minTargetFree && (integer(v.minTargetFree, true) ?? 101n) > 100n) {

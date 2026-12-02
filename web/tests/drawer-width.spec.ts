@@ -97,8 +97,8 @@ test('detail and form drawers cap their width at min(design, 92vw) on wide and n
     await expect(drawerTitle(page, '按访问时间降温')).toHaveCount(0);
     await page.getByRole('link', { name: '新建策略' }).click();
     await expect(drawerTitle(page, '新建策略')).toBeVisible();
-    // 表单：桌面 720，窄屏回落到 92vw。
-    await expectDrawerWidth(page, 720);
+    // 表单：桌面 960（步骤条竖排后加宽以容纳整行），窄屏回落到 92vw。
+    await expectDrawerWidth(page, 960);
     await page.getByRole('button', { name: '关闭抽屉' }).click();
     await expect(drawerTitle(page, '新建策略')).toHaveCount(0);
   }

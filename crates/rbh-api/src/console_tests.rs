@@ -324,7 +324,7 @@ async fn legacy_registration_can_retry_mount_and_unmount_alias_removes_it() {
     let mut server = TestServer::builder()
         .http_transport()
         .build(
-            crate::console::router(initial.clone(), directory.path().to_owned())
+            crate::console::router(initial.clone(), app.policy_store.clone(), directory.path().to_owned())
                 .layer(axum::Extension(initial_admin.clone()))
                 .merge(initial_admin.clone().routes(writer.clone())),
         )
@@ -671,13 +671,29 @@ async fn resource_inventory_reads_saved_snapshots_and_refreshes_only_the_selecte
         configured("..", BackendKind::Lustre, temp.path().to_owned()),
         configured("juicefs", BackendKind::JuiceFs, temp.path().to_owned()),
     ];
+    let mut state = state_without_database_connection();
+    state.policy_store = state
+        .policy_store
+        .with_read_heat(
+            configs[1].clone(),
+            serde_json::from_value(json!({
+                "clients": {"reader-a": temp.path().join("business")},
+                "decay": {"period_seconds": 60, "percentage": 80},
+                "max_age_seconds": 120,
+                "interval_seconds": 2,
+                "batch_size": 128
+            }))
+            .unwrap(),
+            vec![temp.path().to_owned()].into(),
+        )
+        .unwrap();
     let other_observer = ResourceObservations::new(store.pool().clone(), "observer-b".to_owned(), configs.clone());
     let restarted = ResourceObservations::new(store.pool().clone(), "observer-a".to_owned(), configs.clone());
     let resources = ResourceObservations::new(store.pool().clone(), "observer-a".to_owned(), configs);
     let server = TestServer::builder()
         .http_transport()
         .build(crate::router_with_console(
-            state_without_database_connection(),
+            state,
             PolicyWriters::default(),
             resources,
             temp.path().to_owned(),
@@ -700,16 +716,17 @@ async fn resource_inventory_reads_saved_snapshots_and_refreshes_only_the_selecte
     assert_eq!(saved["collectionStatus"], "unavailable");
     let same_filesystem = FileSystemId::new("missing").unwrap();
     let restored = restarted.get(&same_filesystem).await.unwrap().unwrap();
-    assert_eq!(serde_json::to_value(restored).unwrap(), saved);
+    let mut restored = serde_json::to_value(restored).unwrap();
+    restored["readHeatConfigured"] = false.into();
+    assert_eq!(restored, saved);
     let other = other_observer.get(&same_filesystem).await.unwrap().unwrap();
     assert_eq!(serde_json::to_value(other).unwrap()["collectionStatus"], "pending");
-    assert_eq!(
-        server
-            .get("/api/filesystems/detail?filesystem=local")
-            .await
-            .json::<Value>()["collectionStatus"],
-        "pending"
-    );
+    let local = server
+        .get("/api/filesystems/detail?filesystem=local")
+        .await
+        .json::<Value>();
+    assert_eq!(local["collectionStatus"], "pending");
+    assert_eq!(local["readHeatConfigured"], true);
     server
         .post("/api/filesystems/refresh")
         .await
@@ -731,6 +748,7 @@ async fn resource_inventory_reads_saved_snapshots_and_refreshes_only_the_selecte
         assert_eq!(row["collectionStatus"], "unavailable");
         assert_eq!(row["pools"], Value::Null);
         assert_eq!(row["tieringAvailable"], false);
+        assert_eq!(row["readHeatConfigured"], id == "local");
         assert!(row["observedAt"].is_number());
         assert!(row["reason"].is_string());
     }
@@ -776,10 +794,11 @@ async fn inventory_and_detail_report_a_live_source_mismatch() {
         .set_console_mount_source(&id, "192.0.2.1@tcp:/testfs".into());
     let observer = uuid::Uuid::new_v4().simple().to_string();
     let observations = ResourceObservations::new(entries.pool().clone(), observer.clone(), vec![config]);
+    let policies = app.policy_store.clone();
     let administration = crate::ResourceAdministration::new(app, observations.clone(), observer, None).unwrap();
     let assets = tempfile::tempdir().unwrap();
     let server = TestServer::new(
-        crate::console::router(observations, assets.path().to_owned()).layer(axum::Extension(administration)),
+        crate::console::router(observations, policies, assets.path().to_owned()).layer(axum::Extension(administration)),
     )
     .unwrap();
 

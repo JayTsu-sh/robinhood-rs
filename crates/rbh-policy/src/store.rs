@@ -255,6 +255,10 @@ impl PolicyStore {
         Ok(self)
     }
 
+    pub fn has_read_heat(&self, filesystem: &FileSystemId) -> bool {
+        self.read_heat.contains_key(filesystem)
+    }
+
     #[tracing::instrument(skip(self, entries, document))]
     pub async fn save_policy(
         &self, entries: &EntryStore, write: PolicyWrite<'_>, document: &serde_json::Value,
@@ -361,7 +365,7 @@ impl PolicyStore {
             migration.validate_pools(&config.mount_path).await?;
         }
         if activation {
-            if policy.uses_read_heat && !self.read_heat.contains_key(&policy.filesystem) {
+            if policy.uses_read_heat && !self.has_read_heat(&policy.filesystem) {
                 return Err(policy::invalid(
                     "enforced read heat conditions require a configured Lustre read_heat profile",
                 ));

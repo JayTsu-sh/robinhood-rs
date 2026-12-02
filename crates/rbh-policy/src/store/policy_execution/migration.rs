@@ -34,7 +34,7 @@ use crate::{
             FidObservation, NativeHsm, SubmissionDeferral, SubmissionGate, Window, lustre_call, window_check,
             window_open,
         },
-        heat, invalid, push_expression,
+        heat, invalid,
     },
 };
 
@@ -61,6 +61,7 @@ struct PoolJob {
     run: PolicyRun,
     policy: Arc<CompiledPolicy>,
     config: FileSystemConfig,
+    namespace_root: Option<[u8; 16]>,
     window: Option<Window>,
     candidate: Candidate,
     operation: u64,
@@ -272,6 +273,7 @@ impl PolicyStore {
             run: dispatch.run.clone(),
             policy: dispatch.policy.clone(),
             config: dispatch.config.clone(),
+            namespace_root: dispatch.namespace_root,
             window: dispatch.window.clone(),
             candidate: candidate.clone(),
             operation,
@@ -299,6 +301,7 @@ impl PolicyStore {
             run,
             policy,
             config,
+            namespace_root,
             window,
             candidate,
             operation,
@@ -316,7 +319,8 @@ impl PolicyStore {
             policy: &policy,
             config: &config,
             window,
-            heat: self.read_heat.get(&policy.filesystem),
+            heat: self.read_heat.get(&policy.filesystem).filter(|_| policy.uses_read_heat),
+            namespace_root,
             preflight_until: Default::default(),
         };
         let mut tx = self.pool.begin().await?;
@@ -715,7 +719,7 @@ async fn candidate_deferral(
     }
     if policy.uses_namespace_filters {
         let mut query = QueryBuilder::new("");
-        policy.push_namespace_paths(&mut query, Some(&candidate.fid));
+        policy.push_namespace_paths(&mut query, dispatch.namespace_root.as_ref(), Some(&candidate.fid));
         query.push("SELECT CAST(pathname AS BINARY) FROM policy_paths");
         let indexed = query.build_query_scalar::<Vec<u8>>().fetch_all(&mut **tx).await?;
         let indexed: std::collections::BTreeSet<_> = indexed.into_iter().collect();
@@ -724,14 +728,14 @@ async fn candidate_deferral(
         }
     }
     let mut query = QueryBuilder::new("");
-    policy.push_namespace_paths(&mut query, Some(&candidate.fid));
-    query.push("SELECT CAST(((");
-    policy.push_scope(&mut query, None);
-    query.push(") AND ((");
-    push_expression(&mut query, &policy.decision, &policy.decision_params);
-    query.push(") = ").push_bind(candidate.branch).push(")) AS SIGNED)");
+    policy.push_namespace_paths(&mut query, dispatch.namespace_root.as_ref(), Some(&candidate.fid));
+    query.push("SELECT CAST(");
+    policy.push_branch_match(&mut query, None, Some(candidate.branch));
+    query.push(" AS SIGNED)");
     if let Some(profile) = dispatch.heat {
-        query.push(", read_heat.heat_status FROM scoped_entries AS entries ");
+        query.push(", ");
+        heat::push_unavailable_sample_reason(&mut query, policy, Some(profile), None, Some(candidate.branch));
+        query.push(" FROM scoped_entries AS entries ");
         heat::push_scores(&mut query, profile, Utc::now(), Some(&candidate.fid));
     } else {
         query.push(", NULL FROM scoped_entries AS entries ");
@@ -746,9 +750,9 @@ async fn candidate_deferral(
         .build_query_as::<(Option<i64>, Option<String>)>()
         .fetch_one(&mut **tx)
         .await?;
-    Ok(match matched {
-        Some(1) => None,
-        None if dispatch.heat.is_some() => Some(heat::deferral_reason(heat_status.as_deref())),
+    Ok(match (matched, heat_status.as_deref()) {
+        (Some(1), _) => None,
+        (None, Some(reason)) => Some(heat::deferral_reason(reason)),
         _ => Some("catalog_candidate_changed"),
     })
 }

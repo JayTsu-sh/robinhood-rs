@@ -15,18 +15,20 @@ use axum::{
 };
 use futures_util::{StreamExt, future, stream};
 use rbh_entry_store::FileSystemId;
-use rbh_lustre_resources::{ResourceObservations, ResourceUpdate};
-use serde::Deserialize;
+use rbh_lustre_resources::{ResourceObservations, ResourceUpdate, ResourceView};
+use rbh_policy::PolicyStore;
+use serde::{Deserialize, Serialize};
 use tower_http::{services::ServeDir, trace::TraceLayer};
 
 use crate::{ResourceAdministration, handlers::ApiError};
 
-pub(crate) fn router(resources: ResourceObservations, assets_dir: PathBuf) -> Router {
+pub(crate) fn router(resources: ResourceObservations, policies: PolicyStore, assets_dir: PathBuf) -> Router {
     let resources = Router::new()
         .route("/api/filesystems", get(list_filesystems))
         .route("/api/filesystems/detail", get(get_filesystem))
         .route("/api/filesystems/events", get(resource_events))
         .route("/api/filesystems/refresh", post(refresh_filesystems))
+        .layer(Extension(policies))
         .with_state(resources);
     let assets = Router::new()
         .nest_service("/console", ServeDir::new(assets_dir))
@@ -57,14 +59,37 @@ async fn resource_events(State(resources): State<ResourceObservations>) -> impl 
     )
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConsoleFilesystem {
+    #[serde(flatten)]
+    resource: ResourceView,
+    read_heat_configured: bool,
+}
+
+impl ConsoleFilesystem {
+    fn new(resource: ResourceView, policies: &PolicyStore) -> Self {
+        let read_heat_configured = policies.has_read_heat(resource.id());
+        Self {
+            resource,
+            read_heat_configured,
+        }
+    }
+}
+
 #[tracing::instrument(skip_all)]
 async fn list_filesystems(
-    State(resources): State<ResourceObservations>, admin: Option<Extension<ResourceAdministration>>,
+    State(resources): State<ResourceObservations>, Extension(policies): Extension<PolicyStore>,
+    admin: Option<Extension<ResourceAdministration>>,
 ) -> Result<Response, ApiError> {
     let mut rows = resources.list().await.map_err(snapshot_error)?;
     if let Some(Extension(admin)) = admin {
         admin.apply_live_mounts(&mut rows).await;
     }
+    let rows: Vec<_> = rows
+        .into_iter()
+        .map(|resource| ConsoleFilesystem::new(resource, &policies))
+        .collect();
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(rows)).into_response())
 }
 
@@ -73,10 +98,10 @@ struct FilesystemQuery {
     filesystem: FileSystemId,
 }
 
-#[tracing::instrument(skip(resources, admin), fields(filesystem = %query.filesystem))]
+#[tracing::instrument(skip_all, fields(filesystem = %query.filesystem))]
 async fn get_filesystem(
-    State(resources): State<ResourceObservations>, admin: Option<Extension<ResourceAdministration>>,
-    Query(query): Query<FilesystemQuery>,
+    State(resources): State<ResourceObservations>, Extension(policies): Extension<PolicyStore>,
+    admin: Option<Extension<ResourceAdministration>>, Query(query): Query<FilesystemQuery>,
 ) -> Result<Response, ApiError> {
     let mut resource = resources
         .get(&query.filesystem)
@@ -86,7 +111,8 @@ async fn get_filesystem(
     if let Some(Extension(admin)) = admin {
         admin.apply_live_mounts(std::slice::from_mut(&mut resource)).await;
     }
-    Ok(([(header::CACHE_CONTROL, "no-store")], Json(resource)).into_response())
+    let response = ConsoleFilesystem::new(resource, &policies);
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(response)).into_response())
 }
 
 #[derive(Debug, Deserialize)]

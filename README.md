@@ -558,8 +558,13 @@ request and runs without a database connection. The sampling process needs
 for local business mounts too when the controller runs as the unprivileged
 packaged service.
 
-Submit a separate periodic policy through the policy API for warming.
-For example, set this execute rule with `spec.execution` configured for
+Create a separate periodic policy to warm files from the cold pool. In the console,
+choose **读取次数热度** or **读取字节热度** under **冷热分层策略**, then set
+**源池最短驻留时间** under **执行参数**. The rule fields are available on
+filesystems with a configured read-heat profile. Preview reports files deferred
+because of missing or expired samples and other sampling issues.
+
+Through the policy API, set an execute rule like the following with `spec.execution` configured for
 `lustre.pool_migrate` as described above.
 
 ```json

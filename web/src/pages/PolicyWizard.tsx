@@ -6,7 +6,7 @@ import { PolicyConfiguration } from '@/components/PolicyConfiguration';
 import PolicyPreviewResult from '@/components/PolicyPreviewResult';
 import PolicyWizardFields from '@/components/PolicyWizardFields';
 import {
-  newWizardValues, policyDocument, readEditablePolicy, steps, validateStep,
+  newWizardValues, policyDocument, readEditablePolicy, readHeatActivationIssue, steps, validateStep,
   type FieldIssue, type PolicySettings, type WizardValues,
 } from '@/domain/tieringPolicy';
 import { previewPolicyDocument, type PolicyPreview } from '@/services/policyPreview';
@@ -54,6 +54,9 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
   const [settings, setSettings] = useState(initialSettings);
   const [confirmed, setConfirmed] = useState(0);
   const [step, setStep] = useState(0);
+  // 跨步骤“预览”前的编辑步与来源标记，用于第 6 步显示“返回步骤”回到原步（新建/编辑通用）。
+  const [previewFrom, setPreviewFrom] = useState(0);
+  const [viaPreview, setViaPreview] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [invalid, setInvalid] = useState<FieldIssue[]>([]);
   const [preview, setPreview] = useState<PreviewState>();
@@ -102,11 +105,14 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     previewRequest.current?.abort();
     setPreview(undefined);
     setStep(0);
+    setViaPreview(false);
+    setPreviewFrom(0);
     setConfirmed(0);
     setInvalid([{ name: ['clusterId'], message }]);
   }, [form]);
 
   const selectedFilesystem = filesystems.find((fs) => fs.id === values.filesystem);
+  const activationIssue = readHeatActivationIssue(values, settings, selectedFilesystem);
   const poolNames = selectedFilesystem?.tieringAvailable
     ? selectedFilesystem.pools?.filter((pool) => pool.eligible).map((pool) => pool.name) ?? [] : [];
   const poolsKey = JSON.stringify(poolNames);
@@ -121,6 +127,8 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     previewRequest.current?.abort();
     setPreview(undefined);
     setStep(0);
+    setViaPreview(false);
+    setPreviewFrom(0);
     setConfirmed(0);
   }, [form, poolsKey, values.filesystem, values.sourcePool, values.targetPool, membershipError]);
 
@@ -178,6 +186,8 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
       }
       if (issues.length) {
         setStep(stage);
+        setViaPreview(false);
+        setPreviewFrom(0);
         setConfirmed((previous) => Math.min(previous, stage));
         setInvalid(issues);
         invalidatePreview();
@@ -192,8 +202,10 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     const config = readValues();
     if (validate(config, [step])) {
       setValues(config);
-      setConfirmed((previous) => Math.max(previous, step + 1));
+      // Only confirming the next contiguous step can advance create-mode progress.
+      setConfirmed((previous) => step <= previous ? Math.max(previous, step + 1) : previous);
       setStep(step + 1);
+      setViaPreview(false); setPreviewFrom(0);
     }
   }
 
@@ -204,6 +216,8 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     setBase(revision);
     setSettings(policy);
     setStep(0);
+    setViaPreview(false);
+    setPreviewFrom(0);
     setConfirmed(0);
     setDirty(modified);
     setInvalid([]);
@@ -266,6 +280,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     if (submitting.current) return;
     const config = readValues();
     if (!validate(config, [0, 1, 2, 3, 4])) return;
+    if (readHeatActivationIssue(config, settings, filesystems.find(({ id }) => id === config.filesystem))) return;
     submitting.current = true;
     setSaving(true);
     setFailure(undefined);
@@ -299,6 +314,8 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
           await retryResources();
         } else if (field) {
           setStep(0);
+          setViaPreview(false);
+          setPreviewFrom(0);
           setConfirmed(0);
           setInvalid([{ name: [field], message }]);
           invalidatePreview();
@@ -313,13 +330,16 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
 
   const validationMessage = invalid.find(({ name }) => name.length === 1 && name[0] === 'rules');
   const busy = saving || reloading;
+  // 编辑态（带 base 修订）允许点击步骤条跨步骤跳转；新建态仅能用上一步/下一步线性推进。
+  const isEdit = Boolean(initialBase);
   return (
     <div className="rbh-wizard">
       <div className="rbh-wizard-scroll" ref={scrollRef}>
         <Card className="rbh-card rbh-wizard-steps">
-          <Steps current={step} onChange={(index) => { setStep(index); setInvalid([]); }}
-            items={steps.map(({ title }, index) => ({
-              title, disabled: index > confirmed || busy, status: index < confirmed && index !== step ? 'finish' : undefined,
+          <Steps current={step} labelPlacement="vertical"
+            onChange={(index) => { if (!isEdit) return; setStep(index); setInvalid([]); setViaPreview(false); setPreviewFrom(0); }}
+            items={steps.map(({ short }, index) => ({
+              title: short, disabled: busy || (!isEdit && index > confirmed), status: index < confirmed && index !== step ? 'finish' : undefined,
             }))} />
         </Card>
         <div className="rbh-detail-meta">
@@ -347,6 +367,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
                   allowScopeToggle={!initial.scoped && !settings.enabled} />
               </Form>
               {validationMessage && <Alert type="error" showIcon message={validationMessage.message} />}
+              {step >= 4 && activationIssue && <Alert type="warning" showIcon message={activationIssue} />}
               {step === 5 && (
                 <Flex vertical gap={16}>
                   <PolicyConfiguration values={values} settings={settings} filesystemNames={filesystemNames} />
@@ -357,26 +378,29 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
               )}
             </Card>
           </Col>
-          {step < 5 && (
-            <Col span={24}>
-              <Card className="rbh-card rbh-wizard-summary" title={<CardHeading level={3}>已确认配置</CardHeading>}>
-                <PolicyConfiguration values={values} settings={settings} confirmed={confirmed} filesystemNames={filesystemNames} />
-              </Card>
-            </Col>
-          )}
         </Row>
       </div>
       <div className="rbh-wizard-footer">
-        <Flex justify="space-between" align="center" gap={8} wrap>
-          <Button disabled={busy} onClick={onClose}>取消</Button>
+        <Flex align="center" gap={8} wrap>
+          <Flex style={{ flex: 1 }}>
+            <Button disabled={busy} onClick={onClose}>取消</Button>
+          </Flex>
           <Flex gap={8} wrap>
-            <Button disabled={step === 0 || busy} onClick={() => { setInvalid([]); setStep(step - 1); }}>上一步</Button>
-            {step < 5 ? <Button disabled={busy || recoveryRequired} type="primary" onClick={next}>下一步</Button> : (
-              <>
-                <Button disabled={busy} loading={!!preview && 'loading' in preview} onClick={runPreview}>预览匹配结果</Button>
-                <Button disabled={reloading} type="primary" loading={saving} onClick={() => submit()}>保存策略</Button>
-              </>
-            )}
+            {step === 5 && viaPreview
+              ? <Button disabled={busy} onClick={() => { setInvalid([]); setViaPreview(false); setPreviewFrom(0); setStep(previewFrom); }}>返回步骤</Button>
+              : <Button disabled={step === 0 || busy} onClick={() => { setInvalid([]); setViaPreview(false); setPreviewFrom(0); setStep(step - 1); }}>上一步</Button>}
+            {step < 5 && <Button disabled={busy || recoveryRequired} type="primary" onClick={next}>下一步</Button>}
+          </Flex>
+          <Flex style={{ flex: 1 }} justify="end" gap={8} wrap>
+            {step < 5
+              ? <Button disabled={busy} onClick={() => { setInvalid([]); setPreviewFrom(step); setViaPreview(true); setStep(5); }}>预览</Button>
+              : (
+                <>
+                  <Button disabled={busy} loading={!!preview && 'loading' in preview} onClick={runPreview}>预览匹配结果</Button>
+                  <Button disabled={reloading || Boolean(activationIssue) || (!isEdit && confirmed < steps.length - 1)}
+                    type="primary" loading={saving} onClick={() => submit()}>保存策略</Button>
+                </>
+              )}
           </Flex>
         </Flex>
       </div>
@@ -435,7 +459,7 @@ function PolicyWizardDrawer({ id, onClose, registrations, filesystemNames, membe
     <RightDrawerPanel
       open
       title={title}
-      width={720}
+      width={960}
       subTitle={row ? `策略 #${row.idExact} · 修订 ${row.revisionExact}` : undefined}
       onClose={onClose}
     >
