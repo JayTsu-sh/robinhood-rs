@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ResourceRegistration } from '../src/services/resourceManagement';
 import type { Capacity, FilesystemResource } from '../src/services/tiering';
 import { drawerTitle } from './page-title';
@@ -69,6 +69,10 @@ test('creates a Lustre mount even when a background read fails during editing', 
   await expect(form.getByLabel('挂载路径')).toHaveCount(0);
   await form.getByRole('button', { name: '添加', exact: true }).click();
   await expect(form.getByLabel('集群名称')).toHaveAttribute('aria-invalid', 'true');
+  await expect(form.getByText('请输入 Lustre 文件系统名称')).toBeVisible();
+  await form.getByLabel('Lustre 文件系统名称').fill('too-long-fs');
+  await expect(form.getByText('仅支持 1–8 位英文字母、数字、下划线或连字符')).toBeVisible();
+  await expect(form.getByText('[A-Za-z0-9_-]')).toHaveCount(0);
   await form.getByLabel('集群名称').fill(record.cluster.name);
   await expect(form.getByText('创建新集群', { exact: false })).toBeVisible();
   await expect(form.getByLabel('接入方式')).toHaveCount(0);
@@ -862,6 +866,17 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
     await expect(ostTable.getByRole('columnheader', { name })).toHaveCount(0);
   }
 
+  // 单次 evaluate 同步读取同一帧几何信息，避免抽屉滑入动画期间两次 boundingBox() 跨帧产生偏移。
+  async function expectRatioRightOfTrack(cell: Locator) {
+    const layout = await cell.evaluate((node) => {
+      const track = node.querySelector('[role="progressbar"]')?.getBoundingClientRect();
+      const ratio = node.querySelector('.rbh-capacity-ratio')?.getBoundingClientRect();
+      return track && ratio ? { trackRight: track.x + track.width, ratioLeft: ratio.x } : null;
+    });
+    expect(layout).not.toBeNull();
+    expect(layout!.ratioLeft).toBeGreaterThanOrEqual(layout!.trackRight);
+  }
+
   const row = (name: string) => ostTable.getByRole('row').filter({
     has: page.getByRole('cell', { name, exact: true }),
   });
@@ -874,10 +889,7 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
   await expect(tiny.locator('.rbh-capacity-fill')).toHaveCSS('width', '6px');
   const tinyRatio = tiny.locator('.rbh-capacity-ratio');
   await expect(tinyRatio).toHaveText('<0.01%');
-  const [tinyTrackBox, tinyRatioBox] = await Promise.all([tinyBar.boundingBox(), tinyRatio.boundingBox()]);
-  expect(tinyTrackBox).not.toBeNull();
-  expect(tinyRatioBox).not.toBeNull();
-  expect(tinyRatioBox!.x).toBeGreaterThanOrEqual(tinyTrackBox!.x + tinyTrackBox!.width);
+  await expectRatioRightOfTrack(tiny);
 
   const high = row('OST0001').getByRole('cell').nth(2);
   await expect(high).toContainText('可用 100 B');
@@ -890,10 +902,7 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
   await expect(high.locator('.rbh-capacity-fill')).toHaveCSS('background-color', 'rgb(206, 17, 38)');
   const highRatio = high.locator('.rbh-capacity-ratio');
   await expect(highRatio).toHaveText('90%');
-  const [highTrackBox, highRatioBox] = await Promise.all([highBar.boundingBox(), highRatio.boundingBox()]);
-  expect(highTrackBox).not.toBeNull();
-  expect(highRatioBox).not.toBeNull();
-  expect(highRatioBox!.x).toBeGreaterThanOrEqual(highTrackBox!.x + highTrackBox!.width);
+  await expectRatioRightOfTrack(high);
 
   // OST 两维：内联数据只有总量 / 已用 / 可用，严禁出现「不可用」。
   await expect(high).toContainText('总量 1,000 B');
