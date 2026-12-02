@@ -13,6 +13,74 @@ use tokio::{
 
 use crate::{PolicyWriters, handlers::scoped_api_tests::state_without_database_connection};
 
+pub(super) async fn clustered_policy_store(
+    entries: &EntryStore, ids: &[&FileSystemId],
+) -> (rbh_policy::PolicyStore, String) {
+    let observer = uuid::Uuid::new_v4().to_string();
+    let cluster = uuid::Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO console_lustre_clusters (observer_id, cluster_id, name) VALUES (?, ?, 'test')")
+        .bind(observer.as_bytes())
+        .bind(&cluster)
+        .execute(entries.pool())
+        .await
+        .unwrap();
+    for id in ids {
+        sqlx::query("INSERT INTO console_lustre_cluster_members (observer_id, filesystem_id, deployment, cluster_id) VALUES (?, ?, TRUE, ?)")
+            .bind(observer.as_bytes()).bind(id.as_str()).bind(&cluster).execute(entries.pool()).await.unwrap();
+    }
+    (
+        rbh_policy::PolicyStore::new(entries.pool().clone()).with_cluster_observer(&observer),
+        cluster,
+    )
+}
+
+#[tokio::test]
+#[ignore = "requires isolated MariaDB"]
+async fn creating_tiering_policy_checks_current_cluster_even_without_client_hint() {
+    let entries = EntryStore::connect(&std::env::var("RBH_TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let fs = FileSystemId::new(format!("cluster-{}", uuid::Uuid::new_v4().simple())).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    entries
+        .register_filesystem(&FileSystemConfig {
+            id: fs.clone(),
+            backend: BackendKind::Lustre,
+            mount_path: directory.path().to_owned(),
+            capabilities: BackendCapabilities {
+                stripe: true,
+                ost: true,
+                hsm: true,
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+    let document = crate::read_heat_tests::heat_policy(&fs);
+    let (store, cluster) = clustered_policy_store(&entries, &[&fs]).await;
+    let mut state = state_without_database_connection();
+    state.entry_store = entries.clone();
+    state.policy_store = store;
+    let server = crate::handlers::scoped_api_tests::policy_test_server(state);
+    let changed = server
+        .post("/api/policies")
+        .add_header("x-rbh-cluster-id", "other")
+        .json(&document)
+        .await;
+    changed.assert_status(axum::http::StatusCode::BAD_REQUEST);
+    assert_eq!(changed.json::<Value>()["field"], "clusterId");
+    sqlx::query("DELETE FROM console_lustre_cluster_members WHERE cluster_id = ?")
+        .bind(&cluster)
+        .execute(entries.pool())
+        .await
+        .unwrap();
+    // Another observer's membership must not admit this target.
+    clustered_policy_store(&entries, &[&fs]).await;
+    let missing = server.post("/api/policies").json(&document).await;
+    missing.assert_status(axum::http::StatusCode::BAD_REQUEST);
+    assert_eq!(missing.json::<Value>()["field"], "clusterId");
+}
+
 async fn read_event_line(stream: &mut BufReader<TcpStream>, expected: &str) {
     timeout(Duration::from_secs(5), async {
         let mut line = String::new();

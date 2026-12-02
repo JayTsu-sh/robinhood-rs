@@ -15,7 +15,9 @@ import type { StatisticIconKind } from '@/components/Statistic';
 import { getRunStatistics, runHistoryPath } from '@/services/executions';
 import { policyDetailsPath, policyEditPath } from '@/services/policies';
 import { filesystemDetailsPath, listTieringPolicies, type TieringPolicy } from '@/services/tiering';
+import { listResourceManagement, policyFilesystemLabel, policyFilesystemNames } from '@/services/resourceManagement';
 import { useInventory } from '@/services/useInventory';
+import { useResourceEvents } from '@/services/useResourceEvents';
 import { usePolicyEvents } from '@/services/usePolicyEvents';
 import './policies.css';
 
@@ -35,7 +37,7 @@ function PolicyLink({ id, name }: { id: string; name: string }) {
 
 type StatusFilter = 'all' | 'enabled' | 'disabled';
 
-function policyColumns(status: StatusFilter, fixed: 'left' | undefined): ProColumns<TieringPolicy>[] {
+function policyColumns(status: StatusFilter, fixed: 'left' | undefined, names: Record<string, string> | undefined): ProColumns<TieringPolicy>[] {
   return [
     { title: '策略 ID', dataIndex: 'id', width: 85, fixed },
     {
@@ -49,9 +51,9 @@ function policyColumns(status: StatusFilter, fixed: 'left' | undefined): ProColu
     {
       title: '文件系统',
       dataIndex: 'filesystem',
-      width: 145,
+      width: 220,
       render: (_, { filesystem }) => (
-        <Link className="console-mono" to={filesystemDetailsPath(filesystem)}>{filesystem}</Link>
+        <Link className="console-mono" to={filesystemDetailsPath(filesystem)}>{policyFilesystemLabel(names, filesystem)}</Link>
       ),
     },
     {
@@ -111,6 +113,15 @@ export default function Policies() {
   // 远端口径：带 ?filesystem= 查看关联策略时放开 configuredOnly，
   // 让尚未完成配置的策略也能出现在关联视图里。
   const configuredOnly = !filesystem;
+  const loadMembership = useCallback(async (signal: AbortSignal) => {
+    const { resources } = await listResourceManagement(signal);
+    return { registrations: resources, names: policyFilesystemNames(resources) };
+  }, []);
+  const { state: membership, refresh: refreshMembership } = useInventory(loadMembership, loadMembership, {
+    keepPrevious: true, queueRefresh: true,
+  });
+  useResourceEvents(undefined, refreshMembership);
+  const names = membership.status === 'ready' && !membership.refreshError ? membership.data.names : undefined;
   const loadPolicies = useCallback((signal: AbortSignal) =>
     listTieringPolicies(signal, { includeLatestRun: true, configuredOnly }), [configuredOnly]);
   const { state, refresh } = useInventory(loadPolicies, loadPolicies, { keepPrevious: true, queueRefresh: true });
@@ -198,7 +209,7 @@ export default function Policies() {
   const statusFilter: StatusFilter = requestedStatus === 'enabled' || requestedStatus === 'disabled' ? requestedStatus : 'all';
   const statusLabel = statusFilter === 'all' ? undefined : enabledLabels[statusFilter];
 
-  const [idColumn, nameColumn, ...otherColumns] = policyColumns(statusFilter, fixed);
+  const [idColumn, nameColumn, ...otherColumns] = policyColumns(statusFilter, fixed, names);
 
   function dropParam(key: string) {
     const next = new URLSearchParams(params);
@@ -218,7 +229,7 @@ export default function Policies() {
   const rows = scopedRows.filter((row) =>
     (!policyId || String(row.id) === policyId) &&
     matchesStatus(row) &&
-    matchesQuery([row.name, row.id, row.filesystem, row.sourcePool, row.targetPool]) &&
+    matchesQuery([row.name, row.id, row.filesystem, policyFilesystemLabel(names, row.filesystem), row.sourcePool, row.targetPool]) &&
     (applied.runState === 'all' || (row.latestRun?.state ?? 'never') === applied.runState),
   );
   const statItems: [string, number | string, StatisticIconKind?][] = [
@@ -343,6 +354,7 @@ export default function Policies() {
           key={splat}
           id={detailId}
           revision={detailRevision}
+          filesystemNames={names}
           onClose={closeDetail}
         />
       )}
@@ -351,6 +363,11 @@ export default function Policies() {
         <PolicyWizardDrawer
           key={wizardId ?? 'new'}
           id={wizardId}
+          registrations={membership.status === 'ready' ? membership.data.registrations : undefined}
+          filesystemNames={names}
+          membershipError={membership.status === 'error' ? membership.message :
+            membership.status === 'ready' ? membership.refreshError : undefined}
+          refreshMembership={refreshMembership}
           onClose={closeWizard}
         />
       )}

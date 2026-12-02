@@ -54,9 +54,11 @@ export function policyWriteHeaders(base?: SavedRevision, token?: string) {
   return headers;
 }
 
-export function savePolicy(document: object, base?: SavedRevision, token?: string) {
+export function savePolicy(document: object, base?: SavedRevision, token?: string, clusterId?: string) {
+  const headers = policyWriteHeaders(base, token);
+  if (!base && clusterId) headers['X-RBH-Cluster-ID'] = clusterId;
   return request<Pick<PolicyRevision, 'idExact' | 'revisionExact'>>(base ? `/api${policyDetailsPath(base.id)}` : '/api/policies', {
-    method: base ? 'PUT' : 'POST', data: document, headers: policyWriteHeaders(base, token), timeout: 60_000,
+    method: base ? 'PUT' : 'POST', data: document, headers, timeout: 60_000,
     skipErrorHandler: true,
   });
 }

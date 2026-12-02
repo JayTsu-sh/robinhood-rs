@@ -668,6 +668,12 @@ declare `changelog_agent`. A failed source is restarted independently.
 For JuiceFS agent installation, network configuration, and daemon wiring, see
 the [JuiceFS changelog agent guide](agents/juicefs-changelog-agent/README.md).
 
+The policy wizard selects a Lustre cluster, a member filesystem, and its source and
+target OST pools. Creating a pool migration policy through `POST /api/policies`
+requires current cluster membership on this daemon. Clients can send
+`X-RBH-Cluster-ID` to reject a create if the membership changed after selection.
+Policies reference the stable filesystem ID. The console displays its current cluster name.
+
 Include `LYOUT` in each Lustre reader's changelog mask to refresh catalog
 layouts after a change. Entry responses expose the pool in `pool_name` and
 concrete OST indices in `stripe_items`. A layout spanning several pools has

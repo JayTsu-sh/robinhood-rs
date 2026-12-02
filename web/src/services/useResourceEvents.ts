@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 
 type RefreshTarget = 'management' | 'both';
 
-export function useResourceEvents(refreshSnapshot: () => void, refreshManagement: () => void, filesystem?: string) {
+export function useResourceEvents(refreshSnapshot: (() => void) | undefined, refreshManagement: () => void, filesystem?: string) {
   useEffect(() => {
     let source: EventSource;
     let batchTimer: number | undefined;
@@ -17,7 +17,7 @@ export function useResourceEvents(refreshSnapshot: () => void, refreshManagement
       if (batchTimer !== undefined) return;
       batchTimer = window.setTimeout(() => {
         batchTimer = undefined;
-        if (snapshotPending) refreshSnapshot();
+        if (snapshotPending) refreshSnapshot?.();
         refreshManagement();
         snapshotPending = false;
       }, 150);
@@ -35,7 +35,7 @@ export function useResourceEvents(refreshSnapshot: () => void, refreshManagement
       });
       connection.addEventListener('resync', () => schedule('both'));
       connection.addEventListener('snapshot', ({ data }: MessageEvent<string>) => {
-        if (filesystem === undefined || filesystem === data) schedule('both');
+        if (refreshSnapshot && (filesystem === undefined || filesystem === data)) schedule('both');
       });
       connection.addEventListener('management', ({ data }: MessageEvent<string>) => {
         if (data === '*') schedule('management');

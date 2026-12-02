@@ -54,7 +54,7 @@ compose() (
     export RBH_FILESYSTEMS_JSON='[]'
     if [[ $mode != managed ]]; then
         RBH_FILESYSTEMS_JSON=$(jq -nc --arg id "$fixture_id" --argjson caps "$capabilities" \
-            '[{id:$id,backend:"lustre",mount_path:"/mnt/qa-lustre",capabilities:$caps}]')
+            '[{id:$id,backend:"lustre",lustre_cluster_name:"QA Lustre",mount_path:"/mnt/qa-lustre",capabilities:$caps}]')
     fi
     docker compose --project-name "$project-$mode" --file "$root/packaging/docker/compose.yml" \
         --file "$work/$mode.yml" "$@"
@@ -381,7 +381,7 @@ wait_api managed /api/health '.status == "ok"'
 get "$management" | jq -e --arg id "$managed_id" 'all(.resources[]; .id != $id and .cluster.name != "容器验收集群")' \
     > "$output/removed-after-restart.json" || fail 'The removed mount or its empty cluster returned after a restart.'
 
-status=$(post "$management" '{"name":"Registration race","mount":{"type":"existing","path":"/mnt/qa-existing"}}' \
+status=$(post "$management" '{"name":"Registration race","clusterName":"QA race","mount":{"type":"existing","path":"/mnt/qa-existing"}}' \
     "$output/race-register.json")
 [[ $status == 201 ]] || fail "Could not register the external mount, got HTTP $status."
 race_id=$(jq -er '.id' "$output/race-register.json")

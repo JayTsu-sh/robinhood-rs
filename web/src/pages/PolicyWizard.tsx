@@ -14,13 +14,13 @@ import {
   getPolicy, policyDetailsPath, savePolicy, writeError, writerTransportAllowed,
   type SavedRevision,
 } from '@/services/policies';
-import { filesystemDisplayNames, listResourceManagement } from '@/services/resourceManagement';
-import { listFilesystems, type FilesystemResource } from '@/services/tiering';
+import { withLiveMountStatus, type PolicyFilesystem, type ResourceRegistration } from '@/services/resourceManagement';
+import { listFilesystems } from '@/services/tiering';
 import { requestError, useInventory } from '@/services/useInventory';
 import './policy-wizard.css';
 
 type PreviewState = { loading: true } | { data: PolicyPreview } | { error: string };
-type SaveFailure = { message: string; conflict?: string };
+type SaveFailure = { message: string; conflict?: string; refreshMembership?: boolean };
 
 /** 语义化卡片标题：保留 h2/h3 层级，字号与字重继承 Card 标题，视觉不变。 */
 function CardHeading({ level, children }: { level: 2 | 3; children: ReactNode }) {
@@ -37,9 +37,10 @@ function listQueryFromHash() {
   return next.size ? `?${next}` : '';
 }
 
-function Editor({ initial, settings: initialSettings, base: initialBase, filesystems, filesystemNames, reload, onClose }: {
-  initial: WizardValues; settings: PolicySettings; base?: SavedRevision; filesystems: FilesystemResource[];
-  filesystemNames: Record<string, string>;
+function Editor({ initial, settings: initialSettings, base: initialBase, filesystems, filesystemNames, membershipError, reload, onClose }: {
+  initial: WizardValues; settings: PolicySettings; base?: SavedRevision; filesystems: PolicyFilesystem[];
+  filesystemNames?: Record<string, string>;
+  membershipError?: string;
   reload: (signal: AbortSignal) => Promise<void>;
   onClose: () => void;
 }) {
@@ -92,6 +93,23 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     form.scrollToField(invalid[0].name, { block: 'nearest', focus: true });
   }, [form, invalid, step]);
 
+  const clearPolicyTarget = useCallback((message: string) => {
+    form.setFieldsValue({ clusterId: undefined, filesystem: '', sourcePool: '', targetPool: '' });
+    setValues(form.getFieldsValue(true) as WizardValues);
+    previewRequest.current?.abort();
+    setPreview(undefined);
+    setStep(0);
+    setConfirmed(0);
+    setInvalid([{ name: ['clusterId'], message }]);
+  }, [form]);
+
+  const currentCluster = filesystems.find((fs) => fs.id === values.filesystem)?.registration?.cluster?.id;
+  useEffect(() => {
+    if (!membershipError && values.filesystem && values.clusterId !== currentCluster) {
+      clearPolicyTarget('文件系统的集群归属已变更，请重新选择');
+    }
+  }, [clearPolicyTarget, values.filesystem, values.clusterId, currentCluster, membershipError]);
+
   function invalidatePreview() {
     previewRequest.current?.abort();
     setPreview(undefined);
@@ -102,7 +120,9 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
   }
 
   function changed(change: Partial<WizardValues>) {
-    if ('filesystem' in change) {
+    if ('clusterId' in change) {
+      form.setFieldsValue({ filesystem: '', sourcePool: '', targetPool: '' });
+    } else if ('filesystem' in change) {
       form.setFieldsValue({ filesystem: change.filesystem ?? '', sourcePool: '', targetPool: '' });
     } else if ('sourcePool' in change && change.sourcePool === form.getFieldValue('targetPool')) {
       form.setFieldValue('targetPool', '');
@@ -117,8 +137,18 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
   }
 
   function validate(config: WizardValues, stages: number[]) {
+    if (membershipError) {
+      setFailure({ message: '集群信息暂不可用，请重试后继续。' });
+      return false;
+    }
     for (const stage of stages) {
-      const issues = validateStep(steps[stage].id, config, filesystems, settings, initialValues);
+      const selectable = filesystems.filter((fs) => config.clusterId
+        ? fs.registration?.cluster?.id === config.clusterId
+        : Boolean(base && fs.id === initial.filesystem && !fs.registration?.cluster));
+      const issues = validateStep(steps[stage].id, config, selectable, settings, initialValues);
+      if (stage === 0 && !config.clusterId && !(base && config.filesystem === initial.filesystem)) {
+        issues.unshift({ name: ['clusterId'], message: '请选择 Lustre 集群' });
+      }
       if (issues.length) {
         setStep(stage);
         setConfirmed((previous) => Math.min(previous, stage));
@@ -199,7 +229,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     setSaving(true);
     setFailure(undefined);
     try {
-      const saved = await savePolicy(policyDocument(config, settings), base, token);
+      const saved = await savePolicy(policyDocument(config, settings), base, token, config.clusterId);
       allowNavigation.current = true;
       // 保存后进入详情抽屉；保留列表来源参数（如 ?filesystem=），剔除 ?draft= / ?tab=。
       history.replace(`${policyDetailsPath(saved.idExact)}${listQueryFromHash()}`);
@@ -217,12 +247,14 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
         const conflict = response?.status === 409 ? response.data?.currentRevisionExact : undefined;
         const message = requestError(error);
         setFailure({
-          message, conflict,
+          message, conflict, refreshMembership: response?.data?.field === 'clusterId',
         });
-        const pool = response?.data?.field;
-        const field = pool === 'sourcePool' || pool === 'targetPool' ? pool :
+        const target = response?.data?.field;
+        const field = target === 'sourcePool' || target === 'targetPool' || target === 'clusterId' ? target :
           response?.status === 409 && !conflict ? 'name' : undefined;
-        if (field) {
+        if (field === 'clusterId') {
+          clearPolicyTarget(message);
+        } else if (field) {
           setStep(0);
           setConfirmed(0);
           setInvalid([{ name: [field], message }]);
@@ -255,7 +287,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
           <Alert showIcon type="error"
             message={failure.conflict ? `修订冲突 · 当前修订 ${failure.conflict}` : '保存失败'}
             description={failure.message}
-            action={failure.conflict && <Button loading={reloading} onClick={reloadCurrent}>重新加载</Button>} />
+            action={(failure.conflict || failure.refreshMembership) && <Button loading={reloading} onClick={reloadCurrent}>重新加载</Button>} />
         )}
         {reloadError && <Alert showIcon type="error" message="重新加载失败" description={reloadError} />}
         <Row gutter={[16, 16]}>
@@ -264,7 +296,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
               extra={<Typography.Text type="secondary">第 {step + 1} / {steps.length} 步</Typography.Text>}>
               <Form form={form} name="tiering-policy-wizard" layout="vertical" initialValues={initialValues}
                 onValuesChange={changed} disabled={busy}>
-                <PolicyWizardFields step={steps[step].id} filesystems={filesystems} filesystemNames={filesystemNames}
+                <PolicyWizardFields step={steps[step].id} filesystems={filesystems} filesystemNames={filesystemNames ?? {}}
                   settings={settings}
                   setMode={(mode) => { setSettings({ ...settings, mode }); changed({}); }}
                   allowScopeToggle={!initial.scoped && !settings.enabled} />
@@ -323,19 +355,20 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
  * 关闭（取消/关闭按钮/点抽屉外）统一走 onClose → `/policies` + 保留列表查询参数；
  * 保存成功后 history.replace 到 `/policies/:id`，由详情抽屉接管。
  */
-function PolicyWizardDrawer({ id, onClose }: { id?: string; onClose: () => void }) {
+function PolicyWizardDrawer({ id, onClose, registrations, filesystemNames, membershipError, refreshMembership }: {
+  id?: string; onClose: () => void; registrations?: ResourceRegistration[]; filesystemNames?: Record<string, string>;
+  membershipError?: string; refreshMembership: () => void;
+}) {
   const load = useCallback(async (signal: AbortSignal) => {
-    const [filesystems, management, row] = await Promise.all([
-      listFilesystems(signal),
-      listResourceManagement(signal).catch(() => undefined),
-      id ? getPolicy(id, signal) : Promise.resolve(undefined),
+    const [filesystems, row] = await Promise.all([
+      listFilesystems(signal), id ? getPolicy(id, signal) : Promise.resolve(undefined),
     ]);
-    const filesystemNames = filesystemDisplayNames(filesystems, management?.resources);
-    return { filesystems, filesystemNames, row, editable: row ? readEditablePolicy(row.definition) : null };
+    return { filesystems, row, editable: row ? readEditablePolicy(row.definition) : null };
   }, [id]);
   const { state, refresh } = useInventory(load);
   const [reloaded, setReloaded] = useState<Awaited<ReturnType<typeof load>>>();
   async function reload(signal: AbortSignal) {
+    refreshMembership();
     const next = await load(signal);
     if (!signal.aborted) {
       setReloaded(next);
@@ -345,6 +378,8 @@ function PolicyWizardDrawer({ id, onClose }: { id?: string; onClose: () => void 
   const row = data?.row;
   const editable = data?.editable;
   const title = id ? '编辑策略' : '新建策略';
+  const byId = new Map(registrations?.map((r) => [r.id, r]));
+  const initial = editable?.values ?? newWizardValues();
   return (
     <RightDrawerPanel
       open
@@ -353,7 +388,7 @@ function PolicyWizardDrawer({ id, onClose }: { id?: string; onClose: () => void 
       subTitle={row ? `策略 #${row.idExact} · 修订 ${row.revisionExact}` : undefined}
       onClose={onClose}
     >
-      {state.status === 'loading' && (
+      {(state.status === 'loading' || (!registrations && !membershipError)) && (
         <div className="console-loading" role="status"><Spin /> <span>正在读取</span></div>
       )}
       {state.status === 'error' && (
@@ -362,6 +397,8 @@ function PolicyWizardDrawer({ id, onClose }: { id?: string; onClose: () => void 
             action={<Button onClick={refresh}>重试</Button>} />
         </div>
       )}
+      {membershipError && <Alert type="warning" showIcon message="集群信息暂不可用" description={membershipError}
+        action={<Button onClick={refreshMembership}>重试</Button>} />}
       {data && (
         row && !editable ? (
           <div className="rbh-wizard-state">
@@ -370,12 +407,16 @@ function PolicyWizardDrawer({ id, onClose }: { id?: string; onClose: () => void 
                 <Link to={policyDetailsPath(row.idExact, row.revisionExact)}>查看策略修订</Link>
               </Flex>} />
           </div>
-        ) : (
+        ) : registrations && (
           <Editor key={row?.revisionExact ?? 'new'}
-            initial={editable?.values ?? newWizardValues()}
+            initial={{ ...initial, clusterId: byId.get(initial.filesystem)?.cluster?.id }}
             settings={editable?.settings ?? { enabled: true, mode: 'preview' }}
             base={row && { id: row.idExact, revision: row.revisionExact }}
-            filesystems={data.filesystems} filesystemNames={data.filesystemNames} reload={reload} onClose={onClose} />
+            filesystems={data.filesystems.map((fs) => {
+              const registration = byId.get(fs.id);
+              return { ...withLiveMountStatus(fs, registration), registration };
+            })}
+            filesystemNames={filesystemNames} membershipError={membershipError} reload={reload} onClose={onClose} />
         )
       )}
     </RightDrawerPanel>
