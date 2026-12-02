@@ -27,7 +27,8 @@ export const conditionFields = {
 };
 export const comparisons = { eq: '=', ne: '≠', lt: '<', lte: '≤', gt: '>', gte: '≥' };
 export const namespaceComparisons = { eq: '=', ne: '≠', glob: '通配匹配' };
-export const ageComparisons = { older_than: '超过', ...comparisons };
+export const ageComparisons = { older_than: '超过', lt: '<', lte: '≤', gt: '>', gte: '≥' };
+const readableAgeComparisons = { ...ageComparisons, ...comparisons };
 export const candidateOrders = {
   fid: '按 FID', oldest_access: '最久未访问优先', newest_access: '最近访问优先',
   oldest_modification: '最久未修改优先', largest_first: '大文件优先',
@@ -48,9 +49,10 @@ type ActivationMode = 'preview' | 'enforced';
 export type Field = keyof typeof conditionFields;
 export type FieldPath = (string | number)[];
 export interface Quantity { amount: string; unit: string }
-export interface Clause extends Quantity { field: Field; op: string }
+// Form.List moves these indices with their rows. Newly added rows have no saved counterpart.
+export interface Clause extends Quantity { field: Field; op: string; originalIndex?: number }
 export interface ConditionGroup { join: Join; clauses: Clause[] }
-export interface Rule { name: string; decision: 'execute' | 'skip'; condition: ConditionGroup }
+export interface Rule { name: string; decision: 'execute' | 'skip'; condition: ConditionGroup; originalIndex?: number }
 
 export interface WizardValues {
   name: string;
@@ -239,22 +241,22 @@ function readGroup(expression: unknown): ConditionGroup {
   if (expression === true) return emptyGroup();
   const group = expression as { all?: ClauseExpression[]; any?: ClauseExpression[] };
   const join = group.all ? 'all' : 'any';
-  const clauses = group[join]?.map(({ field, op, value }) => {
+  const clauses = group[join]?.map(({ field, op, value }, originalIndex) => {
     if (!Object.hasOwn(conditionFields, field)) throw new Error('Unsupported policy condition');
     const identity = isIdentityField(field);
     if (isNamespaceField(field)) {
       if (!Object.hasOwn(namespaceComparisons, op) || typeof value !== 'string') throw new Error('Unsupported path filter');
-      return { field, op, amount: value, unit: '' };
+      return { originalIndex, field, op, amount: value, unit: '' };
     }
-    const supported = Object.hasOwn(field === 'object.size' || identity ? comparisons : ageComparisons, op);
+    const supported = Object.hasOwn(field === 'object.size' || identity ? comparisons : readableAgeComparisons, op);
     if (!supported) throw new Error('Unsupported comparison');
     if (identity) {
       if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 0xffffffff) {
         throw new Error('Unsupported identity');
       }
-      return { field, op, amount: String(value), unit: '' };
+      return { originalIndex, field, op, amount: String(value), unit: '' };
     }
-    return { field, op, ...readQuantity(value, field === 'object.size' ? sizeUnits : durationUnits) };
+    return { originalIndex, field, op, ...readQuantity(value, field === 'object.size' ? sizeUnits : durationUnits) };
   });
   if (!clauses?.length) throw new Error('Unsupported policy condition group');
   return { join, clauses };
@@ -288,9 +290,9 @@ export function readEditablePolicy(document: PolicyDefinition) {
       sourcePool: params.sourcePool, targetPool: params.targetPool, scoped: !!scope,
       root: scope?.root ?? '/', excludedSubtrees: scope?.excludedSubtrees ?? [], recursive: scope?.recursive,
       include: readGroup(spec.target.where), exclude: readGroup(spec.rules.exclude?.[0] ?? true),
-      rules: spec.rules.entries.map(({ name, decision, match }) => {
+      rules: spec.rules.entries.map(({ name, decision, match }, originalIndex) => {
         if (!name || (decision !== 'skip' && decision !== 'execute')) throw new Error('Unsupported rule');
-        return { name, decision, condition: readGroup(match) };
+        return { originalIndex, name, decision, condition: readGroup(match) };
       }),
       trigger,
       interval: interval ? readQuantity(interval, intervalUnits) : values.interval,
@@ -371,14 +373,19 @@ function validTimezone(zone: string) {
   } catch { return false; }
 }
 
-export function validateStep(step: WizardStep, v: WizardValues, filesystems: FilesystemForValidation[], settings: PolicySettings) {
+export function validateStep(
+  step: WizardStep, v: WizardValues, filesystems: FilesystemForValidation[], settings: PolicySettings,
+  initial?: WizardValues,
+) {
   const issues: FieldIssue[] = [];
   const report = (name: FieldPath, message: string) => issues.push({ name, message });
   const checkQuantity = (field: FieldPath, input: Quantity | undefined, factors: Record<string, bigint>, limit: bigint, zero = false) => {
     const size = quantity(input, factors, zero);
     if (size === undefined || size > limit) report([...field, 'amount'], '请输入支持范围内的整数和单位');
   };
-  const checkGroup = (field: FieldPath, group: ConditionGroup) => {
+  const sameClause = (left: Clause, right: Clause) =>
+    left.field === right.field && left.op === right.op && left.amount === right.amount && left.unit === right.unit;
+  const checkGroup = (field: FieldPath, group: ConditionGroup, original?: ConditionGroup) => {
     group.clauses.forEach((clause, i) => {
       const path = [...field, 'clauses', i];
       if (isNamespaceField(clause.field)) {
@@ -394,6 +401,11 @@ export function validateStep(step: WizardStep, v: WizardValues, filesystems: Fil
       } else if (clause.field === 'object.size') {
         checkQuantity(path, clause, sizeFactors, maxI64, true);
       } else {
+        const saved = clause.originalIndex === undefined ? undefined : original?.clauses[clause.originalIndex];
+        const unchangedEquality = (clause.op === 'eq' || clause.op === 'ne') && saved && sameClause(saved, clause);
+        if (!Object.hasOwn(ageComparisons, clause.op) && !unchangedEquality) {
+          report([...path, 'op'], '时间条件不支持等于或不等于');
+        }
         checkQuantity(path, clause, durationFactors, BigInt(90_000_000) * durationFactors.d);
       }
     });
@@ -424,17 +436,18 @@ export function validateStep(step: WizardStep, v: WizardValues, filesystems: Fil
           }
         });
       }
-      checkGroup(['include'], v.include);
-      checkGroup(['exclude'], v.exclude);
+      checkGroup(['include'], v.include, initial?.include);
+      checkGroup(['exclude'], v.exclude, initial?.exclude);
       break;
     }
     case 'rules': {
       const names = new Set<string>();
-      v.rules.forEach(({ name, condition }, i) => {
+      v.rules.forEach(({ name, condition, originalIndex }, i) => {
         const label = name?.trim();
         if (!label || names.has(label)) report(['rules', i, 'name'], '规则名称须非空且唯一');
         names.add(label);
-        checkGroup(['rules', i, 'condition'], condition);
+        const original = originalIndex === undefined ? undefined : initial?.rules[originalIndex];
+        checkGroup(['rules', i, 'condition'], condition, original?.condition);
       });
       if (!v.rules.length || ((settings.enabled || !v.scoped) && !v.rules.some(({ decision }) => decision === 'execute'))) {
         report(['rules'], '当前配置至少需要一条池迁移规则');

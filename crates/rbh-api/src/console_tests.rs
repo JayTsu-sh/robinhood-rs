@@ -56,6 +56,114 @@ async fn expect_resource_event(stream: &mut BufReader<TcpStream>, kind: &str, fi
 
 #[tokio::test]
 #[ignore = "requires isolated MariaDB"]
+async fn concurrent_console_and_deployment_claims_keep_the_first_owner_at_read_committed() {
+    use sqlx::mysql::MySqlPoolOptions;
+
+    // PROCESSLIST exposes both sessions to their common database user. Release the first
+    // transaction only after MariaDB is executing the other session's conflicting insert.
+    async fn commit_after_contender_starts(mut winner: sqlx::MySqlTransaction<'_>, contender: u64) {
+        timeout(Duration::from_secs(10), async {
+            loop {
+                let inserting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM information_schema.PROCESSLIST
+                     WHERE ID = ? AND COMMAND IN ('Execute', 'Query') AND INFO LIKE 'INSERT%INTO filesystems%')",
+                )
+                .bind(contender)
+                .fetch_one(&mut *winner)
+                .await
+                .unwrap();
+                if inserting {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the competing insert must reach MariaDB while the first claim is uncommitted");
+        winner.commit().await.unwrap();
+    }
+
+    let pool = MySqlPoolOptions::new()
+        .max_connections(2)
+        .after_connect(|connection, _| {
+            Box::pin(async move {
+                sqlx::query("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                    .execute(connection)
+                    .await?;
+                Ok(())
+            })
+        })
+        .connect(&std::env::var("RBH_TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let store = EntryStore::with_pool(pool.clone());
+    for console_first in [true, false] {
+        let id = FileSystemId::new(uuid::Uuid::new_v4().as_u64_pair().0.to_string()).unwrap();
+        let console = FileSystemConfig {
+            id: id.clone(),
+            backend: BackendKind::Lustre,
+            mount_path: "/console-mount".into(),
+            capabilities: BackendCapabilities {
+                stripe: true,
+                ..Default::default()
+            },
+        };
+        let deployment = FileSystemConfig {
+            id: id.clone(),
+            backend: BackendKind::JuiceFs,
+            mount_path: "/deployment-mount".into(),
+            capabilities: BackendCapabilities::default(),
+        };
+        let mut winner = pool.begin().await.unwrap();
+        let mut contender = pool.begin().await.unwrap();
+        let session = sqlx::query_scalar("SELECT CAST(CONNECTION_ID() AS UNSIGNED)")
+            .fetch_one(&mut *contender)
+            .await
+            .unwrap();
+        let expected = if console_first {
+            assert!(
+                EntryStore::try_claim_console_filesystem(&console, &mut winner)
+                    .await
+                    .unwrap()
+            );
+            let (result, ()) = tokio::join!(
+                EntryStore::register_filesystem_in_transaction(&deployment, &mut contender),
+                commit_after_contender_starts(winner, session)
+            );
+            assert!(matches!(
+                result,
+                Err(rbh_entry_store::StoreError::RegistrationOriginConflict { filesystem, .. }) if filesystem == id
+            ));
+            contender.rollback().await.unwrap();
+            console
+        } else {
+            EntryStore::register_filesystem_in_transaction(&deployment, &mut winner)
+                .await
+                .unwrap();
+            let (result, ()) = tokio::join!(
+                EntryStore::try_claim_console_filesystem(&console, &mut contender),
+                commit_after_contender_starts(winner, session)
+            );
+            assert!(!result.unwrap());
+            let next = FileSystemConfig {
+                id: FileSystemId::new(uuid::Uuid::new_v4().as_u64_pair().0.to_string()).unwrap(),
+                ..console
+            };
+            assert!(
+                EntryStore::try_claim_console_filesystem(&next, &mut contender)
+                    .await
+                    .unwrap()
+            );
+            contender.commit().await.unwrap();
+            assert_eq!(store.get_console_filesystem(&next.id).await.unwrap(), next);
+            deployment
+        };
+        assert_eq!(store.get_filesystem(&id).await.unwrap(), Some(expected));
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires isolated MariaDB"]
 async fn console_registration_is_authorized_and_restored_without_mounting() {
     use axum::http::{StatusCode, header::AUTHORIZATION};
     use sha2::{Digest, Sha256};
@@ -87,10 +195,9 @@ async fn console_registration_is_authorized_and_restored_without_mounting() {
         )
         .unwrap();
     let mut events = open_resource_events(&server).await;
-    let id = FileSystemId::new(format!("mount-{}", &observer[..12])).unwrap();
     let endpoint = "/api/filesystems/management";
     let request = json!({
-        "id": id, "name": "Lustre 测试资源",
+        "name": "Lustre 测试资源",
         "mount": { "type": "managed", "filesystem": "testfs", "mgsNids": "192.0.2.1@tcp",
           "mountNow": false, "autoMount": true }
     });
@@ -100,22 +207,34 @@ async fn console_registration_is_authorized_and_restored_without_mounting() {
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
     server.add_header(AUTHORIZATION, "Bearer mount-rest-test");
-    let unsafe_path = json!({
-        "id": id, "name": "Lustre 测试资源",
+    let explicit_id_rejected = json!({
+        "id": "manual-id", "name": "Lustre 测试资源",
+        "mount": { "type": "managed", "filesystem": "testfs", "mgsNids": "192.0.2.1@tcp" }
+    });
+    server
+        .post(endpoint)
+        .json(&explicit_id_rejected)
+        .await
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    let explicit_path_rejected = json!({
+        "name": "Lustre 测试资源",
         "mount": { "type": "managed", "filesystem": "testfs", "mgsNids": "192.0.2.1@tcp", "path": "/tmp" }
     });
     server
         .post(endpoint)
-        .json(&unsafe_path)
+        .json(&explicit_path_rejected)
         .await
-        .assert_status_bad_request();
-    server
-        .post(endpoint)
-        .json(&request)
-        .await
-        .assert_status(StatusCode::CREATED);
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    let created = server.post(endpoint).json(&request).await;
+    created.assert_status(StatusCode::CREATED);
+    let created_view = created.json::<Value>();
+    let id = FileSystemId::new(created_view["id"].as_str().unwrap()).unwrap();
+    assert!(id.as_str().chars().all(|c| c.is_ascii_digit()));
+    let mount_path = PathBuf::from(created_view["path"].as_str().unwrap());
+    assert_eq!(mount_path.parent(), Some(root.as_path()));
+    assert!(mount_path.file_name().unwrap().to_str().unwrap().starts_with("lustre-"));
     assert!(initial.contains(&id));
-    assert!(!root.join(id.as_str()).exists());
+    assert!(!mount_path.exists());
     expect_resource_event(&mut events, "management", id.as_str()).await;
     expect_resource_event(&mut events, "snapshot", id.as_str()).await;
     let resource = format!("{endpoint}/{id}");
@@ -132,7 +251,6 @@ async fn console_registration_is_authorized_and_restored_without_mounting() {
         .json(&json!({"action":"set_tier","pool":"cold","tier":"cold"}))
         .await
         .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
-    let mount_path = root.join(id.as_str());
     std::fs::create_dir(&mount_path).unwrap();
     std::fs::write(mount_path.join("occupied"), "mount fixture").unwrap();
     server
@@ -209,7 +327,7 @@ async fn cluster_membership_groups_distinct_sources_and_survives_restart() {
     app.policy_store = rbh_policy::PolicyStore::new(entries.pool().clone()).with_configured_filesystems([]);
     let observer = uuid::Uuid::new_v4().simple().to_string();
     let deployment_id = FileSystemId::new(format!("deployment-{}", &observer[..12])).unwrap();
-    let deployment = FileSystemConfig {
+    let mut deployment = FileSystemConfig {
         id: deployment_id.clone(),
         mount_path: root.join("deployment"),
         backend: BackendKind::Lustre,
@@ -224,20 +342,21 @@ async fn cluster_membership_groups_distinct_sources_and_survives_restart() {
         &json!({"mount-operator": hex::encode(Sha256::digest("cluster-rest-test"))}).to_string(),
     )
     .unwrap();
-    let mut server = TestServer::new(admin(&observer, Vec::new()).routes(writer)).unwrap();
+    let mut server = TestServer::new(admin(&observer, vec![deployment.clone()]).routes(writer)).unwrap();
     server.add_header(AUTHORIZATION, "Bearer cluster-rest-test");
     let endpoint = "/api/filesystems/management";
+    server
+        .post(&format!("{endpoint}/{deployment_id}"))
+        .json(&json!({"action":"rename","name":"部署显示名称"}))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
     let mut cluster_ids = Vec::new();
+    let mut member_clusters = std::collections::HashMap::new();
+    let mut member_ids = Vec::new();
     for (index, name) in ["  集群 A  ", "集群 A", "集群 B"].into_iter().enumerate() {
-        let id = format!("member-{index}-{}", &observer[..12]);
-        // A nonempty directory rejects mounting before any Lustre host command runs.
-        let path = root.join(&id);
-        std::fs::create_dir(&path).unwrap();
-        std::fs::write(path.join("occupied"), "fixture").unwrap();
         let mut request = json!({
-            "id": id,
             "mount": { "type": "managed", "filesystem": "testfs", "mgsNids": format!("192.0.2.{}@tcp", index + 1),
-                "autoMount": true, "mountNow": true }
+                "autoMount": true, "mountNow": false }
         });
         server
             .post(endpoint)
@@ -250,15 +369,36 @@ async fn cluster_membership_groups_distinct_sources_and_survives_restart() {
         let result = server.post(endpoint).json(&request).await;
         result.assert_status(StatusCode::CREATED);
         let view = result.json::<Value>();
+        let id = view["id"].as_str().unwrap().to_owned();
+        let path = PathBuf::from(view["path"].as_str().unwrap());
+        assert_eq!(path.parent(), Some(root.as_path()));
+        assert!(path.file_name().unwrap().to_str().unwrap().starts_with("lustre-"));
         assert_eq!(view["cluster"]["name"], name.trim());
         assert_eq!(view["autoMount"], true);
-        assert_eq!(view["desiredMounted"], true);
-        assert_eq!(view["lastMountError"], "挂载目录必须为空");
-        cluster_ids.push(view["cluster"]["id"].as_str().unwrap().to_owned());
+        // A nonempty directory rejects mounting before any Lustre host command runs.
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("occupied"), "fixture").unwrap();
+        server
+            .post(&format!("{endpoint}/{id}"))
+            .json(&json!({"action":"mount"}))
+            .await
+            .assert_status_bad_request();
+        let cluster_id = view["cluster"]["id"].as_str().unwrap().to_owned();
+        member_ids.push(id.parse::<u64>().unwrap());
+        member_clusters.insert(id, cluster_id.clone());
+        cluster_ids.push(cluster_id);
     }
+    assert!(member_ids[0] < member_ids[1] && member_ids[1] < member_ids[2]);
     assert_eq!(cluster_ids[0], cluster_ids[1]);
     assert_ne!(cluster_ids[0], cluster_ids[2]);
 
+    deployment.mount_path = root.join("new-deployment-path");
+    deployment.capabilities.hsm = true;
+    entries.register_filesystem(&deployment).await.unwrap();
+    assert_eq!(
+        entries.get_filesystem(&deployment_id).await.unwrap(),
+        Some(deployment.clone())
+    );
     let restarted = admin(&observer, vec![deployment]);
     restarted
         .configure_deployment_clusters(&[(deployment_id.clone(), "集群 A".to_owned())].into())
@@ -269,12 +409,9 @@ async fn cluster_membership_groups_distinct_sources_and_survives_restart() {
     let view = server.get(endpoint).await.json::<Value>();
     let resources = view["resources"].as_array().unwrap();
     assert_eq!(resources.len(), 4);
-    for (resource, id) in resources
-        .iter()
-        .filter(|resource| resource["owner"] == "daemon")
-        .zip(&cluster_ids)
-    {
-        assert_eq!(resource["cluster"]["id"], id.as_str());
+    for resource in resources.iter().filter(|resource| resource["owner"] == "daemon") {
+        let id = resource["id"].as_str().unwrap();
+        assert_eq!(resource["cluster"]["id"], member_clusters[id].as_str());
         assert_eq!(resource["mounted"], false);
         assert_eq!(resource["lastMountError"], "挂载目录必须为空");
     }
@@ -282,6 +419,9 @@ async fn cluster_membership_groups_distinct_sources_and_survives_restart() {
         .iter()
         .find(|resource| resource["id"] == deployment_id.as_str())
         .unwrap();
+    assert_eq!(deployment["owner"], "deployment");
+    assert_eq!(deployment["name"], "部署显示名称");
+    assert_eq!(deployment["path"], json!(root.join("new-deployment-path")));
     assert_eq!(deployment["cluster"]["id"], cluster_ids[0]);
 
     restarted
@@ -482,6 +622,8 @@ async fn managed_removal_requires_an_authorized_writer() {
 #[ignore = "requires isolated MariaDB"]
 async fn managed_removal_blocks_disabled_policy_and_recovers_last_member_on_restart() {
     use axum::{Extension, http::StatusCode};
+    use lustre_api::LuFid;
+    use rbh_entry_store::{ObjectId, StoreError, model::ScopedNamespaceEdge};
 
     let entries = EntryStore::connect(&std::env::var("RBH_TEST_DATABASE_URL").unwrap())
         .await
@@ -507,22 +649,31 @@ async fn managed_removal_blocks_disabled_policy_and_recovers_last_member_on_rest
     };
     let server = gateway(make_admin());
     let endpoint = "/api/filesystems/management";
-    let id = format!("remove-{}", &observer[..12]);
-    let other = format!("other-{}", &observer[..12]);
-    let request = |id: &str, nids: &str| {
+    let request = |nids: &str| {
         json!({
-            "id": id, "clusterName": "移除测试",
+            "clusterName": "移除测试",
             "mount": { "type": "managed", "filesystem": "testfs", "mgsNids": nids, "mountNow": false }
         })
     };
-    let original = server.post(endpoint).json(&request(&id, "192.0.2.1@tcp")).await;
+    let original = server.post(endpoint).json(&request("192.0.2.1@tcp")).await;
     original.assert_status(StatusCode::CREATED);
-    let cluster = original.json::<Value>()["cluster"]["id"].clone();
-    server
-        .post(endpoint)
-        .json(&request(&other, "192.0.2.2@tcp"))
-        .await
-        .assert_status(StatusCode::CREATED);
+    let original_view = original.json::<Value>();
+    let id = original_view["id"].as_str().unwrap().to_owned();
+    let filesystem = FileSystemId::new(&id).unwrap();
+    let original_config = entries.get_filesystem(&filesystem).await.unwrap().unwrap();
+    let edge = ScopedNamespaceEdge {
+        filesystem: filesystem.clone(),
+        parent: ObjectId::Lustre(LuFid::new(0x200000401, 1, 0)),
+        name: bytes::Bytes::from_static(b"retained"),
+        object: ObjectId::Lustre(LuFid::new(0x200000401, 2, 0)),
+    };
+    entries.upsert_scoped_namespace_edge(&edge).await.unwrap();
+    let cluster = original_view["cluster"]["id"].clone();
+    let second = server.post(endpoint).json(&request("192.0.2.2@tcp")).await;
+    second.assert_status(StatusCode::CREATED);
+    let second_view = second.json::<Value>();
+    let other = second_view["id"].as_str().unwrap().to_owned();
+    let other_path = PathBuf::from(second_view["path"].as_str().unwrap());
 
     let policy_name = format!("disabled-{id}");
     let policy = sqlx::query("INSERT INTO policies (name, definition, enabled, revision) VALUES (?, ?, FALSE, 2)")
@@ -652,7 +803,34 @@ async fn managed_removal_blocks_disabled_policy_and_recovers_last_member_on_rest
     let view = server.get(endpoint).await.json::<Value>();
     assert_eq!(view["resources"].as_array().unwrap().len(), 1);
     assert_eq!(view["resources"][0]["cluster"]["id"], cluster);
-    std::fs::create_dir(root.join(&other)).unwrap();
+    let replacement = FileSystemConfig {
+        id: filesystem.clone(),
+        backend: BackendKind::JuiceFs,
+        mount_path: root.join("unrelated-deployment"),
+        capabilities: BackendCapabilities::default(),
+    };
+    assert!(matches!(
+        entries.register_filesystem(&replacement).await,
+        Err(StoreError::RegistrationOriginConflict { filesystem: id, .. }) if id == filesystem
+    ));
+    assert_eq!(
+        entries.get_filesystem(&filesystem).await.unwrap(),
+        Some(original_config)
+    );
+    assert_eq!(
+        entries.list_scoped_namespace_edges(&filesystem).await.unwrap(),
+        vec![edge]
+    );
+    assert_eq!(policy_server.get(&run_url).await.json::<Value>(), history);
+    let recorded_id: String =
+        sqlx::query_scalar("SELECT filesystem FROM policy_operations WHERE id = ? AND run_id = ?")
+            .bind(operation)
+            .bind(run)
+            .fetch_one(entries.pool())
+            .await
+            .unwrap();
+    assert_eq!(recorded_id, id);
+    std::fs::create_dir(&other_path).unwrap();
 
     // Simulate losing the process after the durable intent and kernel unmount.
     sqlx::query(
@@ -670,8 +848,10 @@ async fn managed_removal_blocks_disabled_policy_and_recovers_last_member_on_rest
     let server = gateway(restarted);
     let view = server.get(endpoint).await.json::<Value>();
     assert_eq!(view["resources"], json!([]));
-    assert!(root.join(&other).is_dir());
-    let added = server.post(endpoint).json(&request(&other, "192.0.2.2@tcp")).await;
+    assert!(other_path.is_dir());
+    let added = server.post(endpoint).json(&request("192.0.2.2@tcp")).await;
     added.assert_status(StatusCode::CREATED);
-    assert_ne!(added.json::<Value>()["cluster"]["id"], cluster);
+    let added_view = added.json::<Value>();
+    assert_ne!(added_view["id"], other);
+    assert_ne!(added_view["cluster"]["id"], cluster);
 }

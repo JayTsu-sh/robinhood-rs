@@ -28,6 +28,54 @@ interface ResourceManagement {
   availableMounts: { path: string; source: string }[];
 }
 
+export function filesystemDisplayNames(
+  filesystems: { id: string; mount?: { source: string } | null }[],
+  registrations?: ResourceRegistration[],
+): Record<string, string> {
+  const byId = new Map(registrations?.map((item) => [item.id, item]));
+  const ids = new Set<string>([
+    ...filesystems.map((item) => item.id),
+    ...(registrations?.map((item) => item.id) ?? []),
+  ]);
+  const mountById = new Map(filesystems.map((item) => [item.id, item.mount?.source]));
+  // Compare visible and accessible labels without rewriting the registered display names.
+  const labelKey = (value: string) => value.trim().replace(/\s+/g, ' ');
+  const duplicateKeys = (values: Iterable<string>) => {
+    const seen = new Set<string>();
+    const duplicates = new Set<string>();
+    for (const value of values) {
+      const key = labelKey(value);
+      if (seen.has(key)) duplicates.add(key);
+      seen.add(key);
+    }
+    return duplicates;
+  };
+  const entries = [...ids].map((id) => {
+    const registration = byId.get(id);
+    const source = mountById.get(id) || registration?.source;
+    const base = registration?.name || source?.match(/:\/([^/]+)/)?.[1] || id;
+    const cluster = registration?.cluster?.name;
+    return { id, base, cluster };
+  });
+  const duplicateBases = duplicateKeys(entries.map(({ base }) => base));
+  const qualified = entries.map((entry) => {
+    if (!duplicateBases.has(labelKey(entry.base))) return { ...entry, label: entry.base };
+    return {
+      ...entry,
+      label: entry.cluster ? `${entry.cluster} / ${entry.base}` : `${entry.base} (#${entry.id})`,
+    };
+  });
+  const labels = new Map<string, string>(qualified.map(({ id, label }) => [id, label]));
+  for (;;) {
+    const duplicates = duplicateKeys(labels.values());
+    if (!duplicates.size) break;
+    for (const [id, label] of labels) {
+      if (duplicates.has(labelKey(label))) labels.set(id, `${label} [ID:${id}]`);
+    }
+  }
+  return Object.fromEntries(labels);
+}
+
 export function withLiveMountStatus(resource: FilesystemResource, registration?: ResourceRegistration): FilesystemResource {
   if (registration?.mounted === undefined || registration.path !== resource.mountPath) return resource;
   const mountStatus = registration.mounted ? 'mounted' : 'unmounted';

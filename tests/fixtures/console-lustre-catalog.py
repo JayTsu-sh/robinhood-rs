@@ -22,10 +22,11 @@ def fid_bytes(fid: str) -> str:
 
 mount = Path(sys.argv[1])
 capabilities = sys.argv[2]
-filesystem = 'execution-fixture'
+filesystem = sys.argv[3]
+filesystem_sql = sql_bytes(filesystem.encode())
 print('START TRANSACTION;')
-print(f"INSERT INTO filesystems (id,backend_kind,mount_path,capabilities) VALUES"
-      f" ('{filesystem}','lustre','/mnt/qa-lustre',{sql_bytes(capabilities.encode())});")
+print(f"INSERT INTO filesystems (id,registration_origin,backend_kind,mount_path,capabilities) VALUES"
+      f" ({filesystem_sql},'deployment','lustre','/mnt/qa-lustre',{sql_bytes(capabilities.encode())});")
 parent_key = None
 parent_id = 'NULL'
 for line in sys.stdin:
@@ -49,11 +50,11 @@ for line in sys.stdin:
     name_bytes = sql_bytes(name.encode())
     parent_kind = 'NULL' if parent_key is None else '0'
     print(f"INSERT INTO scoped_entries (filesystem_id,object_kind,object_id,entry_data,parent_kind,"
-          f"parent_id,fid,name,kind,size,depth) VALUES ('{filesystem}',0,{object_id},{entry_data},"
+          f"parent_id,fid,name,kind,size,depth) VALUES ({filesystem_sql},0,{object_id},{entry_data},"
           f"{parent_kind},{parent_id},{object_id},{name_bytes},1,{metadata.st_size},{depth});")
     if parent_key is not None:
         print(f"INSERT INTO scoped_namespace_edges (filesystem_id,parent_kind,parent_id,name,object_kind,object_id)"
-              f" VALUES ('{filesystem}',0,{parent_id},{name_bytes},0,{object_id});")
+              f" VALUES ({filesystem_sql},0,{parent_id},{name_bytes},0,{object_id});")
     parent_id = object_id
     parent_key = key
 if parent_key is None:

@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Capacity, FilesystemResource } from '../src/services/tiering';
 import { drawerTitle, pageTitle } from './page-title';
 import { installMockEventSource } from './resource-events';
+import { selectFilesystem } from './select-filesystem';
 
 // 列表页与详情抽屉订阅 /api/policies/events：静态服务没有该端点，统一用可控桩替代。
 test.beforeEach(async ({ page }) => { await installMockEventSource(page); });
@@ -442,7 +443,212 @@ test('non-editable policy overview preserves directory scope and trigger fallbac
   await expect(page.getByText('2h', { exact: true })).toBeVisible();
 });
 
-test('the compiled wizard previews and saves a real disabled revision, with exact read-only export and edit conflicts', { tag: '@daemon' }, async ({ page, request, baseURL }) => {
+test('wizard disambiguates whitespace-equivalent filesystem names, hides pool timestamps, restricts time comparisons, shows dry-run label, and defaults to enabled', async ({ page }) => {
+  const sample = {
+    observedAt: 1_764_576_000,
+    totalBytes: 1024,
+    usedBytes: 768,
+    availableBytes: 256,
+    usedRatio: 0.75,
+  };
+  const capacity: Capacity = { status: 'collected', attemptedAt: sample.observedAt, sample, reason: null };
+  const registrations = [
+    { id: 'lab-a', name: 'project  data', cluster: { id: 'c-east', name: '生产  集群' } },
+    { id: 'lab-b', name: 'project data', cluster: { id: 'c-dev', name: '测试集群' } },
+    { id: 'lab-c', name: 'project   data', cluster: { id: 'c-west', name: '生产 集群' } },
+  ];
+  await page.route('**/api/filesystems', (route) => route.fulfill({
+    json: registrations.map(({ id }) => ({
+      id, mountPath: `/mnt/${id}`, mountStatus: 'mounted', collectionStatus: 'collected',
+      observedAt: sample.observedAt, mount: { source: '10.0.0.1@tcp:/lustre', readOnly: false },
+      capacity, tieringAvailable: true, reason: null,
+      pools: ['hot', 'cold'].map((name, index) => ({ name, eligible: true, ostIndices: [index], reason: null, capacity })),
+    })),
+  }));
+  await page.route('**/api/filesystems/management', (route) => route.fulfill({
+    json: {
+      canCreateMount: false,
+      availableMounts: [],
+      resources: registrations.map((registration) => ({
+        ...registration, owner: 'deployment', path: `/mnt/${registration.id}`,
+        source: '10.0.0.1@tcp:/lustre', options: [], autoMount: false, desiredMounted: true, mounted: true,
+      })),
+    },
+  }));
+  await mockPolicyOverview(page);
+  let submitted: Record<string, unknown> | undefined;
+  await page.route('**/api/policies', async (route) => {
+    if (route.request().method() === 'POST') {
+      submitted = route.request().postDataJSON() as Record<string, unknown>;
+      await route.fulfill({
+        status: 201,
+        json: { id: 88, revision: 1, idExact: '88', revisionExact: '1', definition: submitted },
+      });
+      return;
+    }
+    await route.fulfill({ json: [] });
+  });
+  await page.route(/\/api\/policies\/88(?:\?|$)/, (route) => route.fulfill({
+    json: { id: 88, revision: 1, idExact: '88', revisionExact: '1', definition: submitted, resourceBindings: [] },
+  }));
+
+  await page.goto('/console/#/policies/new');
+  await page.getByLabel('策略名称').fill('fs-name-policy');
+  const selectedLabel = '生产 集群 / project data [ID:lab-c]';
+  await page.getByRole('combobox', { name: 'Lustre 文件系统' }).click();
+  for (const [id, label] of [
+    ['lab-a', '生产 集群 / project data [ID:lab-a]'],
+    ['lab-b', '测试集群 / project data'],
+    ['lab-c', selectedLabel],
+  ]) {
+    const option = page.getByTestId(`filesystem-option-${id}`);
+    await expect(option).toBeVisible();
+    await expect(option).toHaveText(label, { useInnerText: true });
+    await expect(option).toHaveAccessibleName(label);
+  }
+  await page.getByRole('option', { name: selectedLabel, exact: true }).click();
+  await expect(page.getByText(selectedLabel, { exact: true }).and(page.locator('.ant-select-selection-item'))).toBeVisible();
+
+  // 源池下拉项仅展示可用容量，不展示观测/创建时间。
+  const sourceControl = page.getByLabel('源池').and(page.getByRole('combobox'));
+  await settle(sourceControl);
+  await sourceControl.press('ArrowDown');
+  const sourceList = page.locator(`[id="${await sourceControl.getAttribute('aria-controls')}"]`);
+  const hotOption = sourceList.getByRole('option', { name: /^hot/ });
+  await expect(hotOption).toContainText('可用 256 B');
+  await expect(hotOption).not.toContainText('·');
+  await hotOption.click();
+  await select(page, '目标池', 'cold');
+  await page.getByRole('button', { name: '下一步' }).click();
+
+  // 文件筛选策略选择时间条件时，不提供「=」「≠」。
+  await page.getByRole('button', { name: '添加条件' }).first().click();
+  await select(page, '文件属性', '最后修改时间');
+  const opControl = page.getByLabel('比较').and(page.getByRole('combobox'));
+  await settle(opControl);
+  await opControl.press('ArrowDown');
+  const opList = page.locator(`[id="${await opControl.getAttribute('aria-controls')}"]`);
+  await expect(opList.getByRole('option')).toHaveText(['超过', '<', '≤', '>', '≥']);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByRole('button', { name: '下一步' }).click();
+
+  // 确认与预览：执行模式显示「仅评估」（不出现「仅预览」），且提示新策略保存为启用状态。
+  await expect(page.getByText('仅评估', { exact: true })).toBeVisible();
+  await expect(page.getByText('仅预览')).toHaveCount(0);
+  await expect(page.getByText('新策略保存为启用状态')).toBeVisible();
+  await expect(drawerTitle(page, '新建策略').getByText(selectedLabel, { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '保存策略' }).click();
+  await expect(page).toHaveURL(/#\/policies\/88$/);
+  expect(submitted).toMatchObject({
+    spec: { enabled: true, target: { filesystem: 'lab-c' } },
+  });
+  const detail = drawerTitle(page, 'fs-name-policy');
+  const filesystemLink = detail.getByRole('link', { name: selectedLabel, exact: true });
+  await expect(filesystemLink).toBeVisible();
+  await expect(filesystemLink).toHaveAttribute('href', '#/resources/detail?filesystem=lab-c');
+  await expect(detail.getByRole('button', { name: '导出策略 JSON' })).toHaveCount(0);
+  await expect(detail.getByText('策略原文', { exact: true })).toHaveCount(0);
+  await expect(detail.getByRole('button', { name: '启用', exact: true })).toHaveCount(0);
+  await expect(detail.getByRole('button', { name: '停用', exact: true })).toHaveCount(0);
+  await expect(detail.getByRole('button', { name: '立即运行' })).toHaveCount(0);
+});
+
+test('legacy time comparisons follow their original rules and conditions across edits and reordering', async ({ page }) => {
+  await mockWizardResources(page);
+  await mockPolicyOverview(page);
+  const legacyDefinition = {
+    apiVersion: 'hsm.storage.io/v1alpha3',
+    kind: 'Policy',
+    metadata: { name: 'legacy-time-policy', description: '旧描述' },
+    spec: {
+      enabled: true,
+      target: {
+        filesystem: 'lab-a',
+        objectType: 'file',
+        directoryScope: { root: '/', excludedSubtrees: [] },
+        where: { any: [
+          { field: 'object.last_access', op: 'eq', value: '1d' },
+          { field: 'object.last_access', op: 'eq', value: '2d' },
+        ] },
+      },
+      trigger: { type: 'periodic', interval: '1h' },
+      objective: { type: 'exhaust' },
+      rules: {
+        defaults: { action: { type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold', maxFileBytes: '10GiB' } } },
+        exclude: [],
+        entries: [
+          { name: '保留最近文件', priority: 2, decision: 'skip',
+            match: { all: [{ field: 'object.last_modified', op: 'ne', value: '3d' }] } },
+          { name: '迁移旧文件', priority: 1, decision: 'execute',
+            match: { all: [{ field: 'object.last_modified', op: 'ne', value: '7d' }] } },
+        ],
+      },
+      execution: {
+        activation: { mode: 'preview' },
+        budget: { run: { maxOperations: 100, maxSubmitAttempts: 100, maxObjectLogicalBytes: '100GiB', maxDuration: '30m' } },
+      },
+    },
+  };
+  let savedDefinition: Record<string, unknown> | undefined;
+  await page.route(/\/api\/policies\/77(?:\?|$)/, async (route) => {
+    if (route.request().method() === 'PUT') {
+      savedDefinition = route.request().postDataJSON() as Record<string, unknown>;
+      await route.fulfill({
+        json: { id: 77, revision: 2, idExact: '77', revisionExact: '2', definition: savedDefinition, resourceBindings: [] },
+      });
+      return;
+    }
+    await route.fulfill({
+      json: { id: 77, revision: 1, idExact: '77', revisionExact: '1', definition: savedDefinition ?? legacyDefinition, resourceBindings: [] },
+    });
+  });
+
+  await page.goto('/console/#/policies/77/edit');
+  await page.getByLabel('描述').fill('调整规则顺序');
+  const next = () => page.getByRole('button', { name: '下一步' }).click();
+  const comparisons = page.getByRole('combobox', { name: '比较', exact: true });
+  await next();
+  await page.getByLabel('数值').first().fill('2');
+  await next();
+  await expect(comparisons.first()).toHaveAttribute('aria-invalid', 'true');
+  await expect(comparisons.nth(1)).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByText('时间条件不支持等于或不等于')).toBeVisible();
+  // Deleting an earlier row must preserve the remaining condition's identity.
+  await page.getByRole('button', { name: '删除条件 1' }).click();
+  await next();
+  await page.getByRole('button', { name: '上移规则 2' }).click();
+  await page.getByLabel('规则名称 1').fill('优先迁移');
+  // Swapping thresholds preserves the multiset, but changes both rules.
+  await page.getByLabel('数值').nth(0).fill('3');
+  await page.getByLabel('数值').nth(1).fill('7');
+  await next();
+  await expect(comparisons.nth(0)).toHaveAttribute('aria-invalid', 'true');
+  await expect(comparisons.nth(1)).toHaveAttribute('aria-invalid', 'true');
+  await page.getByLabel('数值').nth(0).fill('7');
+  await page.getByLabel('数值').nth(1).fill('3');
+  await next();
+  await next();
+  await next();
+  await page.getByRole('button', { name: '保存策略' }).click();
+  await expect(page).toHaveURL(/#\/policies\/77$/);
+  const [retain, migrate] = legacyDefinition.spec.rules.entries;
+  expect(savedDefinition).toEqual({
+    ...legacyDefinition,
+    metadata: { ...legacyDefinition.metadata, description: '调整规则顺序' },
+    spec: {
+      ...legacyDefinition.spec,
+      target: { ...legacyDefinition.spec.target, where: { any: [legacyDefinition.spec.target.where.any[1]] } },
+      rules: { ...legacyDefinition.spec.rules, entries: [
+        { ...migrate, name: '优先迁移', priority: 2 }, { ...retain, priority: 1 },
+      ] },
+    },
+  });
+});
+
+test('the compiled wizard previews and saves a real enabled revision, with exact read-only export and edit conflicts', { tag: '@daemon' }, async ({ page, request, baseURL }) => {
   const token = process.env.RBH_CONSOLE_WIZARD_TEST_TOKEN;
   const filesystem = process.env.RBH_CONSOLE_WIZARD_TEST_FS;
   test.skip(!token || !filesystem, 'requires the isolated writer, indexed fixture, and pools described in tests/README.md');
@@ -467,7 +673,7 @@ test('the compiled wizard previews and saves a real disabled revision, with exac
 
   await page.goto('/console/#/policies/new');
   await page.getByLabel('策略名称').fill(name);
-  await select(page, 'Lustre 文件系统', filesystem!);
+  await selectFilesystem(page, filesystem!);
   await select(page, '源池', 'hot');
   await select(page, '目标池', 'cold');
   await next();
@@ -518,22 +724,23 @@ test('the compiled wizard previews and saves a real disabled revision, with exac
   await saveWithWriter();
   const savedDrawer = drawerTitle(page, name);
   await expect(savedDrawer).toBeVisible();
-  await expect(savedDrawer.getByText('已停用', { exact: true })).toBeVisible();
-  await expect(savedDrawer.getByRole('button', { name: '启用', exact: true })).toBeVisible();
-  await expect(savedDrawer.getByRole('button', { name: '立即运行' })).toBeDisabled();
+  await expect(savedDrawer.getByText('已启用', { exact: true })).toBeVisible();
+  await expect(savedDrawer.getByRole('button', { name: '启用', exact: true })).toHaveCount(0);
+  await expect(savedDrawer.getByRole('button', { name: '停用', exact: true })).toHaveCount(0);
+  await expect(savedDrawer.getByRole('button', { name: '立即运行' })).toHaveCount(0);
   const pathMatch = /\/policies\/(\d+)$/.exec(page.url());
   expect(pathMatch).not.toBeNull();
   const id = pathMatch![1];
   const path = `/api/policies/${id}`;
   const current = await (await request.get(path)).json();
-  expect(current.definition.spec.enabled).toBe(false);
+  expect(current.definition.spec.enabled).toBe(true);
   expect(current.definition.spec.execution.budget.run.maxOperations).toBe(11);
   expect(current.definition.spec.rules.entries.map(({ name }: { name: string }) => name)).toEqual(['迁移候选', '保留优先']);
   expect(await (await request.get(`${path}/runs`)).json()).toEqual([]);
   const savedPreview = await (await request.post(`${path}/preview`)).json();
   expect(savedPreview).toMatchObject({ revision: 1, candidateCount: 1, estimatedBytes: 100 });
   await page.reload();
-  await expect(page.locator('pre')).toContainText('迁移候选');
+  await expect(page.getByText('迁移候选')).toBeVisible();
   // 任务 38：编辑入口在「策略概览」内容里（头部不放操作），先切回概览。
   await page.getByRole('tab', { name: '策略概览' }).click();
   await page.getByRole('link', { name: '编辑策略' }).click();
@@ -574,15 +781,8 @@ test('the compiled wizard previews and saves a real disabled revision, with exac
   await expect(page.getByText('起始目录', { exact: true })).toBeVisible();
   await expect(page.getByText('排除子目录', { exact: true })).toBeVisible();
   await expect(page.getByText('启动方式', { exact: true })).toBeVisible();
-  await expect(page.locator('pre')).toContainText('9007199254740993');
-  const downloadEvent = page.waitForEvent('download');
-  await page.getByRole('button', { name: '导出策略 JSON' }).click();
-  const download = await downloadEvent;
-  expect(download.suggestedFilename()).toBe(`${name}-readonly-r1.json`);
-  const stream = await download.createReadStream();
-  const chunks = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  expect(Buffer.concat(chunks).toString('utf-8')).toContain('9007199254740993');
+  await expect(page.getByRole('button', { name: '导出策略 JSON' })).toHaveCount(0);
+  await expect(page.getByText('策略原文', { exact: true })).toHaveCount(0);
 
   const active = structuredClone(current.definition);
   active.metadata.name = `${name}-enabled`;

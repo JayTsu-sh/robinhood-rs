@@ -14,6 +14,7 @@ import {
   getPolicy, policyDetailsPath, savePolicy, writeError, writerTransportAllowed,
   type SavedRevision,
 } from '@/services/policies';
+import { filesystemDisplayNames, listResourceManagement } from '@/services/resourceManagement';
 import { listFilesystems, type FilesystemResource } from '@/services/tiering';
 import { requestError, useInventory } from '@/services/useInventory';
 import './policy-wizard.css';
@@ -36,8 +37,9 @@ function listQueryFromHash() {
   return next.size ? `?${next}` : '';
 }
 
-function Editor({ initial, settings: initialSettings, base: initialBase, filesystems, reload, onClose }: {
+function Editor({ initial, settings: initialSettings, base: initialBase, filesystems, filesystemNames, reload, onClose }: {
   initial: WizardValues; settings: PolicySettings; base?: SavedRevision; filesystems: FilesystemResource[];
+  filesystemNames: Record<string, string>;
   reload: (signal: AbortSignal) => Promise<void>;
   onClose: () => void;
 }) {
@@ -116,7 +118,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
 
   function validate(config: WizardValues, stages: number[]) {
     for (const stage of stages) {
-      const issues = validateStep(steps[stage].id, config, filesystems, settings);
+      const issues = validateStep(steps[stage].id, config, filesystems, settings, initialValues);
       if (issues.length) {
         setStep(stage);
         setConfirmed((previous) => Math.min(previous, stage));
@@ -262,15 +264,16 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
               extra={<Typography.Text type="secondary">第 {step + 1} / {steps.length} 步</Typography.Text>}>
               <Form form={form} name="tiering-policy-wizard" layout="vertical" initialValues={initialValues}
                 onValuesChange={changed} disabled={busy}>
-                <PolicyWizardFields step={steps[step].id} filesystems={filesystems} settings={settings}
+                <PolicyWizardFields step={steps[step].id} filesystems={filesystems} filesystemNames={filesystemNames}
+                  settings={settings}
                   setMode={(mode) => { setSettings({ ...settings, mode }); changed({}); }}
                   allowScopeToggle={!initial.scoped && !settings.enabled} />
               </Form>
               {validationMessage && <Alert type="error" showIcon message={validationMessage.message} />}
               {step === 5 && (
                 <Flex vertical gap={16}>
-                  <PolicyConfiguration values={values} settings={settings} />
-                  <Alert type="info" showIcon message={base ? `保存时保留当前${settings.enabled ? '启用' : '停用'}状态` : '新策略保存为停用状态'} />
+                  <PolicyConfiguration values={values} settings={settings} filesystemNames={filesystemNames} />
+                  <Alert type="info" showIcon message={base ? `保存时保留当前${settings.enabled ? '启用' : '停用'}状态` : '新策略保存为启用状态'} />
                   {preview && 'error' in preview && <Alert type="error" showIcon message="预览失败" description={preview.error} />}
                   {preview && 'data' in preview && <PolicyPreviewResult preview={preview.data} />}
                 </Flex>
@@ -280,7 +283,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
           {step < 5 && (
             <Col span={24}>
               <Card className="rbh-card rbh-wizard-summary" title={<CardHeading level={3}>已确认配置</CardHeading>}>
-                <PolicyConfiguration values={values} settings={settings} confirmed={confirmed} />
+                <PolicyConfiguration values={values} settings={settings} confirmed={confirmed} filesystemNames={filesystemNames} />
               </Card>
             </Col>
           )}
@@ -322,10 +325,13 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
  */
 function PolicyWizardDrawer({ id, onClose }: { id?: string; onClose: () => void }) {
   const load = useCallback(async (signal: AbortSignal) => {
-    const [filesystems, row] = await Promise.all([
-      listFilesystems(signal), id ? getPolicy(id, signal) : Promise.resolve(undefined),
+    const [filesystems, management, row] = await Promise.all([
+      listFilesystems(signal),
+      listResourceManagement(signal).catch(() => undefined),
+      id ? getPolicy(id, signal) : Promise.resolve(undefined),
     ]);
-    return { filesystems, row, editable: row ? readEditablePolicy(row.definition) : null };
+    const filesystemNames = filesystemDisplayNames(filesystems, management?.resources);
+    return { filesystems, filesystemNames, row, editable: row ? readEditablePolicy(row.definition) : null };
   }, [id]);
   const { state, refresh } = useInventory(load);
   const [reloaded, setReloaded] = useState<Awaited<ReturnType<typeof load>>>();
@@ -359,7 +365,7 @@ function PolicyWizardDrawer({ id, onClose }: { id?: string; onClose: () => void 
       {data && (
         row && !editable ? (
           <div className="rbh-wizard-state">
-            <Alert type="info" showIcon message="此修订可只读查看和导出"
+            <Alert type="info" showIcon message="此修订仅支持只读查看"
               action={<Flex align="center" wrap gap={8}>
                 <Link to={policyDetailsPath(row.idExact, row.revisionExact)}>查看策略修订</Link>
               </Flex>} />
@@ -367,9 +373,9 @@ function PolicyWizardDrawer({ id, onClose }: { id?: string; onClose: () => void 
         ) : (
           <Editor key={row?.revisionExact ?? 'new'}
             initial={editable?.values ?? newWizardValues()}
-            settings={editable?.settings ?? { enabled: false, mode: 'preview' }}
+            settings={editable?.settings ?? { enabled: true, mode: 'preview' }}
             base={row && { id: row.idExact, revision: row.revisionExact }}
-            filesystems={data.filesystems} reload={reload} onClose={onClose} />
+            filesystems={data.filesystems} filesystemNames={data.filesystemNames} reload={reload} onClose={onClose} />
         )
       )}
     </RightDrawerPanel>

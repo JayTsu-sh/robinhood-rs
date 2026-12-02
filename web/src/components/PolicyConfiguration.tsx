@@ -32,13 +32,16 @@ function itemSpan(id: SectionId, label: string, grid: boolean) {
   return 1;
 }
 
-export function PolicyConfiguration({ values, settings, confirmed = 5, omitBasics = false, layout = 'vertical' }: {
+export function PolicyConfiguration({
+  values, settings, confirmed = 5, omitBasics = false, layout = 'vertical', filesystemNames,
+}: {
   values: WizardValues; settings: PolicySettings; confirmed?: number; omitBasics?: boolean; layout?: 'vertical' | 'grid';
+  filesystemNames?: Record<string, string>;
 }) {
   const { name, description, filesystem, sourcePool, targetPool } = values;
   const sections = [
     [
-      ['策略名称', name], ['描述', description || '—'], ['文件系统', filesystem],
+      ['策略名称', name], ['描述', description || '—'], ['文件系统', filesystemNames?.[filesystem] || filesystem],
       ['源池 → 目标池', `${sourcePool} → ${targetPool}`],
     ],
     [
@@ -70,7 +73,7 @@ export function PolicyConfiguration({ values, settings, confirmed = 5, omitBasic
       ['单对象重试次数', values.retries ?? '0'],
       ['同文件系统最大迁移并发', values.maxConcurrency ?? '1'],
       ...(values.pauseErrorRate ? [['错误率暂停', `${values.pauseErrorRate}% 且失败至少 ${values.pauseMinFailures} 次`]] : []),
-      ['执行模式', settings.mode === 'enforced' ? '实际执行' : '仅预览'],
+      ['执行模式', settings.mode === 'enforced' ? '实际执行' : '仅评估'],
     ],
   ].map((items, index) => ({ step: steps[index], items })).slice(0, confirmed).slice(omitBasics ? 1 : 0);
 

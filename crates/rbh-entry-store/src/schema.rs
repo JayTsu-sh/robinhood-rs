@@ -7,6 +7,7 @@ const SCHEMA_VERSION: u32 = 5;
 const REQUIRED_TABLES: &[&str] = &[
     "changelog_cursor",
     "classifiers",
+    "console_lustre_resource_ids",
     "console_lustre_resources",
     "entries",
     "filesystem_baselines",
@@ -64,6 +65,16 @@ pub(crate) async fn validate(pool: &Pool<MySql>) -> Result<()> {
         if !tables.iter().any(|name| name == table) {
             return Err(StoreError::SchemaTableMissing(table));
         }
+    }
+
+    let has_registration_origin: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+                       AND TABLE_NAME = 'filesystems' AND COLUMN_NAME = 'registration_origin')",
+    )
+    .fetch_one(pool)
+    .await?;
+    if !has_registration_origin {
+        return Err(StoreError::SchemaColumnMissing("filesystems.registration_origin"));
     }
 
     let (configuration, worker): (bool, bool) = sqlx::query_as(

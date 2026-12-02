@@ -35,7 +35,6 @@ assert status == 200 and len(script) > 10000, ('console JS', status)
 
 if mode == 'new':
     status, body = call('POST', '/api/filesystems/management', json.dumps({
-        'id': 'upgrade-validation',
         'name': '',
         'mount': {'type': 'managed', 'filesystem': 'testfs', 'mgsNids': '192.0.2.1@tcp', 'mountNow': False},
     }), {'Origin': origin, 'Content-Type': 'application/json'})

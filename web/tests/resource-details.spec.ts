@@ -46,8 +46,8 @@ test('creates a Lustre mount even when a background read fails during editing', 
   await page.route('**/api/filesystems/management', (route) => {
     if (route.request().method() === 'POST') {
       expect(route.request().postDataJSON()).toEqual({
-        id: record.id, clusterName: record.cluster.name,
-        mount: { type: 'managed', filesystem: 'labfs', mgsNids: '192.0.2.1@tcp', path, autoMount: true, mountNow: true },
+        clusterName: record.cluster.name,
+        mount: { type: 'managed', filesystem: 'labfs', mgsNids: '192.0.2.1@tcp', autoMount: true, mountNow: true },
       });
       registered = true;
       return route.fulfill({ status: 201, json: record });
@@ -65,7 +65,8 @@ test('creates a Lustre mount even when a background read fails during editing', 
   await page.goto('/console/#/resources');
   await page.getByRole('button', { name: '添加文件系统' }).click();
   const form = page.getByRole('dialog', { name: '添加文件系统' });
-  await form.getByLabel('文件系统 ID').fill(record.id);
+  await expect(form.getByLabel('文件系统 ID')).toHaveCount(0);
+  await expect(form.getByLabel('挂载路径')).toHaveCount(0);
   await form.getByRole('button', { name: '添加', exact: true }).click();
   await expect(form.getByLabel('集群名称')).toHaveAttribute('aria-invalid', 'true');
   await form.getByLabel('集群名称').fill(record.cluster.name);
@@ -73,11 +74,10 @@ test('creates a Lustre mount even when a background read fails during editing', 
   await expect(form.getByLabel('接入方式')).toHaveCount(0);
   await form.getByLabel('Lustre 文件系统名称').fill('labfs');
   await form.getByLabel('MGS NID').fill('192.0.2.1@tcp');
-  await form.getByLabel('挂载路径').fill(path);
   managementFails = true;
   await send('management', '*');
   await expect(page.getByText('挂载信息暂时不可用')).toBeAttached();
-  await expect(form.getByLabel('文件系统 ID')).toHaveValue(record.id);
+  await expect(form.getByLabel('MGS NID')).toHaveValue('192.0.2.1@tcp');
   managementFails = false;
   await form.getByRole('button', { name: '添加', exact: true }).click();
   await expect(page.getByRole('link', { name: record.name })).toBeVisible();
@@ -145,13 +145,14 @@ test('shows a restored mount and shares managed removal between the list and det
   // 该集群落「待确认集群」，未归属挂载点为空，故只有待确认项为 1。
   await expect(metrics).toHaveText(['0', '0', '1', '0']);
   const label = '卸载并移除';
-  // 操作列收拢为「详情 + ⋮」：次级操作从下拉菜单进入，危险项用危险色。
-  await row.getByRole('button', { name: '更多操作', exact: true }).click();
-  const actionMenu = page.locator('.ant-dropdown:visible');
-  await expect(actionMenu.getByText('编辑名称', { exact: true })).toBeVisible();
-  const dangerItem = actionMenu.locator('.ant-dropdown-menu-item-danger').filter({ hasText: label });
-  await expect(dangerItem).toHaveCount(1);
-  await dangerItem.click();
+  // 操作列去掉「详情」后全部平铺展示，不再折叠到「⋮」下拉菜单；移除按钮简写为「移除」。
+  await expect(row.getByRole('link', { name: '详情' })).toHaveCount(0);
+  await expect(row.getByRole('button', { name: '更多操作' })).toHaveCount(0);
+  await expect(row.getByRole('button', { name: '编辑名称', exact: true })).toBeVisible();
+  const removeButton = row.getByRole('button', { name: '移除', exact: true });
+  await expect(removeButton).toBeVisible();
+  await expect(removeButton).toHaveCSS('color', 'rgb(206, 17, 38)');
+  await removeButton.click();
   const dialog = page.getByRole('dialog', { name: label });
   await expect(dialog).toContainText(name);
   await expect(dialog).toContainText(path);
@@ -180,9 +181,7 @@ test('shows a restored mount and shares managed removal between the list and det
   // 未筛选列表里该行仍在（health=abnormal 过滤在详情打开期间可能刷新掉该行）。
   await page.goto('/console/#/resources');
   await expect(row).toBeVisible();
-  await row.getByRole('button', { name: '更多操作', exact: true }).click();
-  await page.locator('.ant-dropdown:visible').locator('.ant-dropdown-menu-item-danger')
-    .filter({ hasText: label }).click();
+  await row.getByRole('button', { name: '移除', exact: true }).click();
   const confirm = dialog.getByRole('button', { name: /卸载并移除$/ });
   await expect(confirm).toBeEnabled();
   blocked = true;
@@ -268,8 +267,7 @@ test('filters whole clusters, retains the filter on return, and retries the fail
   await expect(page).toHaveURL(/#\/resources\?health=abnormal$/);
   await expect(page.getByRole('button', { name: '清除筛选' })).toBeVisible();
   await expect(page.getByRole('row').filter({ hasText: name })).toHaveCount(2);
-  await row.getByRole('button', { name: '更多操作', exact: true }).click();
-  await page.locator('.ant-dropdown:visible').getByRole('button', { name: '重试挂载' }).click();
+  await row.getByRole('button', { name: '重试挂载', exact: true }).click();
   await page.getByRole('dialog', { name: '重试挂载' }).getByRole('button', { name: '确认' }).click();
   await expect(metrics).toHaveText(['1', '0', '2', '1']);
   await expect(row).toHaveCount(0);
@@ -442,7 +440,7 @@ test('updates the open resource on notification and follows an associated policy
   await expect(header.locator('.rbh-drawer-detail-icon')).toHaveCount(1);
   await expect(header.getByRole('heading', { name: 'lab-a', exact: true })).toHaveCount(1);
   await expect(header.locator('.rbh-drawer-detail-title')).toHaveText('lab-a');
-  await expect(header.locator('.rbh-drawer-detail-subtitle')).toHaveText('挂载于 /mnt/lab');
+  await expect(header.locator('.rbh-drawer-detail-subtitle')).toHaveCount(0);
   // 任务 37：内容区浅灰底 + 整块单白卡；分区卡不再自带边框。
   const drawerContent = detail.locator('.rbh-drawer-detail-content');
   await expect(detail.locator('.rbh-drawer-detail-body'))
@@ -727,7 +725,8 @@ test('updates the open resource on notification and follows an associated policy
   await expect(listCapacity).toContainText('总量 1 KiB');
   await expect(row('lab-b')).toContainText('异常');
   await expect(page.getByRole('combobox', { name: '分层可用性' })).toHaveCount(0);
-  await row('lab-b').getByRole('link', { name: '详情' }).click();
+  await expect(row('lab-b').getByRole('link', { name: '详情' })).toHaveCount(0);
+  await row('lab-b').locator('a[href="#/resources/detail?filesystem=lab-b"]').click();
   await expect(drawerTitle(page, 'lab-b')).toBeVisible();
   removed = true;
   await send('management', 'lab-b');
@@ -848,7 +847,7 @@ test('merges OST capacity into one bar and fits a 390px drawer without horizonta
   await expect(narrowHeader.locator('.rbh-drawer-detail-icon')).toHaveCount(1);
   await expect(narrowHeader.getByRole('heading', { name: 'lab-ost', exact: true })).toHaveCount(1);
   await expect(narrowHeader.locator('.rbh-drawer-detail-title')).toHaveText('lab-ost');
-  await expect(narrowHeader.locator('.rbh-drawer-detail-subtitle')).toHaveText('挂载于 /mnt/lab');
+  await expect(narrowHeader.locator('.rbh-drawer-detail-subtitle')).toHaveCount(0);
   expect(await narrowHeader.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   const ostTable = page.getByRole('region', { name: 'OST 容量' });
   await expect(ostTable.getByRole('columnheader'))

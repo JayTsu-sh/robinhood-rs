@@ -96,6 +96,19 @@ async fn connection_requires_a_completed_current_schema() {
         .unwrap();
     EntryStore::connect(&url).await.expect("completed schema");
 
+    sqlx::query("ALTER TABLE filesystems RENAME COLUMN registration_origin TO old_origin")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        EntryStore::connect(&url).await,
+        Err(StoreError::SchemaColumnMissing("filesystems.registration_origin"))
+    ));
+    sqlx::query("ALTER TABLE filesystems RENAME COLUMN old_origin TO registration_origin")
+        .execute(&pool)
+        .await
+        .unwrap();
+
     sqlx::query("DELETE FROM policy_worker_lock WHERE id = 1")
         .execute(&pool)
         .await
@@ -119,7 +132,12 @@ async fn connection_requires_a_completed_current_schema() {
 async fn clear_schema(pool: &Pool<MySql>) {
     for table in [
         "rbh_schema",
+        "console_lustre_cluster_members",
+        "console_lustre_clusters",
+        "console_lustre_resources",
+        "console_lustre_resource_ids",
         "policy_operations",
+        "policy_run_controls",
         "policy_runs",
         "policy_worker_lock",
         "policy_resource_revisions",

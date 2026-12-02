@@ -40,6 +40,7 @@ project=rbh-console-lustre-$(basename "$work" | cut -d . -f 2 | tr '[:upper:]' '
 image=${RBH_CONTAINER_IMAGE:-$project-image}
 database=$project-db
 fixture=''
+fixture_id=1
 capabilities='{"changelog":false,"namespace":true,"purge":false,"hsm":true,"stripe":true,"ost":true}'
 mkdir -p "$output" "$mount" "$work/config" "$work/client" "$work/browser/node_modules"
 
@@ -52,7 +53,7 @@ compose() (
     export RBH_LISTEN_ADDR=127.0.0.1:${ports[$mode]}
     export RBH_FILESYSTEMS_JSON='[]'
     if [[ $mode != managed ]]; then
-        RBH_FILESYSTEMS_JSON=$(jq -nc --arg id "$mode-fixture" --argjson caps "$capabilities" \
+        RBH_FILESYSTEMS_JSON=$(jq -nc --arg id "$fixture_id" --argjson caps "$capabilities" \
             '[{id:$id,backend:"lustre",mount_path:"/mnt/qa-lustre",capabilities:$caps}]')
     fi
     docker compose --project-name "$project-$mode" --file "$root/packaging/docker/compose.yml" \
@@ -208,7 +209,7 @@ docker run --rm --network host --cap-add DAC_READ_SEARCH --device /dev/lnet \
             printf "%s\t%s\n" "$directory" "$(lfs path2fid "/mnt/catalog/$directory")"
         done
     ' _ "$execution_path" |
-    python3 tests/fixtures/console-lustre-catalog.py "$mount" "$capabilities" |
+    python3 tests/fixtures/console-lustre-catalog.py "$mount" "$capabilities" "$fixture_id" |
     sql rbh_execution
 
 playwright_version=$(jq -er '.packages["node_modules/@playwright/test"].version' web/package-lock.json)
@@ -256,6 +257,25 @@ YAML
     fi
 }
 
+post() {
+    local path=$1 payload=$2 response=$3
+    printf 'header = "Authorization: Bearer %s"\n' "$RBH_CONSOLE_LUSTRE_TEST_TOKEN" |
+        curl --config - --noproxy '*' -sS --max-time 20 -o "$response" -w '%{http_code}' \
+            -H 'Content-Type: application/json' --data-binary "$payload" "$origin$path"
+}
+
+name_fixture() {
+    local mode=$1 status
+    local origin=http://127.0.0.1:${ports[$mode]}
+    local management=/api/filesystems/management
+    status=$(post "$management/$fixture_id" '{"action":"rename","name":"scratch"}' "$output/$mode-rename.json")
+    [[ $status == 204 ]] || fail "Could not rename the $mode filesystem, got HTTP $status."
+    curl --noproxy '*' -fsS --max-time 15 "$origin$management" |
+        jq -e --arg id "$fixture_id" 'first(.resources[] | select(
+            .id == $id and .name == "scratch" and .owner == "deployment" and .path == "/mnt/qa-lustre"))' \
+        > "$output/$mode-registration.json" || fail "The $mode filesystem registration did not match the fixture."
+}
+
 browser() (
     local mode=$1 label=$2; shift 2
     local -a lustre=()
@@ -272,8 +292,8 @@ browser() (
         --mount "type=bind,src=$output,dst=/output" \
         -e "RBH_CONSOLE_TEST_URL=http://127.0.0.1:${ports[$mode]}" \
         -e RBH_CONSOLE_LUSTRE_TEST_TOKEN -e "RBH_CONSOLE_LUSTRE_MOUNT_SOURCE=$source" \
-        -e RBH_CONSOLE_WIZARD_TEST_TOKEN -e RBH_CONSOLE_WIZARD_TEST_FS=wizard-fixture \
-        -e RBH_CONSOLE_EXECUTION_TEST_TOKEN -e RBH_CONSOLE_EXECUTION_TEST_FS=execution-fixture \
+        -e RBH_CONSOLE_WIZARD_TEST_TOKEN -e "RBH_CONSOLE_WIZARD_TEST_FS=$fixture_id" \
+        -e RBH_CONSOLE_EXECUTION_TEST_TOKEN -e "RBH_CONSOLE_EXECUTION_TEST_FS=$fixture_id" \
         -e RBH_CONSOLE_EXECUTION_TEST_MOUNT=/mnt/qa-lustre -e "RBH_CONSOLE_EXECUTION_TEST_ROOT=/mnt/qa-lustre/$execution_path" \
         -e RBH_CONSOLE_REQUIRE_LIVE_DATA -e RBH_CONSOLE_RUN_HISTORY_TEST \
         -w /app "$playwright_image" bash -ec '
@@ -285,6 +305,7 @@ browser() (
 )
 
 start_daemon execution "$mount" /mnt/qa-lustre false
+name_fixture execution
 browser execution migration policy-execution.spec.ts --workers=1
 
 origin=http://127.0.0.1:${ports[execution]}
@@ -304,13 +325,15 @@ policy=$(jq -er '.run.policyIdExact' "$output/migration-report-${runs%%$'\n'*}.j
 get "/api/policies/$policy" | jq -e '.definition | .metadata.name="qa-explicit-pools" |
     .spec.enabled=false | .spec.rules.entries[0].action //= .spec.rules.defaults.action' > "$work/read-policy.json"
 printf 'header = "Authorization: Bearer %s"\n' "$RBH_CONSOLE_LUSTRE_TEST_TOKEN" |
-    curl --config - --noproxy '*' -fsS --max-time 15 --json "@$work/read-policy.json" "$origin/api/policies" >/dev/null
+    curl --config - --noproxy '*' -fsS --max-time 15 -H 'Content-Type: application/json' \
+        --data-binary "@$work/read-policy.json" "$origin/api/policies" >/dev/null
 RBH_CONSOLE_REQUIRE_LIVE_DATA=1 browser execution live-console console.spec.ts --grep 'the daemon serves the compiled console' --workers=1
 
 sql rbh_execution < tests/fixtures/console-run-controls.sql
 browser execution run-controls lustre-container.spec.ts --grep 'authenticates pause' --workers=1
 
 start_daemon wizard "$fixture/wizard" /mnt/qa-lustre false
+name_fixture wizard
 sql rbh_wizard < tests/fixtures/console-run-history.sql
 RBH_CONSOLE_RUN_HISTORY_TEST=1 browser wizard wizard-and-history console.spec.ts policy-wizard.spec.ts resource-details.spec.ts \
     run-history.spec.ts --grep-invert 'the daemon serves the compiled console' --workers=3
@@ -319,29 +342,28 @@ start_daemon managed "$mount" /mnt/qa-existing true
 browser managed create-mount lustre-container.spec.ts --grep 'creates and manages' --workers=1
 origin=http://127.0.0.1:${ports[managed]}
 management=/api/filesystems/management
-post() {
-    local path=$1 payload=$2 response=$3
-    printf 'header = "Authorization: Bearer %s"\n' "$RBH_CONSOLE_LUSTRE_TEST_TOKEN" |
-        curl --config - --noproxy '*' -sS --max-time 20 -o "$response" -w '%{http_code}' --json "$payload" "$origin$path"
-}
 
 old_container=$(compose managed ps -q rbh-daemon)
-wait_api managed '/api/scans?filesystem=qa-managed' 'all(.[]; .state != "running")'
+managed_info=$(get "$management" | jq -e 'first(.resources[] | select(.cluster.name == "容器验收集群"))') \
+    || fail 'Could not locate the managed registration created through the GUI.'
+managed_id=$(jq -r '.id' <<<"$managed_info")
+managed_path=$(jq -r '.path' <<<"$managed_info")
+wait_api managed "/api/scans?filesystem=$managed_id" 'all(.[]; .state != "running")'
 docker exec -d "$old_container" sh -ec '
-    cd /mnt/qa-managed
+    cd "$1"
     touch /tmp/qa-busy-ready
     while [ ! -f /tmp/qa-busy-release ]; do sleep 1; done
-'
+' sh "$managed_path"
 for attempt in {1..40}; do
     if docker exec "$old_container" test -f /tmp/qa-busy-ready; then break; fi
     if [[ $attempt == 40 ]]; then fail 'Could not hold the managed mount busy.'; fi
     sleep 0.1
 done
-status=$(post "$management/qa-managed" '{"action":"unmount_and_remove"}' "$output/busy-removal.json")
+status=$(post "$management/$managed_id" '{"action":"unmount_and_remove"}' "$output/busy-removal.json")
 docker exec "$old_container" touch /tmp/qa-busy-release
 [[ $status == 400 ]] && jq -e '.error | contains("busy")' "$output/busy-removal.json" >/dev/null \
     || fail "Expected Linux to reject removal of a busy managed mount, got HTTP $status."
-get "$management" | jq -e 'any(.resources[]; .id == "qa-managed" and .autoMount and .desiredMounted)' \
+get "$management" | jq -e --arg id "$managed_id" 'any(.resources[]; .id == $id and .autoMount and .desiredMounted)' \
     > "$output/busy-removal-keeps-intent.json" || fail 'A failed removal changed the restore intent.'
 printf 'Busy removal preserved automatic restoration.\n'
 
@@ -349,21 +371,22 @@ docker kill "$old_container" >/dev/null
 compose managed up -d --force-recreate --no-build --pull never
 [[ $(compose managed ps -q rbh-daemon) != "$old_container" ]] || fail 'The managed mount container was not replaced.'
 wait_api managed /api/health '.status == "ok"'
-get "$management" | jq -e 'any(.resources[]; .id == "qa-managed" and .mounted)' \
+get "$management" | jq -e --arg id "$managed_id" 'any(.resources[]; .id == $id and .mounted)' \
     > "$output/restored-mount.json" || fail 'The restored mount was missing from the first management response.'
-wait_api managed /api/filesystems 'any(.[]; .id == "qa-managed" and .tieringAvailable)'
+wait_api managed /api/filesystems "any(.[]; .id == \"$managed_id\" and .tieringAvailable)"
 browser managed mount-lifecycle lustre-container.spec.ts --grep 'restores after|shows an actual external' --workers=1
 
 compose managed up -d --force-recreate --no-build --pull never
 wait_api managed /api/health '.status == "ok"'
-get "$management" | jq -e 'all(.resources[]; .id != "qa-managed" and .cluster.name != "容器验收集群")' \
+get "$management" | jq -e --arg id "$managed_id" 'all(.resources[]; .id != $id and .cluster.name != "容器验收集群")' \
     > "$output/removed-after-restart.json" || fail 'The removed mount or its empty cluster returned after a restart.'
 
-status=$(post "$management" '{"id":"qa-external","name":"Registration race","mount":{"type":"existing","path":"/mnt/qa-existing"}}' \
+status=$(post "$management" '{"name":"Registration race","mount":{"type":"existing","path":"/mnt/qa-existing"}}' \
     "$output/race-register.json")
 [[ $status == 201 ]] || fail "Could not register the external mount, got HTTP $status."
-wait_api managed '/api/scans?filesystem=qa-external' 'all(.[]; .state != "running")'
-jq '.metadata.name="qa-registration-race" | .spec.target.filesystem="qa-external" | del(.spec.target.directoryScope) |
+race_id=$(jq -er '.id' "$output/race-register.json")
+wait_api managed "/api/scans?filesystem=$race_id" 'all(.[]; .state != "running")'
+jq --arg id "$race_id" '.metadata.name="qa-registration-race" | .spec.target.filesystem=$id | del(.spec.target.directoryScope) |
     .spec.execution.activation.mode="preview"' \
     "$work/read-policy.json" > "$work/race-policy.json"
 
@@ -389,7 +412,7 @@ wait_for_configuration_writers() {
     done
     fail "Expected $expected requests waiting for the configuration lock, found $count."
 }
-post "$management/qa-external" '{"action":"remove"}' "$output/race-remove.json" > "$output/race-remove-status" &
+post "$management/$race_id" '{"action":"remove"}' "$output/race-remove.json" > "$output/race-remove-status" &
 remover=$!
 wait_for_configuration_writers 1
 post /api/policies "@$work/race-policy.json" "$output/race-save.json" > "$output/race-save-status" &
@@ -399,7 +422,7 @@ printf 'COMMIT;\nQUIT\n' >&"${CONFIGURATION_LOCK[1]}"
 wait "$lock_holder" "$remover" "$saver"
 [[ $(< "$output/race-remove-status") == 204 ]] || fail 'Concurrent resource removal failed.'
 [[ $(< "$output/race-save-status") == 400 ]] &&
-    jq -e '.error | contains("filesystem qa-external is not configured")' "$output/race-save.json" >/dev/null \
+    jq -e --arg id "$race_id" '.error | contains("filesystem " + $id + " is not configured")' "$output/race-save.json" >/dev/null \
     || fail "A policy save raced resource removal, got HTTP $(< "$output/race-save-status")."
 printf 'The policy save queued behind removal rejected the removed registration.\n'
 printf 'All containerized Lustre console scenarios passed.\n'

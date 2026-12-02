@@ -19,6 +19,11 @@ pub enum StoreError {
     SchemaTableMissing(&'static str),
 
     #[error(
+        "database schema is incomplete: missing column {0}. Initialize an empty database with rbh-entry-store/schema.sql"
+    )]
+    SchemaColumnMissing(&'static str),
+
+    #[error(
         "database schema is incomplete: missing policy lock row in {0}. Initialize an empty database with rbh-entry-store/schema.sql"
     )]
     SchemaLockMissing(&'static str),
@@ -46,6 +51,13 @@ pub enum StoreError {
 
     #[error("filesystem {0} is not registered")]
     UnknownFilesystem(crate::model::FileSystemId),
+
+    #[error("filesystem {filesystem} is reserved by {actual} registration and cannot be registered by {expected}")]
+    RegistrationOriginConflict {
+        filesystem: crate::model::FileSystemId,
+        actual: String,
+        expected: &'static str,
+    },
 
     #[error("filesystem {filesystem} uses backend {configured:?}, but object id uses {object:?}")]
     BackendMismatch {

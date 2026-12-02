@@ -62,14 +62,15 @@ for n in {1..30}; do
 done
 curl --noproxy '*' -fsS --max-time 5 "$base/console/" > "$scratch/console.html"
 grep -q '/console/umi\.' "$scratch/console.html"
-payload='{"id":"preflight","clusterName":"Preflight","mount":{"type":"managed","filesystem":"testfs","mgsNids":"192.0.2.1@tcp","mountNow":false}}'
+payload='{"clusterName":"Preflight","mount":{"type":"managed","filesystem":"testfs","mgsNids":"192.0.2.1@tcp","mountNow":false}}'
 status() { curl --noproxy '*' -sS --max-time 5 -o "$scratch/body" -w '%{http_code}' "$@"; }
 [[ $(status "$loopback/api/filesystems/management" --json "$payload") == 405 ]]
 [[ $(status "$base/api/filesystems/management" -H 'Origin: http://different.invalid' --json "$payload") == 403 ]]
 [[ $(status "$base/api/filesystems/management" -H "Origin: $base" --json "$payload") == 201 ]]
-curl --noproxy '*' -fsS --max-time 5 "$base/api/filesystems/management" | jq -e 'any(.resources[]; .id=="preflight" and .cluster.name=="Preflight")' >/dev/null
-seeds=$(sql --batch --skip-column-names fixture <<'SQL'
-SET @definition = '{"metadata":{"name":"preflight-policy"},"spec":{"target":{"filesystem":"preflight"}}}';
+preflight_id=$(jq -er '.id' "$scratch/body")
+curl --noproxy '*' -fsS --max-time 5 "$base/api/filesystems/management" | jq -e --arg id "$preflight_id" 'any(.resources[]; .id==$id and .cluster.name=="Preflight")' >/dev/null
+seeds=$(sql --batch --skip-column-names fixture <<SQL
+SET @definition = '{"metadata":{"name":"preflight-policy"},"spec":{"target":{"filesystem":"${preflight_id}"}}}';
 INSERT INTO policies (name, definition, enabled, revision) VALUES ('preflight-policy', @definition, TRUE, 1);
 SET @policy = LAST_INSERT_ID();
 INSERT INTO policy_revisions (policy_id, revision, definition) VALUES (@policy, 1, @definition);
@@ -90,8 +91,8 @@ jq -e --arg run "$run" '.activeRunIdExact == $run' "$scratch/body" >/dev/null
 [[ $(status "$policy_url" -X DELETE -H "Origin: $base" -H 'If-Match: "1"') == 204 ]]
 [[ $(status "$policy_url") == 404 ]]
 [[ $(status "$policy_url/revisions/1") == 200 ]]
-[[ $(status "$base/api/filesystems/management/preflight" -H "Origin: $base" --json '{"action":"unmount_and_remove"}') == 204 ]]
-curl --noproxy '*' -fsS --max-time 5 "$base/api/filesystems/management" | jq -e 'all(.resources[]; .id!="preflight")' >/dev/null
+[[ $(status "$base/api/filesystems/management/$preflight_id" -H "Origin: $base" --json '{"action":"unmount_and_remove"}') == 204 ]]
+curl --noproxy '*' -fsS --max-time 5 "$base/api/filesystems/management" | jq -e --arg id "$preflight_id" 'all(.resources[]; .id!=$id)' >/dev/null
 python3 - "$gateway_port" <<'PY'
 import http.client, sys
 from contextlib import closing

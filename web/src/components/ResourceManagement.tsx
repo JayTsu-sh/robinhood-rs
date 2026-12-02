@@ -26,10 +26,8 @@ const labels: Record<Action, string> = {
 };
 
 type Values = {
-  id: string;
   name: string;
   clusterName: string;
-  path?: string;
   filesystem?: string;
   nids?: string;
   options?: string;
@@ -71,7 +69,7 @@ export default function ResourceManagement({
 
   function open(value: Action) {
     form.resetFields();
-    form.setFieldsValue({ id: '', name: resource?.name ?? '' });
+    form.setFieldsValue({ name: resource?.name ?? '' });
     setAction(value);
   }
 
@@ -92,9 +90,9 @@ export default function ResourceManagement({
     if (pending.current) return;
     const path = action === 'add' ? (command === 'check' ? '/check' : '') : `/${encodeURIComponent(resource!.id)}`;
     const data = action === 'add' ? {
-      id: values.id, clusterName: values.clusterName.trim(),
+      clusterName: values.clusterName.trim(),
       mount: {
-        type: 'managed', filesystem: values.filesystem, mgsNids: values.nids?.trim(), path: values.path?.trim() || undefined,
+        type: 'managed', filesystem: values.filesystem, mgsNids: values.nids?.trim(),
         options: values.options?.split(',').map((value) => value.trim()).filter(Boolean),
         autoMount: true, mountNow: true,
       },
@@ -136,11 +134,6 @@ export default function ResourceManagement({
   // 字段、提示与底部操作三块只写一份，Modal 与 RightDrawerForm 共用。
   const fields = (
     <>
-      {action === 'add' && (
-        <Form.Item name="id" label="文件系统 ID" rules={[{ required: true, pattern: /^[A-Za-z0-9_.-]{1,64}$/ }]}>
-          <Input />
-        </Form.Item>
-      )}
       {action === 'rename' && <Form.Item name="name" label="文件系统名称" rules={[{ required: true, whitespace: true }]}>
         <Input maxLength={255} />
       </Form.Item>}
@@ -160,9 +153,7 @@ export default function ResourceManagement({
         </Form.Item>
         <Form.Item name="filesystem" label="Lustre 文件系统名称" rules={[{ required: true, pattern: /^[A-Za-z0-9_-]{1,8}$/ }]}><Input /></Form.Item>
         <Form.Item name="nids" label="MGS NID" rules={[{ required: true }]}><Input placeholder="10.0.0.10@tcp" /></Form.Item>
-        <Form.Item name="path" label="挂载路径"><Input placeholder="留空时使用部署挂载目录下的文件系统 ID" /></Form.Item>
         <Form.Item name="options" label="挂载参数"><Input placeholder="例如 flock,noatime" /></Form.Item>
-
       </>}
       {retry && <label>写入令牌<Input.Password disabled={!!operation} value={token} autoComplete="off"
         onChange={(event) => setToken(event.target.value)} /></label>}

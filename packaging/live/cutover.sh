@@ -30,7 +30,7 @@ revision=$(<"$release/REVISION")
 image=${1:?validated release image required}
 shift
 deployment=/opt/robinhood-rs-live
-filesystem=lustre
+filesystem=
 while [[ $# -gt 0 ]]; do
   case $1 in
     --deployment) deployment=$2; shift 2 ;;
@@ -77,8 +77,21 @@ if grep -q 'RBH_LUSTRE_MANAGED_ROOT' "$deployment/host.yml"; then
   printf 'host.yml overrides RBH_LUSTRE_MANAGED_ROOT; remove it so the release compose file is the single source.\n' >&2
   exit 1
 fi
-old_mount_path=$old_root/$filesystem
-new_mount_path=$new_root/$filesystem
+management_json=$(curl --noproxy '*' -fsS --max-time 5 "$loopback/api/filesystems/management")
+if [[ -z $filesystem ]]; then
+  daemon_ids=$(jq -r '[.resources[] | select(.owner=="daemon") | .id] | @tsv' <<<"$management_json")
+  read -r -a ids <<<"$daemon_ids"
+  if [[ ${#ids[@]} -ne 1 ]]; then
+    printf 'Expected exactly 1 daemon-managed filesystem when --filesystem is omitted, found %d; pass --filesystem ID.\n' "${#ids[@]}" >&2
+    exit 1
+  fi
+  filesystem=${ids[0]}
+fi
+old_mount_path=$(
+  jq -er --arg id "$filesystem" 'first(.resources[] | select(.id==$id and .owner=="daemon") | .path)' <<<"$management_json"
+)
+test -n "$old_mount_path"
+new_mount_path=$new_root/$(basename "$old_mount_path")
 
 gateway_env=$(docker inspect "$gateway" --format '{{range .Config.Env}}{{println .}}{{end}}')
 gateway_host=$(sed -n 's/^RBH_CONSOLE_HTTP_HOST=//p' <<<"$gateway_env")
