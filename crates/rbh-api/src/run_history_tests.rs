@@ -66,8 +66,8 @@ async fn migration_alerts_count_recent_confirmed_automatic_reversals_for_both_po
 
     for (file, run, source, target, age_seconds) in [
         (1, down, "hot", "cold", 300),
-        (1, down_again, "hot", "cold", 100),
         (1, up, "cold", "hot", 200),
+        (1, down_again, "hot", "cold", 100),
         (2, down, "hot", "cold", 300),
         (2, up, "cold", "hot", 200),
         (2, manual, "hot", "cold", 100),
@@ -84,6 +84,11 @@ async fn migration_alerts_count_recent_confirmed_automatic_reversals_for_both_po
         (7, up, "cold", "hot", 200),
         (8, down, "hot", "cold", 300),
         (8, up, "cold", "hot", 200),
+        // The layout clock can lead the journal clock. An unresolved
+        // reservation still breaks the sequence in journal order.
+        (9, down, "hot", "cold", 300),
+        (9, unresolved, "cold", "other", 160),
+        (9, up, "cold", "hot", 200),
     ] {
         let observed_pool = if file == 5 && run == up { "other" } else { target };
         let observed_age_seconds = if file == 7 && run == down { 90_000 } else { age_seconds };

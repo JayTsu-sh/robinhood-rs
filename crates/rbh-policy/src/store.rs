@@ -61,6 +61,7 @@ pub struct PolicyStore {
     native_submissions: Arc<tokio::sync::Mutex<BTreeMap<u64, policy_execution::NativeSubmissionJob>>>,
     pool_preflights: policy_execution::Preflights<policy_execution::PoolPreflight>,
     native_preflights: policy_execution::Preflights<policy_execution::NativePreflight>,
+    migration_alerts: Arc<tokio::sync::Mutex<Option<migration_alerts::CachedMigrationAlerts>>>,
     updates: tokio::sync::broadcast::Sender<PolicyUpdate>,
 }
 
@@ -144,6 +145,7 @@ impl PolicyStore {
             native_submissions: Arc::default(),
             pool_preflights: policy_execution::Preflights::default(),
             native_preflights: policy_execution::Preflights::default(),
+            migration_alerts: Arc::default(),
             updates: tokio::sync::broadcast::channel(128).0,
         }
     }

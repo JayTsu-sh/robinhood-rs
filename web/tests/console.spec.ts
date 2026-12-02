@@ -606,6 +606,14 @@ test('policy rows and details show observed reversals and enabling warns about a
   const warming = policy(52, '自动升温策略', 'cold', 'hot');
   const pending = policy(53, '待启用策略', 'cold', 'hot', false, '/team/');
   const separate = policy(54, '其他目录策略', 'cold', 'hot', true, '/team-other');
+  const archived = {
+    ...warming, id: 55, idExact: '55', definition: {
+      ...warming.definition, metadata: { name: '归档策略' }, spec: {
+        ...warming.definition.spec,
+        rules: { entries: [{ decision: 'execute', match: true, action: { type: 'lustre.hsm_archive' } }] },
+      },
+    },
+  };
   await controlPolicyEvents(page);
   await page.route('**/api/runs/summary*', (route) => route.fulfill({ json: {
     total: 0, queued: 0, running: 0, paused: 0, completedLastDay: 0, completedObjects: 0,
@@ -615,9 +623,13 @@ test('policy rows and details show observed reversals and enabling warns about a
     route.fulfill({ json: [cooling, warming, pending, separate] }));
   await page.route('**/api/policies/51?*', (route) => route.fulfill({ json: cooling }));
   await page.route('**/api/policies/52?*', (route) => route.fulfill({ json: warming }));
+  await page.route('**/api/policies/55?*', (route) => route.fulfill({ json: archived }));
   await page.route('**/api/policies/migration-alerts', (route) => route.fulfill({ json: [{
     filesystem: 'lab-a', firstPolicyId: '51', secondPolicyId: '52', firstPool: 'cold', secondPool: 'hot',
     affectedFiles: 12, repeatedFiles: 3, latestRunId: '501', latestAt: '2026-11-28T06:15:00Z',
+  }, {
+    filesystem: 'lab-a', firstPolicyId: '51', secondPolicyId: '55', firstPool: 'cold', secondPool: 'warm',
+    affectedFiles: 1, repeatedFiles: 0, latestRunId: '502', latestAt: '2026-11-28T06:16:00Z',
   }] }));
 
   await page.goto('/console/#/policies');
@@ -629,7 +641,13 @@ test('policy rows and details show observed reversals and enabling warns about a
   const detail = page.getByRole('dialog', { name: '自动降温策略' });
   await expect(detail.getByText('检测到反复迁移')).toBeVisible();
   await expect(detail.getByText(/12 个文件发生往返/)).toBeVisible();
-  await expect(detail.getByRole('link', { name: '查看迁移记录' })).toHaveAttribute('href', '#/runs/501');
+  const repeated = detail.getByRole('alert').filter({ hasText: '12 个文件发生往返' });
+  await expect(repeated.getByRole('link', { name: '查看迁移记录' })).toHaveAttribute('href', '#/runs/501');
+  await detail.getByRole('link', { name: '查看关联策略 · #55' }).click();
+  const archivedDetail = page.getByRole('dialog', { name: '归档策略' });
+  await expect(archivedDetail).toBeVisible();
+  await archivedDetail.getByRole('button', { name: '关闭抽屉' }).click();
+  await page.getByRole('link', { name: '自动降温策略', exact: true }).click();
   await detail.getByRole('link', { name: '查看关联策略 · 自动升温策略' }).click();
   const related = page.getByRole('dialog', { name: '自动升温策略' });
   await expect(related.getByText('检测到反复迁移')).toBeVisible();

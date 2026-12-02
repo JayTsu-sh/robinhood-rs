@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::mysql::MySqlDatabaseError;
@@ -6,7 +8,7 @@ use super::PolicyStore;
 use crate::PolicyError;
 
 /// Recent reversals between two automatic pool-migration policies.
-#[derive(Debug, Serialize, sqlx::FromRow)]
+#[derive(Clone, Debug, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct MigrationAlert {
     filesystem: String,
@@ -20,9 +22,33 @@ pub struct MigrationAlert {
     latest_at: DateTime<Utc>,
 }
 
+pub(super) struct CachedMigrationAlerts {
+    refreshed_at: Instant,
+    alerts: Vec<MigrationAlert>,
+}
+
+const MIGRATION_ALERT_TTL: Duration = Duration::from_secs(15);
+
 impl PolicyStore {
     #[tracing::instrument(skip(self))]
     pub async fn migration_alerts(&self) -> Result<Vec<MigrationAlert>, PolicyError> {
+        // All console sessions see the same history. Share one refresh across concurrent reads.
+        let mut cached = self.migration_alerts.lock().await;
+        if let Some(snapshot) = cached.as_ref()
+            && snapshot.refreshed_at.elapsed() < MIGRATION_ALERT_TTL
+        {
+            return Ok(snapshot.alerts.clone());
+        }
+
+        let alerts = self.query_migration_alerts().await?;
+        *cached = Some(CachedMigrationAlerts {
+            refreshed_at: Instant::now(),
+            alerts: alerts.clone(),
+        });
+        Ok(alerts)
+    }
+
+    async fn query_migration_alerts(&self) -> Result<Vec<MigrationAlert>, PolicyError> {
         // Reservations for a FID are serialized. Manual or unresolved moves break its automatic sequence.
         let result = sqlx::query_as(
             "WITH candidates AS (
@@ -30,11 +56,10 @@ impl PolicyStore {
                 WHERE action = 'lustre.pool_migrate' AND state = 'completed'
                   AND finished_at >= UTC_TIMESTAMP(6) - INTERVAL 24 HOUR
                 UNION ALL
-                SELECT id FROM policy_operations FORCE INDEX (idx_policy_migration_fs)
+                SELECT id FROM policy_operations
                 WHERE pending_migration_fs IS NOT NULL AND state = 'unknown'
             ), recent AS (
                 SELECT o.id, o.run_id, CAST(o.filesystem AS BINARY) AS filesystem, o.fid,
-                       COALESCE(o.finished_at, o.checked_at, r.started_at, r.created_at) AS recorded_at,
                        r.policy_id, r.trigger_source,
                        CAST(JSON_VALUE(o.migration_plan, '$.sourcePool') AS BINARY) AS source_pool,
                        CASE WHEN o.state = 'completed'
@@ -54,7 +79,7 @@ impl PolicyStore {
                        THEN TIMESTAMPADD(MICROSECOND, observed, '1970-01-01 00:00:00.000000') END AS observed_at
                 FROM recent
             ), adjacent AS (
-                SELECT observations.*, COALESCE(observed_at, recorded_at) AS event_at,
+                SELECT observations.*,
                        LAG(id) OVER file_history AS previous_id,
                        LAG(policy_id) OVER file_history AS previous_policy,
                        LAG(trigger_source) OVER file_history AS previous_trigger,
@@ -62,9 +87,9 @@ impl PolicyStore {
                        LAG(target_pool) OVER file_history AS previous_target,
                        LAG(observed_at) OVER file_history AS previous_observed_at
                 FROM observations
-                WINDOW file_history AS (PARTITION BY filesystem, fid ORDER BY COALESCE(observed_at, recorded_at), id)
+                WINDOW file_history AS (PARTITION BY filesystem, fid ORDER BY id)
             ), reversals AS (
-                SELECT id, run_id, filesystem, fid, observed_at, event_at, previous_id,
+                SELECT id, run_id, filesystem, fid, observed_at, previous_id,
                        LEAST(policy_id, previous_policy) AS first_policy,
                        GREATEST(policy_id, previous_policy) AS second_policy,
                        LEAST(source_pool, target_pool) AS first_pool,
@@ -78,7 +103,7 @@ impl PolicyStore {
                 SELECT reversals.*,
                        previous_id = LAG(id) OVER (
                            PARTITION BY filesystem, fid, first_policy, second_policy, first_pool, second_pool
-                           ORDER BY event_at, id
+                           ORDER BY id
                        ) AS repeated,
                        FIRST_VALUE(run_id) OVER (
                            PARTITION BY filesystem, first_policy, second_policy, first_pool, second_pool

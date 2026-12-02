@@ -36,8 +36,7 @@ export function PolicyMigrationAlerts({ id, alerts, risks, policies }: {
             {repeatedFiles ? `，其中 ${repeatedFiles} 个反复迁移` : ''}。</Typography.Text>
           <Typography.Text>最近一次 {executionTime(latestAt)}</Typography.Text>
           <Flex gap={12} wrap>
-            {related && <Link to={policyDetailsPath(other)}>查看关联策略 · {related.name}</Link>}
-            {!related && <Typography.Text>关联策略 #{other}</Typography.Text>}
+            <Link to={policyDetailsPath(other)}>查看关联策略 · {related?.name ?? `#${other}`}</Link>
             <Link to={runDetailsPath(latestRunId)}>查看迁移记录</Link>
           </Flex>
         </Flex>} />;

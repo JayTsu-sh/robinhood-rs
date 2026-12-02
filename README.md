@@ -337,7 +337,7 @@ and reports missing parents and stale catalog paths as distinct typed errors.
 | GET    | `/api/removed?filesystem=ID` | Filesystem-scoped removed objects |
 | DELETE | `/api/removed/{object}?filesystem=ID` | Forget one typed backend object |
 | GET / POST | `/api/policies`  | CRUD |
-| GET    | `/api/policies/migration-alerts` | Confirmed automatic pool reversals in the last 24 hours, grouped by policy pair |
+| GET    | `/api/policies/migration-alerts` | Confirmed automatic pool reversals grouped by policy pair. The snapshot covers the preceding 24 hours and the server may reuse it for up to 15 seconds. |
 | GET / PUT | `/api/policies/{id}` | Read or update a policy |
 | DELETE | `/api/policies/{id}` | Retire the policy and preserve its history. Supports `If-Match`. Returns `409` for active runs or pending operations. |
 | POST   | `/api/policies/{id}/run` | Manual one-shot run |
@@ -361,6 +361,15 @@ alerts. The query requires the index to keep polling off the full history table.
 ```sql
 CREATE INDEX IF NOT EXISTS idx_policy_operations_migration_history
     ON policy_operations (action, state, finished_at);
+```
+
+Use this statement before cutover if the same index name already exists
+with different columns or column order.
+
+```sql
+ALTER TABLE policy_operations
+    DROP INDEX idx_policy_operations_migration_history,
+    ADD INDEX idx_policy_operations_migration_history (action, state, finished_at);
 ```
 
 Submit policies through REST as `hsm.storage.io/v1alpha3` documents with
