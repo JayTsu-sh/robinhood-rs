@@ -117,7 +117,7 @@ export default function Policies() {
     const { resources } = await listResourceManagement(signal);
     return { registrations: resources, names: policyFilesystemNames(resources) };
   }, []);
-  const { state: membership, refresh: refreshMembership } = useInventory(loadMembership, loadMembership, {
+  const { state: membership, refresh: refreshMembership, refreshAsync: reloadMembership } = useInventory(loadMembership, loadMembership, {
     keepPrevious: true, queueRefresh: true,
   });
   useResourceEvents(undefined, refreshMembership);
@@ -368,6 +368,7 @@ export default function Policies() {
           membershipError={membership.status === 'error' ? membership.message :
             membership.status === 'ready' ? membership.refreshError : undefined}
           refreshMembership={refreshMembership}
+          reloadMembership={reloadMembership}
           onClose={closeWizard}
         />
       )}

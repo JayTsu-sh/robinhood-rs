@@ -95,8 +95,8 @@ function ConditionFields({ path, title, empty, parent = [] }: {
   );
 }
 
-function BasicFields({ filesystems, filesystemNames }: {
-  filesystems: PolicyFilesystem[]; filesystemNames: Record<string, string>;
+function BasicFields({ filesystems, filesystemNames, targetLocked }: {
+  filesystems: PolicyFilesystem[]; filesystemNames: Record<string, string>; targetLocked: boolean;
 }) {
   const form = Form.useFormInstance();
   const filesystemId = Form.useWatch('filesystem', { form, preserve: true });
@@ -155,13 +155,13 @@ function BasicFields({ filesystems, filesystemNames }: {
       <Row gutter={16} style={{ marginTop: 12 }}>
         <Col xs={24} sm={12}>
           <Form.Item name="clusterId" label="Lustre 集群" required getValueProps={selectValue}>
-            <Select allowClear placeholder="选择集群" disabled={!clusters.size} virtual={false}
+            <Select allowClear placeholder="选择集群" disabled={targetLocked || !clusters.size} virtual={false}
               options={[...clusters.keys()].map((id) => ({ value: id, label: clusterNames[id], 'data-testid': `cluster-option-${id}` }))} />
           </Form.Item>
         </Col>
         <Col xs={24} sm={12}>
           <Form.Item name="filesystem" label="Lustre 文件系统" required getValueProps={selectValue}>
-            <Select allowClear placeholder="选择文件系统" disabled={!clusterId}
+            <Select allowClear placeholder="选择文件系统" disabled={targetLocked || !clusterId}
               labelRender={({ value, label }) => memberNames[String(value)] ?? filesystemNames[String(value)] ?? label}
               options={members.map(({ id }) => ({
                 value: id, label: memberNames[id], 'data-testid': `filesystem-option-${id}`,
@@ -170,12 +170,12 @@ function BasicFields({ filesystems, filesystemNames }: {
         </Col>
         <Col xs={24} sm={12}>
           <Form.Item name="sourcePool" label="源池" required getValueProps={selectValue}>
-            <Select placeholder="选择源池" disabled={!pools.length} options={labels} optionRender={poolOption} virtual={false} />
+            <Select placeholder="选择源池" disabled={targetLocked || !pools.length} options={labels} optionRender={poolOption} virtual={false} />
           </Form.Item>
         </Col>
         <Col xs={24} sm={12}>
           <Form.Item name="targetPool" label="目标池" required getValueProps={selectValue}>
-            <Select placeholder="选择目标池" disabled={!source || !pools.length}
+            <Select placeholder="选择目标池" disabled={targetLocked || !source || !pools.length}
               options={labels.filter(({ value }) => value !== source)} optionRender={poolOption} virtual={false} />
           </Form.Item>
         </Col>
@@ -350,14 +350,14 @@ function ExecutionFields({ settings, setMode }: {
 }
 
 export default function PolicyWizardFields({
-  step, filesystems, filesystemNames, settings, allowScopeToggle, setMode,
+  step, filesystems, filesystemNames, targetLocked, settings, allowScopeToggle, setMode,
 }: {
-  step: WizardStep; filesystems: PolicyFilesystem[]; filesystemNames: Record<string, string>;
+  step: WizardStep; filesystems: PolicyFilesystem[]; filesystemNames: Record<string, string>; targetLocked: boolean;
   settings: PolicySettings; allowScopeToggle: boolean;
   setMode: (mode: PolicySettings['mode']) => void;
 }) {
   switch (step) {
-    case 'basics': return <BasicFields filesystems={filesystems} filesystemNames={filesystemNames} />;
+    case 'basics': return <BasicFields filesystems={filesystems} filesystemNames={filesystemNames} targetLocked={targetLocked} />;
     case 'filter': return <ScopeFields allowToggle={allowScopeToggle} />;
     case 'rules': return <RuleFields />;
     case 'trigger': return <TriggerFields />;

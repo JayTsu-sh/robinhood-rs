@@ -587,7 +587,86 @@ test('wizard disambiguates whitespace-equivalent filesystem names, hides pool ti
   await expect(detail.getByRole('button', { name: '立即运行' })).toHaveCount(0);
 });
 
+test('wizard refreshes mounted filesystems and pools while preserving unsaved fields', async ({ page }) => {
+  const notify = await controlResourceEvents(page);
+  await mockWizardResources(page);
+  await mockPolicyOverview(page);
+  const capacity: Capacity = { status: 'missing', attemptedAt: null, sample: null, reason: null };
+  let mounted = false;
+  let names = ['hot', 'cold'];
+  await page.route('**/api/filesystems', (route) => route.fulfill({ json: [{
+    id: 'lab-a', mountPath: '/mnt/lab-a', mountStatus: mounted ? 'mounted' : 'unmounted',
+    collectionStatus: mounted ? 'collected' : 'pending', tieringAvailable: mounted, capacity,
+    pools: names.map((name, index) => ({ name, eligible: true, ostIndices: [index], capacity })),
+  }] }));
+  await page.goto('/console/#/policies/new');
+  await page.getByLabel('策略名称').fill('live-pools');
+  await expect(page.getByRole('combobox', { name: 'Lustre 集群' })).toBeDisabled();
+  mounted = true;
+  await notify('snapshot', 'lab-a');
+  await select(page, 'Lustre 集群', '研发集群');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  await select(page, '源池', 'hot');
+  await select(page, '目标池', 'cold');
+  await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByLabel('起始目录').fill('/team');
+  names = ['hot', 'archive'];
+  await notify('snapshot', 'lab-a');
+  await expect(page.getByLabel('策略名称')).toHaveValue('live-pools');
+  await expect(page.getByText('选择目标池', { exact: true })).toBeVisible();
+  await select(page, '目标池', 'archive');
+  await page.getByRole('button', { name: '下一步' }).click();
+  await expect(page.getByLabel('起始目录')).toHaveValue('/team');
+});
+
+test('cluster conflict waits for fresh membership and preserves unrelated configuration', async ({ page }) => {
+  await mockWizardResources(page);
+  await mockPolicyOverview(page);
+  let release: (() => void) | undefined;
+  let delayed = false;
+  let reads = 0;
+  await page.route('**/api/filesystems/management', async (route) => {
+    reads += 1;
+    if (delayed) await new Promise<void>((resolve) => { release = resolve; });
+    await route.fulfill({ json: {
+      resources: ['lab-a', 'lab-b'].map((id) => ({
+        id, name: id, cluster: { id: delayed ? 'new' : 'lab', name: delayed ? '归档集群' : '研发集群' },
+      })), availableMounts: [],
+    } });
+  });
+  await page.route('**/api/policies', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    delayed = true;
+    return route.fulfill({ status: 400, json: { field: 'clusterId', error: '集群归属已变更' } });
+  });
+  await page.goto('/console/#/policies/new');
+  await page.getByLabel('策略名称').fill('conflict-recovery');
+  await page.getByLabel('描述').fill('keep-description');
+  await select(page, 'Lustre 集群', '研发集群');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  await select(page, '源池', 'hot');
+  await select(page, '目标池', 'cold');
+  await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByLabel('起始目录').fill('/saved-scope');
+  for (let step = 0; step < 4; step += 1) await page.getByRole('button', { name: '下一步' }).click();
+  const before = reads;
+  await page.getByRole('button', { name: '保存策略' }).click();
+  await expect.poll(() => reads).toBeGreaterThan(before);
+  await expect(page.getByRole('combobox', { name: 'Lustre 集群' })).toBeDisabled();
+  expect(release).toBeDefined();
+  release!();
+  await select(page, 'Lustre 集群', '归档集群');
+  await expect(page.getByLabel('策略名称')).toHaveValue('conflict-recovery');
+  await expect(page.getByLabel('描述')).toHaveValue('keep-description');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  await select(page, '源池', 'hot');
+  await select(page, '目标池', 'cold');
+  await page.getByRole('button', { name: '下一步' }).click();
+  await expect(page.getByLabel('起始目录')).toHaveValue('/saved-scope');
+});
+
 test('legacy time comparisons follow their original rules and conditions across edits and reordering', async ({ page }) => {
+  const notify = await controlResourceEvents(page);
   await mockWizardResources(page);
   await mockPolicyOverview(page);
   const legacyDefinition = {
@@ -639,6 +718,13 @@ test('legacy time comparisons follow their original rules and conditions across 
 
   await page.goto('/console/#/policies/77/edit');
   await page.getByLabel('描述').fill('调整规则顺序');
+  await page.route('**/api/filesystems/management', (route) => route.fulfill({ json: {
+    resources: [{ id: 'lab-a', name: 'lab-a', cluster: null }], availableMounts: [],
+  } }));
+  await notify('management', '*');
+  await expect(page.locator('.ant-select-selection-item').filter({ hasText: '未归属 / lab-a' })).toBeVisible();
+  await expect(page.locator('.ant-select-selection-item').filter({ hasText: /^hot$/ })).toBeVisible();
+  await expect(page.locator('.ant-select-selection-item').filter({ hasText: /^cold$/ })).toBeVisible();
   const next = () => page.getByRole('button', { name: '下一步' }).click();
   const comparisons = page.getByRole('combobox', { name: '比较', exact: true });
   await next();

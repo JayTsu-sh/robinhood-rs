@@ -15,6 +15,7 @@ import {
   type SavedRevision,
 } from '@/services/policies';
 import { withLiveMountStatus, type PolicyFilesystem, type ResourceRegistration } from '@/services/resourceManagement';
+import { useResourceEvents } from '@/services/useResourceEvents';
 import { listFilesystems } from '@/services/tiering';
 import { requestError, useInventory } from '@/services/useInventory';
 import './policy-wizard.css';
@@ -37,11 +38,12 @@ function listQueryFromHash() {
   return next.size ? `?${next}` : '';
 }
 
-function Editor({ initial, settings: initialSettings, base: initialBase, filesystems, filesystemNames, membershipError, reload, onClose }: {
+function Editor({ initial, settings: initialSettings, base: initialBase, filesystems, filesystemNames, membershipError, reload, reloadResources, onClose }: {
   initial: WizardValues; settings: PolicySettings; base?: SavedRevision; filesystems: PolicyFilesystem[];
   filesystemNames?: Record<string, string>;
   membershipError?: string;
   reload: (signal: AbortSignal) => Promise<void>;
+  reloadResources: () => Promise<unknown>;
   onClose: () => void;
 }) {
   const [form] = Form.useForm();
@@ -103,12 +105,36 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     setInvalid([{ name: ['clusterId'], message }]);
   }, [form]);
 
-  const currentCluster = filesystems.find((fs) => fs.id === values.filesystem)?.registration?.cluster?.id;
+  const selectedFilesystem = filesystems.find((fs) => fs.id === values.filesystem);
+  const poolNames = selectedFilesystem?.tieringAvailable
+    ? selectedFilesystem.pools?.filter((pool) => pool.eligible).map((pool) => pool.name) ?? [] : [];
+  const poolsKey = JSON.stringify(poolNames);
   useEffect(() => {
-    if (!membershipError && values.filesystem && values.clusterId !== currentCluster) {
+    if (membershipError || !values.filesystem) return;
+    const available: string[] = JSON.parse(poolsKey);
+    const source = available.includes(values.sourcePool) ? values.sourcePool : '';
+    const target = available.includes(values.targetPool) ? values.targetPool : '';
+    if (source === values.sourcePool && target === values.targetPool) return;
+    form.setFieldsValue({ sourcePool: source, targetPool: target });
+    setValues((previous) => ({ ...previous, sourcePool: source, targetPool: target }));
+    previewRequest.current?.abort();
+    setPreview(undefined);
+    setStep(0);
+    setConfirmed(0);
+  }, [form, poolsKey, values.filesystem, values.sourcePool, values.targetPool, membershipError]);
+
+  const currentCluster = selectedFilesystem?.registration?.cluster?.id;
+  useEffect(() => {
+    if (membershipError || !values.filesystem || values.clusterId === currentCluster) return;
+    if (base && values.filesystem === initialValues.filesystem) {
+      form.setFieldValue('clusterId', currentCluster);
+      setValues((previous) => ({ ...previous, clusterId: currentCluster }));
+      previewRequest.current?.abort();
+      setPreview(undefined);
+    } else {
       clearPolicyTarget('文件系统的集群归属已变更，请重新选择');
     }
-  }, [clearPolicyTarget, values.filesystem, values.clusterId, currentCluster, membershipError]);
+  }, [clearPolicyTarget, values.filesystem, values.clusterId, currentCluster, membershipError, base, initialValues.filesystem, form]);
 
   function invalidatePreview() {
     previewRequest.current?.abort();
@@ -190,6 +216,19 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     replace(initial, initialSettings, initialBase, false);
   }
 
+  async function retryResources() {
+    setReloading(true);
+    setReloadError(undefined);
+    try {
+      await reloadResources();
+      setFailure(undefined);
+    } catch (error) {
+      setReloadError(requestError(error));
+    } finally {
+      setReloading(false);
+    }
+  }
+
   async function reloadCurrent() {
     if (reloadRequest.current || !window.confirm('重新读取当前修订并替换表单？')) return;
     const request = new AbortController();
@@ -254,6 +293,15 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
           response?.status === 409 && !conflict ? 'name' : undefined;
         if (field === 'clusterId') {
           clearPolicyTarget(message);
+          setReloading(true);
+          try {
+            await reloadResources();
+            setFailure({ message });
+          } catch (refreshError) {
+            setReloadError(requestError(refreshError));
+          } finally {
+            setReloading(false);
+          }
         } else if (field) {
           setStep(0);
           setConfirmed(0);
@@ -287,7 +335,9 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
           <Alert showIcon type="error"
             message={failure.conflict ? `修订冲突 · 当前修订 ${failure.conflict}` : '保存失败'}
             description={failure.message}
-            action={(failure.conflict || failure.refreshMembership) && <Button loading={reloading} onClick={reloadCurrent}>重新加载</Button>} />
+            action={failure.conflict
+              ? <Button loading={reloading} onClick={reloadCurrent}>重新加载</Button>
+              : failure.refreshMembership && <Button loading={reloading} onClick={retryResources}>重试</Button>} />
         )}
         {reloadError && <Alert showIcon type="error" message="重新加载失败" description={reloadError} />}
         <Row gutter={[16, 16]}>
@@ -297,7 +347,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
               <Form form={form} name="tiering-policy-wizard" layout="vertical" initialValues={initialValues}
                 onValuesChange={changed} disabled={busy}>
                 <PolicyWizardFields step={steps[step].id} filesystems={filesystems} filesystemNames={filesystemNames ?? {}}
-                  settings={settings}
+                  targetLocked={busy || Boolean(membershipError)} settings={settings}
                   setMode={(mode) => { setSettings({ ...settings, mode }); changed({}); }}
                   allowScopeToggle={!initial.scoped && !settings.enabled} />
               </Form>
@@ -355,21 +405,24 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
  * 关闭（取消/关闭按钮/点抽屉外）统一走 onClose → `/policies` + 保留列表查询参数；
  * 保存成功后 history.replace 到 `/policies/:id`，由详情抽屉接管。
  */
-function PolicyWizardDrawer({ id, onClose, registrations, filesystemNames, membershipError, refreshMembership }: {
+function PolicyWizardDrawer({ id, onClose, registrations, filesystemNames, membershipError, refreshMembership, reloadMembership }: {
   id?: string; onClose: () => void; registrations?: ResourceRegistration[]; filesystemNames?: Record<string, string>;
-  membershipError?: string; refreshMembership: () => void;
+  membershipError?: string; refreshMembership: () => void; reloadMembership: () => Promise<unknown>;
 }) {
   const load = useCallback(async (signal: AbortSignal) => {
-    const [filesystems, row] = await Promise.all([
-      listFilesystems(signal), id ? getPolicy(id, signal) : Promise.resolve(undefined),
-    ]);
-    return { filesystems, row, editable: row ? readEditablePolicy(row.definition) : null };
+    const row = id ? await getPolicy(id, signal) : undefined;
+    return { row, editable: row ? readEditablePolicy(row.definition) : null };
   }, [id]);
   const { state, refresh } = useInventory(load);
+  const { state: inventory, refresh: refreshInventory, refreshAsync: reloadInventory } = useInventory(
+    listFilesystems, listFilesystems, { keepPrevious: true, queueRefresh: true },
+  );
+  useResourceEvents(refreshInventory, refreshMembership);
+  const reloadResources = useCallback(() => Promise.all([reloadMembership(), reloadInventory()]),
+    [reloadMembership, reloadInventory]);
   const [reloaded, setReloaded] = useState<Awaited<ReturnType<typeof load>>>();
   async function reload(signal: AbortSignal) {
-    refreshMembership();
-    const next = await load(signal);
+    const [next] = await Promise.all([load(signal), reloadResources()]);
     if (!signal.aborted) {
       setReloaded(next);
     }
@@ -388,7 +441,7 @@ function PolicyWizardDrawer({ id, onClose, registrations, filesystemNames, membe
       subTitle={row ? `策略 #${row.idExact} · 修订 ${row.revisionExact}` : undefined}
       onClose={onClose}
     >
-      {(state.status === 'loading' || (!registrations && !membershipError)) && (
+      {(state.status === 'loading' || inventory.status === 'loading' || (!registrations && !membershipError)) && (
         <div className="console-loading" role="status"><Spin /> <span>正在读取</span></div>
       )}
       {state.status === 'error' && (
@@ -399,7 +452,11 @@ function PolicyWizardDrawer({ id, onClose, registrations, filesystemNames, membe
       )}
       {membershipError && <Alert type="warning" showIcon message="集群信息暂不可用" description={membershipError}
         action={<Button onClick={refreshMembership}>重试</Button>} />}
-      {data && (
+      {inventory.status === 'error' && <Alert type="error" showIcon message="文件系统信息读取失败"
+        description={inventory.message} action={<Button onClick={refreshInventory}>重试</Button>} />}
+      {inventory.status === 'ready' && inventory.refreshError && <Alert type="warning" showIcon message="文件系统信息可能已过期"
+        description={inventory.refreshError} action={<Button onClick={refreshInventory}>重试</Button>} />}
+      {data && inventory.status === 'ready' && (
         row && !editable ? (
           <div className="rbh-wizard-state">
             <Alert type="info" showIcon message="此修订仅支持只读查看"
@@ -412,11 +469,11 @@ function PolicyWizardDrawer({ id, onClose, registrations, filesystemNames, membe
             initial={{ ...initial, clusterId: byId.get(initial.filesystem)?.cluster?.id }}
             settings={editable?.settings ?? { enabled: true, mode: 'preview' }}
             base={row && { id: row.idExact, revision: row.revisionExact }}
-            filesystems={data.filesystems.map((fs) => {
+            filesystems={inventory.data.map((fs) => {
               const registration = byId.get(fs.id);
               return { ...withLiveMountStatus(fs, registration), registration };
             })}
-            filesystemNames={filesystemNames} membershipError={membershipError} reload={reload} onClose={onClose} />
+            filesystemNames={filesystemNames} membershipError={membershipError || inventory.refreshError} reload={reload} reloadResources={reloadResources} onClose={onClose} />
         )
       )}
     </RightDrawerPanel>
