@@ -183,9 +183,7 @@ async fn preview_distinguishes_unavailable_heat_from_an_uncertain_access_time() 
     assert_eq!(file("/residence")["outcome"], "residence_pending");
     assert_eq!(file("/filtered")["outcome"], "filtered");
 
-    let unscoped = preview(&entries, &policy, Some(&profile), (), Vec::new(), None)
-        .await
-        .unwrap();
+    let unscoped = preview(&entries, &policy, Some(&profile), (), None).await.unwrap();
     assert_eq!((unscoped.candidate_count, unscoped.estimated_bytes), (1, 100));
     assert_eq!(unscoped.read_heat.unwrap().deferred_by_reason, expected_heat_deferrals);
 

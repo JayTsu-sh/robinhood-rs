@@ -83,7 +83,7 @@ test('a new migration rule requires an explicit match for remaining candidates',
   await mockWizardResources(page);
   await mockPolicyOverview(page);
   await page.route('**/api/policies/preview', (route) => route.fulfill({
-    json: { revision: null, candidateCount: 0, estimatedBytes: 0, resourceBindings: [] },
+    json: { revision: null, candidateCount: 0, estimatedBytes: 0 },
   }));
   await page.goto('/console/#/policies/new');
   await page.getByLabel('策略名称').fill('explicit-migration-rule');
@@ -161,7 +161,7 @@ test('a heat rule uses a numeric score and previews minimum residence and deferr
   await mockWizardResources(page, ['lab-a']);
   await mockPolicyOverview(page);
   await page.route('**/api/policies/preview', (route) => route.fulfill({ json: {
-    revision: null, candidateCount: 0, estimatedBytes: 0, resourceBindings: [],
+    revision: null, candidateCount: 0, estimatedBytes: 0,
     readHeat: {
       clients: ['reader-a'], decay: { periodSeconds: 60, percentage: 80 }, maxAgeSeconds: 120,
       deferredByReason: { heat_sample_missing: 2, heat_sample_stale: 1 },
@@ -206,7 +206,7 @@ test('a heat rule uses a numeric score and previews minimum residence and deferr
 
   spec.rules.entries[0].match = { field: 'lustre.heat.readbyte', op: 'gte', value: 4096 };
   await page.route(/\/api\/policies\/86(?:\?|$)/, (route) => route.fulfill({
-    json: { id: 86, idExact: '86', revision: 1, revisionExact: '1', definition, resourceBindings: [] },
+    json: { id: 86, idExact: '86', revision: 1, revisionExact: '1', definition },
   }));
   // Open the existing API policy in a fresh document instead of leaving the unsaved draft through its hash router.
   await page.goto('/console/?open=api-policy#/policies/86/edit');
@@ -228,7 +228,7 @@ test('switching to a filesystem without read heat blocks activation and preserve
   await mockWizardResources(page, ['lab-a']);
   await mockPolicyOverview(page);
   await page.route('**/api/policies/preview', (route) => route.fulfill({
-    json: { revision: null, candidateCount: 0, estimatedBytes: 0, resourceBindings: [] },
+    json: { revision: null, candidateCount: 0, estimatedBytes: 0 },
   }));
   await page.goto('/console/#/policies/new');
   await page.getByLabel('策略名称').fill('heat-capability-changed');
@@ -299,8 +299,6 @@ test('the wizard validates filesystem changes and discards unsaved forms without
   await expect(page.getByRole('button', { name: /保存草稿|恢复草稿/ })).toHaveCount(0);
   const nav = page.getByRole('navigation', { name: '控制台导航' });
   const lustreLink = () => nav.getByRole('link', { name: 'Lustre 集群' });
-  // 分组在 SubMenu 里，先展开才能点到「Lustre 集群」。
-  await nav.locator('.ant-menu-submenu-title').filter({ hasText: '存储资源' }).click();
   page.once('dialog', (dialog) => dialog.dismiss());
   await lustreLink().click();
   await expect(drawerTitle(page, '新建策略')).toBeVisible();
@@ -389,11 +387,11 @@ test('the policy form drawer keeps a sticky footer and preserves list filters wh
   const drawer = drawerTitle(page, '新建策略');
   await expect(drawer).toBeVisible();
   await expect(drawer.getByLabel('策略名称')).toBeVisible();
-  // 表单抽屉宽度收在 680-760：比详情抽屉（1000）窄，比常规表单宽。
+  // 表单抽屉宽度收在 920-960：步骤条竖排后加宽以容纳整行，仍略窄于详情抽屉（1000）。
   const drawerBox = await drawer.boundingBox();
   expect(drawerBox).not.toBeNull();
-  expect(drawerBox!.width).toBeGreaterThanOrEqual(680);
-  expect(drawerBox!.width).toBeLessThanOrEqual(760);
+  expect(drawerBox!.width).toBeGreaterThanOrEqual(920);
+  expect(drawerBox!.width).toBeLessThanOrEqual(961);
 
   // 长表单在抽屉内部滚动；footer 固定在抽屉下沿，不遮挡滚到底后的最后一行字段。
   const scroll = drawer.locator('.rbh-wizard-scroll');
@@ -432,10 +430,6 @@ test('the wizard retries a failed preview and displays exact bytes and directory
       candidateCount: 2,
       estimatedBytes: 9007199254740992,
       estimatedBytesExact: '9007199254740993',
-      resourceBindings: [
-        { kind: 'ActionContract', name: 'lustre.pool_migrate', revision: 1 },
-        { kind: 'Selector', name: 'cold-files', revision: 2 },
-      ],
       directoryScope: {
         excludedByReason: { link_outside_scope: 4, link_in_excluded_subtree: 5 },
         deferredByReason: { incomplete_link_evidence: 6 },
@@ -472,28 +466,21 @@ test('the wizard retries a failed preview and displays exact bytes and directory
   await expect(result).toContainText('链接位于范围外');
   await expect(result).toContainText('链接位于排除子树');
   await expect(result).toContainText('无法确认文件的所有路径');
-  await expect(result).toContainText('资源修订');
-  await expect(result).toContainText('ActionContract');
-  await expect(result).toContainText('lustre.pool_migrate · 修订 1');
-  await expect(result).toContainText('Selector');
-  await expect(result).toContainText('cold-files · 修订 2');
+  await expect(result).not.toContainText('资源修订');
+  await expect(result).not.toContainText('ActionContract');
 });
 
-test('step 5, preview, and policy details omit governance bindings while keeping remaining resource revisions', async ({ page }) => {
+test('step 5, preview, and policy details omit governance and resource revision blocks', async ({ page }) => {
   await mockWizardResources(page);
-  const governanceRequests: string[] = [];
+  const removedResourceRequests: string[] = [];
   page.on('request', (request) => {
     const pathname = new URL(request.url()).pathname;
-    if (/^\/api\/(?:execution-profiles|authorization-policies|approval-policies|system-safety-policies)(?:\/|$)/.test(pathname)) {
-      governanceRequests.push(pathname);
+    if (/^\/api\/(?:execution-profiles|authorization-policies|approval-policies|system-safety-policies|action-contracts)(?:\/|$)/.test(pathname)) {
+      removedResourceRequests.push(pathname);
     }
   });
   let previewPayload: Record<string, unknown> | undefined;
   let savedPayload: Record<string, unknown> | undefined;
-  const bindings = [
-    { kind: 'ActionContract', name: 'lustre.pool_migrate', revision: 1 },
-    { kind: 'Selector', name: 'cold-files', revision: 2 },
-  ];
   await page.route('**/api/policies/preview', (route) => {
     previewPayload = route.request().postDataJSON() as Record<string, unknown>;
     return route.fulfill({
@@ -502,7 +489,6 @@ test('step 5, preview, and policy details omit governance bindings while keeping
         candidateCount: 0,
         estimatedBytes: 0,
         estimatedBytesExact: '0',
-        resourceBindings: bindings,
       },
     });
   });
@@ -518,7 +504,6 @@ test('step 5, preview, and policy details omit governance bindings while keeping
       idExact: '42',
       revisionExact: '1',
       definition: savedPayload,
-      resourceBindings: bindings,
     },
   }));
   await page.route('**/api/policies/42/revisions/1/definition', (route) => route.fulfill({
@@ -558,7 +543,7 @@ test('step 5, preview, and policy details omit governance bindings while keeping
   // Live (enforced) mode
   await select(page, '执行模式', '实际迁移');
   await assertStep5OnlyExecutionMode();
-  expect(governanceRequests).toEqual([]);
+  expect(removedResourceRequests).toEqual([]);
 
   await page.getByRole('button', { name: '下一步' }).click();
   for (const removed of ['执行配置', '授权策略', '审批策略', '逐次运行审批']) {
@@ -567,9 +552,8 @@ test('step 5, preview, and policy details omit governance bindings while keeping
   await page.getByRole('button', { name: '预览匹配结果' }).click();
   const previewResult = page.getByRole('region', { name: '预览结果' });
   await expect(previewResult).toBeVisible();
-  await expect(previewResult).toContainText('资源修订');
-  await expect(previewResult).toContainText('ActionContract');
-  await expect(previewResult).toContainText('Selector');
+  await expect(previewResult).not.toContainText('资源修订');
+  await expect(previewResult).not.toContainText('ActionContract');
 
   for (const payload of [previewPayload]) {
     const spec = payload?.spec as { execution?: Record<string, unknown>; governance?: unknown } | undefined;
@@ -621,9 +605,8 @@ test('step 5, preview, and policy details omit governance bindings while keeping
     expect(Math.abs(current.x - previous.x)).toBeLessThanOrEqual(2);
     expect(Math.abs(current.width - previous.width)).toBeLessThanOrEqual(2);
   }
-  await expect(page.getByText('资源修订')).toBeVisible();
-  await expect(page.getByText('lustre.pool_migrate · 修订 1')).toBeVisible();
-  await expect(page.getByText('cold-files · 修订 2')).toBeVisible();
+  await expect(page.getByText('资源修订')).toHaveCount(0);
+  await expect(page.getByText('ActionContract')).toHaveCount(0);
 
   // LISA 详情抽屉：编辑入口在「策略概览」页签，先切回概览再点。
   await page.getByRole('tab', { name: '策略概览' }).click();
@@ -632,7 +615,110 @@ test('step 5, preview, and policy details omit governance bindings while keeping
     await page.getByRole('button', { name: '下一步' }).click();
   }
   await assertStep5OnlyExecutionMode();
-  expect(governanceRequests).toEqual([]);
+  expect(removedResourceRequests).toEqual([]);
+});
+
+test('create navigation preserves contiguous confirmations after early preview validation and reset', async ({ page }) => {
+  await mockWizardResources(page);
+  await page.goto('/console/#/policies/new');
+  await page.getByLabel('策略名称').fill('linear-confirmations');
+  await select(page, 'Lustre 集群', '研发集群');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  await select(page, '源池', 'hot');
+  await select(page, '目标池', 'cold');
+  const titles = page.locator('.rbh-wizard-steps .ant-steps-item-title');
+  await titles.nth(3).click({ force: true });
+  await expect(page.getByLabel('策略名称')).toBeVisible();
+  await page.getByRole('button', { name: '预览', exact: true }).click();
+  await expect(page.getByRole('button', { name: '保存策略' })).toBeDisabled();
+  await page.getByRole('button', { name: '返回步骤' }).click();
+  await expect(page.getByLabel('策略名称')).toHaveValue('linear-confirmations');
+  for (let i = 0; i < 3; i++) {
+    if (i === 2) await select(page, '匹配方式 1', '匹配前面规则尚未命中的候选文件');
+    await page.getByRole('button', { name: '下一步' }).click();
+  }
+  await page.getByLabel('周期', { exact: true }).fill('');
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: '上一步' }).click();
+  await page.getByLabel('描述').fill('unconfirmed edit');
+  await page.getByRole('button', { name: '预览', exact: true }).click();
+  await page.getByRole('button', { name: '预览匹配结果' }).click();
+  await expect(page.getByLabel('周期', { exact: true })).toBeVisible();
+  await page.getByLabel('周期', { exact: true }).fill('1');
+  await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByRole('button', { name: '下一步' }).click();
+  await expect(page.getByRole('button', { name: '保存策略' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '返回步骤' })).toHaveCount(0);
+  await page.getByRole('button', { name: '上一步' }).click();
+  await expect(page.getByLabel('执行模式')).toBeVisible();
+  await page.getByRole('button', { name: '预览', exact: true }).click();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: '重置表单' }).click();
+  await expect(page.getByLabel('策略名称')).toHaveValue('');
+  await page.getByLabel('策略名称').fill('reset-confirmations');
+  await select(page, 'Lustre 集群', '研发集群');
+  await select(page, 'Lustre 文件系统', 'lab-a');
+  await select(page, '源池', 'hot');
+  await select(page, '目标池', 'cold');
+  for (let i = 0; i < 5; i++) {
+    if (i === 2) await select(page, '匹配方式 1', '匹配前面规则尚未命中的候选文件');
+    await page.getByRole('button', { name: '下一步' }).click();
+  }
+  await expect(page.getByRole('button', { name: '保存策略' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '返回步骤' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '上一步' })).toBeVisible();
+});
+
+test('edit navigation preserves unsaved values and preview origin with visible narrow labels', async ({ page }) => {
+  await mockWizardResources(page);
+  const definition = {
+    apiVersion: 'hsm.storage.io/v1alpha3',
+    kind: 'Policy',
+    metadata: { name: 'api-tiering' },
+    spec: {
+      enabled: true,
+      target: {
+        filesystem: 'lab-a',
+        objectType: 'file',
+        directoryScope: { root: '/projects/archive' },
+        where: { all: [{ field: 'object.size', op: 'lte', value: '16MiB' }] },
+      },
+      trigger: { type: 'manual' },
+      objective: { type: 'exhaust' },
+      rules: {
+        defaults: { action: { type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold', maxFileBytes: '16MiB' } } },
+        exclude: [],
+        entries: [{ name: '降温', priority: 1, match: true, decision: 'execute' }],
+      },
+      execution: {
+        activation: { mode: 'enforced' },
+        budget: { run: { maxOperations: 2, maxSubmitAttempts: 2, maxObjectLogicalBytes: '32MiB', maxDuration: '3m' } },
+      },
+    },
+  };
+  const row = { id: 98, idExact: '98', revision: 1, revisionExact: '1', definition, resourceBindings: [] };
+  await mockPolicyOverview(page, [row]);
+  await page.route(/\/api\/policies\/98(?:\?|$)/, (route) => route.fulfill({ json: row }));
+  await page.route('**/api/runs/summary?policyId=98', (route) => route.fulfill({ json: runSummary }));
+
+
+  await page.goto('/console/#/policies/98/edit');
+  await page.getByLabel('描述').fill('unsaved navigation');
+  const titles = page.locator('.rbh-wizard-steps .ant-steps-item-title');
+  await titles.nth(4).click();
+  await expect(page.getByLabel('执行模式')).toBeVisible();
+  await page.getByRole('button', { name: '预览', exact: true }).click();
+  await expect(page.getByRole('button', { name: '保存策略' })).toBeEnabled();
+  await page.getByRole('button', { name: '返回步骤' }).click();
+  await expect(page.getByLabel('执行模式')).toBeVisible();
+  await titles.nth(0).click();
+  await expect(page.getByLabel('描述')).toHaveValue('unsaved navigation');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(titles).toHaveText(['基本信息', '文件筛选', '冷热分类', '触发策略', '执行参数', '确认与预览']);
+  for (const title of await titles.all()) {
+    await title.scrollIntoViewIfNeeded();
+    await expect(title).toBeVisible();
+    expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= window.innerWidth)).toBe(true);
+  }
 });
 
 test('a policy with no excludedSubtrees field opens in the wizard with its directory scope', async ({ page }) => {
@@ -662,7 +748,7 @@ test('a policy with no excludedSubtrees field opens in the wizard with its direc
       },
     },
   };
-  const row = { id: 98, idExact: '98', revision: 1, revisionExact: '1', definition, resourceBindings: [] };
+  const row = { id: 98, idExact: '98', revision: 1, revisionExact: '1', definition };
   await mockPolicyOverview(page, [row]);
   await page.route(/\/api\/policies\/98(?:\?|$)/, (route) => route.fulfill({ json: row }));
   await page.route('**/api/runs/summary?policyId=98', (route) => route.fulfill({ json: runSummary }));
@@ -712,7 +798,6 @@ test('non-editable policy overview preserves directory scope and trigger fallbac
       idExact: '99',
       revisionExact: '1',
       definition: nonEditableDefinition,
-      resourceBindings: [],
     },
   }));
   await page.route('**/api/policies/99/revisions/1/definition', (route) => route.fulfill({
@@ -785,7 +870,7 @@ test('wizard disambiguates whitespace-equivalent filesystem names, hides pool ti
     await route.fulfill({ json: [] });
   });
   await page.route(/\/api\/policies\/88(?:\?|$)/, (route) => route.fulfill({
-    json: { id: 88, revision: 1, idExact: '88', revisionExact: '1', definition: submitted, resourceBindings: [] },
+    json: { id: 88, revision: 1, idExact: '88', revisionExact: '1', definition: submitted },
   }));
 
   await page.goto('/console/#/policies/new');
@@ -1047,7 +1132,7 @@ test('standalone conditions, flat exclusions, and numeric sizes retain their pol
       },
     },
   };
-  const row = { id: 78, idExact: '78', revision: 1, revisionExact: '1', definition, resourceBindings: [] };
+  const row = { id: 78, idExact: '78', revision: 1, revisionExact: '1', definition };
   await page.route(/\/api\/policies\/78(?:\?|$)/, (route) => route.fulfill({ json: row }));
   await page.route('**/api/runs/summary?*', (route) => route.fulfill({ json: runSummary }));
 
@@ -1121,12 +1206,12 @@ test('legacy time comparisons follow their original rules and conditions across 
     if (route.request().method() === 'PUT') {
       savedDefinition = route.request().postDataJSON() as Record<string, unknown>;
       await route.fulfill({
-        json: { id: 77, revision: 2, idExact: '77', revisionExact: '2', definition: savedDefinition, resourceBindings: [] },
+        json: { id: 77, revision: 2, idExact: '77', revisionExact: '2', definition: savedDefinition },
       });
       return;
     }
     await route.fulfill({
-      json: { id: 77, revision: 1, idExact: '77', revisionExact: '1', definition: savedDefinition ?? legacyDefinition, resourceBindings: [] },
+      json: { id: 77, revision: 1, idExact: '77', revisionExact: '1', definition: savedDefinition ?? legacyDefinition },
     });
   });
 

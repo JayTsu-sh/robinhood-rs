@@ -1,7 +1,6 @@
 import { request } from '@umijs/max';
 import type { PolicyDefinition } from '@/domain/tieringPolicy';
 import type { LatestRun } from './executions';
-import type { PolicyPreview } from './policyPreview';
 
 export interface PolicyRevision {
   id: number;
@@ -9,7 +8,6 @@ export interface PolicyRevision {
   idExact: string;
   revisionExact: string;
   definition: PolicyDefinition;
-  resourceBindings: PolicyPreview['resourceBindings'] | null;
   latestRun?: LatestRun;
   nextRun?: string | null;
 }

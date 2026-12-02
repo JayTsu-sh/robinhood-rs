@@ -24,7 +24,7 @@ pub mod agent;
 mod preview_tests;
 use agent::{AgentConfig, HeatFailure, MAX_BATCH_SIZE, SampleRequest, SampleResult, sample_mount};
 
-use super::{CompiledPolicy, PreviewResult, invalid, resources::ResourceBinding, valid_name};
+use super::{CompiledPolicy, PreviewResult, invalid, valid_name};
 use crate::PolicyError;
 
 const MISSING: &str = "heat_sample_missing";
@@ -560,7 +560,7 @@ pub(crate) fn push_unavailable_sample_reason(
 
 pub(super) async fn preview<Revision>(
     entries: &EntryStore, policy: &CompiledPolicy, profile: Option<&HeatProfile>, revision: Revision,
-    resource_bindings: Vec<ResourceBinding>, fid: Option<LuFid>,
+    fid: Option<LuFid>,
 ) -> Result<PreviewResult<Revision>, PolicyError> {
     // Establish the read view before taking the freshness reference, so the
     // preview cannot see samples committed after the reference time.
@@ -608,7 +608,6 @@ pub(super) async fn preview<Revision>(
         candidate_count: rows.iter().map(|row| row.candidate_count).sum(),
         estimated_bytes: rows.iter().map(|row| row.bytes).sum(),
         estimated_bytes_exact: None,
-        resource_bindings,
         read_heat: Some(heat),
         directory_scope: None,
         sample_files: Vec::new(),

@@ -17,7 +17,6 @@ export interface PolicyPreview {
   candidateCount: number;
   estimatedBytes: number;
   estimatedBytesExact?: string;
-  resourceBindings: { kind: string; name: string; revision: number }[];
   directoryScope?: DirectoryScopeSummary;
   readHeat?: ReadHeatPreview;
   sampleFiles?: { fid: string; paths: string[]; rule: string | null; outcome: string; heatReason?: string }[];

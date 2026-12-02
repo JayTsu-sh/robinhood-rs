@@ -16,7 +16,6 @@ mod scoped_preview;
 mod tiering;
 pub(crate) use directory_scope::{AdmittedLinks, DirectoryScope};
 pub use directory_scope::{DeferralReason, ExclusionReason, ScopeSummary};
-use resources::ResourceBinding;
 pub use scoped_preview::PreviewFile;
 pub use tiering::PoolMigration;
 pub(crate) use tiering::pool_capacity;
@@ -69,7 +68,6 @@ pub struct PreviewResult<Revision = u64> {
     pub estimated_bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub estimated_bytes_exact: Option<String>,
-    pub resource_bindings: Vec<ResourceBinding>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub read_heat: Option<heat::PreviewHeat>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -425,16 +423,13 @@ impl CompiledPolicy {
     }
 
     #[tracing::instrument(skip_all, fields(filesystem = %self.filesystem, revision))]
-    pub async fn preview(
-        &self, entries: &EntryStore, revision: u64, resource_bindings: Vec<ResourceBinding>,
-    ) -> Result<PreviewResult, PolicyError> {
-        self.preview_with_heat(entries, revision, resource_bindings, None, None, false)
-            .await
+    pub async fn preview(&self, entries: &EntryStore, revision: u64) -> Result<PreviewResult, PolicyError> {
+        self.preview_with_heat(entries, revision, None, None, false).await
     }
 
     pub(crate) async fn preview_with_heat<Revision>(
-        &self, entries: &EntryStore, revision: Revision, resource_bindings: Vec<ResourceBinding>,
-        profile: Option<&heat::HeatProfile>, heat_fid: Option<lustre_api::LuFid>, sample_files: bool,
+        &self, entries: &EntryStore, revision: Revision, profile: Option<&heat::HeatProfile>,
+        heat_fid: Option<lustre_api::LuFid>, sample_files: bool,
     ) -> Result<PreviewResult<Revision>, PolicyError> {
         let config = validate_filesystem(entries, &self.filesystem).await?;
         self.validate_capabilities(&config)?;
@@ -446,14 +441,13 @@ impl CompiledPolicy {
                 candidate_count: observation.candidate_count,
                 estimated_bytes: observation.estimated_bytes,
                 estimated_bytes_exact: Some(observation.estimated_bytes.to_string()),
-                resource_bindings,
                 read_heat: observation.read_heat,
                 directory_scope: Some(observation.scope),
                 sample_files: observation.sample,
             });
         }
         if self.uses_read_heat {
-            return heat::preview(entries, self, profile, revision, resource_bindings, heat_fid).await;
+            return heat::preview(entries, self, profile, revision, heat_fid).await;
         }
         let (scope, params) = self.scope(None);
         let where_clause = format!("{scope} AND ({}) > 0", self.decision);
@@ -467,7 +461,6 @@ impl CompiledPolicy {
             candidate_count,
             estimated_bytes,
             estimated_bytes_exact: None,
-            resource_bindings,
             read_heat: None,
             directory_scope: None,
             sample_files: Vec::new(),
@@ -899,14 +892,6 @@ impl ActionKind {
             Self::Release => "lustre.hsm.release",
             Self::Restore => "lustre.hsm.restore",
             Self::PoolMigrate => "lustre.pool_migrate",
-        }
-    }
-
-    pub const fn effect(self) -> &'static str {
-        match self {
-            Self::Archive => "data_copy",
-            Self::Release => "data_release",
-            Self::Restore | Self::PoolMigrate => "data_copy",
         }
     }
 

@@ -151,7 +151,14 @@ export default function ResourceManagement({
             filterOption={(value, option) => option?.value.includes(value.trim()) ?? false}
             placeholder="选择已有集群或输入新名称" />
         </Form.Item>
-        <Form.Item name="filesystem" label="Lustre 文件系统名称" rules={[{ required: true, pattern: /^[A-Za-z0-9_-]{1,8}$/ }]}><Input /></Form.Item>
+        <Form.Item
+          name="filesystem"
+          label="Lustre 文件系统名称"
+          rules={[
+            { required: true, message: '请输入 Lustre 文件系统名称' },
+            { pattern: /^[A-Za-z0-9_-]{1,8}$/, message: '仅支持 1–8 位英文字母、数字、下划线或连字符' },
+          ]}
+        ><Input /></Form.Item>
         <Form.Item name="nids" label="MGS NID" rules={[{ required: true }]}><Input placeholder="10.0.0.10@tcp" /></Form.Item>
         <Form.Item name="options" label="挂载参数"><Input placeholder="例如 flock,noatime" /></Form.Item>
       </>}

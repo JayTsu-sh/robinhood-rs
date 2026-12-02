@@ -224,9 +224,7 @@ async fn scoped_draft_preview_evaluates_all_links_without_creating_a_policy_or_r
         .await;
     entry.assert_status_ok();
     assert_eq!(entry.json::<serde_json::Value>()["nlink"], 1);
-    assert!(preview["resourceBindings"].as_array().unwrap().iter().any(|binding| {
-        binding["name"] == "lustre.pool_migrate" && binding["revision"].as_u64().is_some_and(|revision| revision > 0)
-    }));
+    assert!(preview.get("resourceBindings").is_none());
     let mut ordered = document.clone();
     let rules = &mut ordered["spec"]["rules"];
     let action = rules["entries"][0]["action"].clone();
@@ -247,13 +245,7 @@ async fn scoped_draft_preview_evaluates_all_links_without_creating_a_policy_or_r
     response.assert_status_ok();
     let dormant = response.json::<serde_json::Value>();
     assert_eq!(dormant["candidateCount"], 0);
-    assert!(
-        dormant["resourceBindings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|binding| { binding["name"] == "lustre.pool_migrate" })
-    );
+    assert!(dormant.get("resourceBindings").is_none());
     let mut heat_preview = document.clone();
     heat_preview["spec"]["target"]["where"] = json!({"field": "lustre.heat.readsample", "op": "gte", "value": 3});
     let response = server.post("/api/policies/preview").json(&heat_preview).await;
