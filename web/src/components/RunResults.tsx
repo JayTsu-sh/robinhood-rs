@@ -7,11 +7,11 @@ import {
 } from '@/services/executions';
 import { useInventory } from '@/services/useInventory';
 
-function OperationStateCounts({ counts, showEmpty = false }: { counts: Record<string, number>; showEmpty?: boolean }) {
+export function OperationStateCounts({ counts }: { counts: Record<string, number> }) {
   return (
     <Flex gap={12} wrap aria-label="操作状态分布">
-      {operationStateOptions.filter(({ value }) => showEmpty || counts[value]).map(({ value }) => (
-        <span key={value}><ExecutionStatus state={value} operation />{(counts[value] ?? 0).toLocaleString('zh-CN')}</span>
+      {operationStateOptions.filter(({ value }) => counts[value] > 0).map(({ value }) => (
+        <span key={value}><ExecutionStatus state={value} operation />{counts[value].toLocaleString('zh-CN')}</span>
       ))}
     </Flex>
   );
@@ -24,19 +24,6 @@ export function OperationTotals({ results }: { results: OperationResults }) {
       { key: 'completed', label: '已完成文件逻辑字节', children: logicalBytes(results.completedLogicalBytes) },
       { key: 'pending', label: '待核对数', children: results.pendingCount.toLocaleString('zh-CN') },
     ]} />
-  );
-}
-
-export function RunResults({ run }: { run: RunDetail }) {
-  const results = run.operationResults;
-  return (
-    <Flex vertical gap={12}>
-      {results && <Card size="small" title="全部文件操作">
-        <OperationTotals results={results} />
-        <OperationStateCounts counts={results.byState} showEmpty />
-      </Card>}
-      <RunDirectoryScope run={run} />
-    </Flex>
   );
 }
 

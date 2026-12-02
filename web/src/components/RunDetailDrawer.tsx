@@ -1,47 +1,18 @@
 import { PlayCircleOutlined, RedoOutlined } from '@ant-design/icons';
 import { Link, useSearchParams } from '@umijs/max';
-import { Alert, Button, Card, Checkbox, Descriptions, Flex, Spin, Tooltip } from 'antd';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import {
-  ExecutionStatus, executionElapsed, executionMode, executionTime, executionTrigger, isActiveRun, logicalBytes,
-  operationStateOptions,
-} from '@/components/ExecutionStatus';
+import { Alert, Button, Checkbox, Flex, Spin, Tooltip } from 'antd';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ExecutionStatus, executionTime, isActiveRun, operationStateOptions } from '@/components/ExecutionStatus';
 import PolicyJson from '@/components/PolicyJson';
 import RightDrawerDetail from '@/components/RightDrawerDetail';
 import RunControls from '@/components/RunControls';
 import RunOperations from '@/components/RunOperations';
-import RunTelemetry from '@/components/RunTelemetry';
-import { FilteredOperationResults, ReportDownload, RunDirectoryScope, RunResults } from '@/components/RunResults';
-import { executionFilters, getRun, operationFilters, runHistoryPath, type RunDetail } from '@/services/executions';
+import RunOverview from '@/components/RunOverview';
+import { FilteredOperationResults, ReportDownload, RunDirectoryScope } from '@/components/RunResults';
+import { executionFilters, getRun, operationFilters, operationStateFilterKey, runHistoryPath, type RunDetail } from '@/services/executions';
 import { policyDetailsPath } from '@/services/policies';
 import { useInventory } from '@/services/useInventory';
 import '@/pages/run-details.css';
-
-function RunOverview({ run, refreshKey, controls }: { run: RunDetail; refreshKey: number; controls?: ReactNode }) {
-  const mode = run.policyMode === 'one_shot' ? '一次性' : run.policyMode === 'continuous' ? '持续运行' : run.policyMode;
-  return (
-    <Flex gap={16} vertical>
-      {/* 任务 38：暂停/恢复/取消执行属于运行操作，放在「执行总览」内容顶部，头部只留关闭。 */}
-      {controls}
-      <Card className="rbh-card" title="运行信息">
-        <Descriptions column={{ xs: 1, md: 2 }} items={[
-          { key: 'reason', label: '调度原因', children: <span className="console-mono">{run.reason ?? '—'}</span> },
-          { key: 'trigger', label: '触发来源', children: executionTrigger(run) },
-          { key: 'activation', label: '执行模式', children: executionMode(run.activationMode) },
-          { key: 'mode', label: '策略模式', children: mode ?? '—' },
-          { key: 'created', label: '创建时间', children: executionTime(run.createdAt) },
-          { key: 'started', label: '开始时间', children: executionTime(run.startedAt) },
-          { key: 'finished', label: '派发结束时间', children: executionTime(run.finishedAt) },
-          { key: 'duration', label: '派发耗时', children: executionElapsed(run.startedAt, run.finishedAt) },
-          { key: 'count', label: '候选数', children: run.candidateCount?.toLocaleString('zh-CN') ?? '—' },
-          { key: 'bytes', label: '候选估算逻辑量', children: logicalBytes(run.estimatedBytesExact) },
-        ]} />
-      </Card>
-      <RunResults run={run} />
-      <RunTelemetry run={run} refreshKey={refreshKey} />
-    </Flex>
-  );
-}
 
 function RunReport({ run, params, refreshKey }: { run: RunDetail; params: URLSearchParams; refreshKey: number }) {
   const reports = useMemo(() => [operationFilters(params), operationFilters(params, true)], [params]);
@@ -79,6 +50,11 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
   const [autoRefresh, setAutoRefresh] = useState(true);
   const selectedTab = params.get('tab');
   const tab = selectedTab === 'operations' || selectedTab === 'exceptions' || selectedTab === 'report' ? selectedTab : 'overview';
+  const openTab = (value: string) => setParams(executionFilters(params, { tab: value === 'overview' ? undefined : value }));
+  const openRunOperations = (value: 'operations' | 'exceptions') => setParams(executionFilters(params, {
+    tab: value, fid: undefined, path: undefined, reason: undefined,
+    [operationStateFilterKey(value === 'exceptions' ? true : undefined)]: undefined,
+  }));
   const load = useCallback((signal: AbortSignal) => getRun(id, signal), [id]);
   const { state, refresh, refreshing } = useInventory(load, load, { keepPrevious: true });
   const run = state.status === 'ready' ? state.data : undefined;
@@ -120,7 +96,7 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
       ].filter(Boolean).join(' · ') : undefined}
       onClose={onClose}
       activeKey={tab}
-      onTabChange={(value) => setParams(executionFilters(params, { tab: value === 'overview' ? undefined : value }))}
+      onTabChange={openTab}
       destroyInactiveTabs
       banner={(
         <div className="rbh-details rbh-run-details">
@@ -145,15 +121,14 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
                   loading={refreshing} onClick={refreshRun} />
               </Tooltip>
             </div>
-            {run?.hasPendingOperations && <Alert type="warning" showIcon message="仍有文件操作待核对"
-              description="刷新可读取后端最新的核对结果。" />}
+            {run?.hasPendingOperations && <Alert type="warning" showIcon message="仍有文件操作待核对" />}
           </Flex>
         </div>
       )}
       tabs={[
         { key: 'overview', label: '执行总览', children: run
           ? <div className="rbh-details rbh-run-details">
-            <RunOverview run={run} refreshKey={refreshKey}
+            <RunOverview run={run} refreshKey={refreshKey} onOpenTab={openRunOperations}
               controls={isActiveRun(run.state) ? <RunControls run={run} refresh={refreshRun} /> : undefined} />
           </div> : fallback },
         { key: 'operations', label: '逐文件明细', children: run

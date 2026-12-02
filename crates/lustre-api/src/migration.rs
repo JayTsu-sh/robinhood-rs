@@ -3,16 +3,16 @@
 use std::{
     collections::BTreeSet,
     ffi::CString,
-    fs::{File, Metadata},
+    fs::{File, Metadata, OpenOptions},
     io::{self, Read},
     os::{
         fd::{AsRawFd, FromRawFd},
         unix::{
             ffi::OsStrExt,
-            fs::{FileExt, MetadataExt},
+            fs::{FileExt, MetadataExt, OpenOptionsExt},
         },
     },
-    path::{Path, PathBuf},
+    path::Path,
     sync::Mutex,
     time::Instant,
 };
@@ -22,6 +22,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     HsmState, LuFid, LustreApi,
     error::{LustreApiError, check_rc},
+    mount::descriptor_path,
+    pools::PoolMount,
     stripe::{OstLayout, StripeInfo, layout_read_time, open_by_fid, simple_layout},
 };
 
@@ -235,12 +237,24 @@ impl LustreApi {
         {
             return Err(MigrationError::Deferred("invalid_pool_migration_plan"));
         }
-        if self.hsm_filesystem(mount)? != ownership.0.0 || *fid != ownership.0.1 {
+        check_deadline(deadline)?;
+        let directory = open_migration_mount(mount)?;
+        // Keep FID lookups, capacity reads and volatile-file creation on the same client mount.
+        let pinned = directory.pinned_path();
+        if self.hsm_filesystem(&pinned)? != ownership.0.0 || *fid != ownership.0.1 {
             return Err(MigrationError::Deferred("filesystem_identity_changed"));
         }
-        check_deadline(deadline)?;
-        eligible_hsm(self, mount, fid)?;
-        let src = open_source(mount, fid)?.ok_or(MigrationError::Deferred("fid_missing"))?;
+        if plan
+            .expected_mount_source
+            .as_deref()
+            .is_some_and(|source| source != directory.source())
+        {
+            return Err(MigrationError::Deferred("registered_mount_source_changed"));
+        }
+        let fids = directory.fid_directory().map_err(migration_mount_error)?;
+        let path = descriptor_path(&fids).join(fid.to_string());
+        eligible_hsm(self, &path, fid)?;
+        let src = open_pinned_fid(&path, true)?;
         let group = GroupLock::acquire(&src)?;
         check_deadline(deadline)?;
         (limits.check_links)(&src)?;
@@ -250,27 +264,28 @@ impl LustreApi {
         }
         check_access_time(&source, limits.expected_access)?;
         check_inode_flags(&src)?;
-        eligible_hsm(self, mount, fid)?;
         let current =
             simple_layout(src.as_raw_fd())?.ok_or(MigrationError::Deferred("unsupported_or_unallocated_layout"))?;
-        let pools = crate::pools::PoolMount::from_file(&src, mount)?;
-        if plan
-            .expected_mount_source
-            .as_deref()
-            .is_some_and(|source| source != pools.source())
+        let current_mount = open_migration_mount(mount)?;
+        if !directory
+            .identity()
+            .zip(current_mount.identity())
+            .is_some_and(|(original, current)| original == current)
         {
-            return Err(MigrationError::Deferred("registered_mount_source_changed"));
+            return Err(MigrationError::Deferred("source_mount_changed"));
         }
-        let source_members = pools.pool_members(&plan.source_pool)?;
+        drop(current_mount);
+        eligible_hsm(self, &path, fid)?;
+        let source_members = directory.pool_members(&plan.source_pool)?;
         if !is_in_pool(&current, &plan.source_pool, &source_members) {
             return Err(MigrationError::Deferred("source_pool_changed"));
         }
-        let target_members = pools.pool_members(&plan.target_pool)?;
+        let target_members = directory.pool_members(&plan.target_pool)?;
         if target_members.len() < usize::from(plan.stripe_count) {
             return Err(MigrationError::Deferred("target_pool_has_insufficient_osts"));
         }
         if let Some(percent) = plan.min_target_free_percent.filter(|percent| *percent > 0) {
-            let reader = pools.ost_space_reader()?;
+            let reader = directory.ost_space_reader()?;
             let mut total = 0u128;
             let mut available = 0u128;
             for index in target_members {
@@ -289,7 +304,7 @@ impl LustreApi {
                 return Err(MigrationError::Deferred("target_pool_free_space_below_minimum"));
             }
         }
-        let dst = volatile_file(mount, &src, &source, plan)?;
+        let dst = volatile_file(&pinned, &src, &source, plan)?;
         let mut version = 0;
         // SAFETY: the source is open and version is a valid output. flags=0
         // avoids taking an OST extent lock while the group lock is held.
@@ -302,10 +317,10 @@ impl LustreApi {
         dst.sync_all()?;
         let destination =
             simple_layout(dst.as_raw_fd())?.ok_or(MigrationError::Deferred("target_layout_not_allocated"))?;
-        if !matches_target(&destination, plan, &pools.pool_members(&plan.target_pool)?) {
+        if !matches_target(&destination, plan, &directory.pool_members(&plan.target_pool)?) {
             return Err(MigrationError::Deferred("volatile_layout_mismatch"));
         }
-        eligible_hsm(self, mount, fid)?;
+        eligible_hsm(self, &path, fid)?;
         // Keep the last link check next to the swap. The source group lock
         // protects data I/O while another client's namespace changes can race.
         (limits.check_links)(&src)?;
@@ -335,20 +350,18 @@ impl LustreApi {
         drop(group);
         drop(dst);
         drop(src);
-        self.verify_destination(mount, fid, plan, &destination)
+        self.verify_destination(&directory, &path, plan, &destination)
     }
 
     fn verify_destination(
-        &self, mount: &Path, fid: &LuFid, plan: &MigrationPlan, expected: &StripeInfo,
+        &self, directory: &PoolMount, path: &Path, plan: &MigrationPlan, expected: &StripeInfo,
     ) -> Result<VerifiedPlacement, MigrationError> {
         let verify = || {
-            let fd = open_by_fid(mount, fid, libc::O_RDONLY | libc::O_NONBLOCK)?
-                .ok_or(MigrationError::Deferred("fid_missing"))?;
-            let fd = File::from(fd);
+            let fd = open_pinned_fid(path, false)?;
             let observed = layout_read_time();
             let current =
                 simple_layout(fd.as_raw_fd())?.ok_or(MigrationError::Deferred("unsupported_destination_layout"))?;
-            let members = crate::pools::PoolMount::from_file(&fd, mount)?.pool_members(&plan.target_pool)?;
+            let members = directory.pool_members(&plan.target_pool)?;
             if &current != expected || !matches_target(&current, plan, &members) {
                 return Err(MigrationError::Deferred("reopened_fid_layout_mismatch"));
             }
@@ -435,9 +448,36 @@ fn open_source(mount: &Path, fid: &LuFid) -> crate::error::Result<Option<File>> 
     Ok(open_by_fid(mount, fid, libc::O_RDWR | libc::O_NONBLOCK | libc::O_NOATIME)?.map(File::from))
 }
 
-fn eligible_hsm(api: &LustreApi, mount: &Path, fid: &LuFid) -> Result<(), MigrationError> {
-    let path: PathBuf = mount.join(".lustre/fid").join(fid.to_string());
-    let state = api.hsm_state_and_action(&path).map_err(|error| {
+fn open_migration_mount(mount: &Path) -> Result<PoolMount, MigrationError> {
+    PoolMount::open(mount).map_err(migration_mount_error)
+}
+
+fn migration_mount_error(error: LustreApiError) -> MigrationError {
+    match error {
+        LustreApiError::NotALustreMount(_) => MigrationError::Deferred("source_mount_changed"),
+        LustreApiError::Io(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {
+            MigrationError::Deferred("source_mount_changed")
+        }
+        error => error.into(),
+    }
+}
+
+fn open_pinned_fid(path: &Path, write: bool) -> Result<File, MigrationError> {
+    // Older llapi_open_by_fid resolves the path back through the mount table.
+    let flags = libc::O_NONBLOCK | if write { libc::O_NOATIME } else { 0 };
+    OpenOptions::new()
+        .read(true)
+        .write(write)
+        .custom_flags(flags)
+        .open(path)
+        .map_err(|error| match error.raw_os_error() {
+            Some(libc::ENOENT | libc::ESTALE) => MigrationError::Deferred("fid_missing"),
+            _ => error.into(),
+        })
+}
+
+fn eligible_hsm(api: &LustreApi, path: &Path, fid: &LuFid) -> Result<(), MigrationError> {
+    let state = api.hsm_state_and_action(path).map_err(|error| {
         tracing::debug!(%fid, %error, "migration could not verify HSM state");
         MigrationError::Deferred("hsm_state_unavailable")
     })?;

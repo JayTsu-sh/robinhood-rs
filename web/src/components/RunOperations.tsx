@@ -3,7 +3,7 @@ import { useSearchParams } from '@umijs/max';
 import { Button, Descriptions, Drawer, Empty, Flex, Input, Select, Typography } from 'antd';
 import { Fragment, useCallback, useMemo, useState } from 'react';
 import CursorResults from '@/components/CursorResults';
-import { ExecutionStatus, executionTime, logicalBytes, operationStateOptions } from '@/components/ExecutionStatus';
+import { ExecutionStatus, exceptionStateOptions, executionTime, logicalBytes, operationStateOptions } from '@/components/ExecutionStatus';
 import { FilteredOperationResults, ReportDownload } from '@/components/RunResults';
 import {
   executionFilters, listOperations, operationFilters, operationStateFilterKey, type FileOperation, type OperationFilters,
@@ -58,10 +58,6 @@ function OperationEvidence({ row, close }: { row: FileOperation | undefined; clo
     </Drawer>
   );
 }
-
-const exceptionStateOptions = operationStateOptions.filter(({ value }) =>
-  ['failed', 'deferred', 'unknown'].includes(value),
-);
 
 function OperationFilterForm({ filter, apply }: { filter: OperationFilters; apply: (filter: OperationFilters) => void }) {
   const [values, setValues] = useState(filter);
