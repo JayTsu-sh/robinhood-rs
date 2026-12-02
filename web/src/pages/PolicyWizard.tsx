@@ -54,6 +54,9 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
   const [settings, setSettings] = useState(initialSettings);
   const [confirmed, setConfirmed] = useState(0);
   const [step, setStep] = useState(0);
+  // 跨步骤“预览”前的编辑步与来源标记，用于第 6 步显示“返回步骤”回到原步（新建/编辑通用）。
+  const [previewFrom, setPreviewFrom] = useState(0);
+  const [viaPreview, setViaPreview] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [invalid, setInvalid] = useState<FieldIssue[]>([]);
   const [preview, setPreview] = useState<PreviewState>();
@@ -194,6 +197,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
       setValues(config);
       setConfirmed((previous) => Math.max(previous, step + 1));
       setStep(step + 1);
+      setViaPreview(false);
     }
   }
 
@@ -320,7 +324,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
       <div className="rbh-wizard-scroll" ref={scrollRef}>
         <Card className="rbh-card rbh-wizard-steps">
           <Steps current={step} labelPlacement="vertical"
-            onChange={(index) => { if (!isEdit) return; setStep(index); setInvalid([]); }}
+            onChange={(index) => { if (!isEdit) return; setStep(index); setInvalid([]); setViaPreview(false); }}
             items={steps.map(({ short }, index) => ({
               title: short, disabled: busy || (!isEdit && index > confirmed), status: index < confirmed && index !== step ? 'finish' : undefined,
             }))} />
@@ -360,26 +364,28 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
               )}
             </Card>
           </Col>
-          {step < 5 && (
-            <Col span={24}>
-              <Card className="rbh-card rbh-wizard-summary" title={<CardHeading level={3}>已确认配置</CardHeading>}>
-                <PolicyConfiguration values={values} settings={settings} confirmed={confirmed} filesystemNames={filesystemNames} />
-              </Card>
-            </Col>
-          )}
         </Row>
       </div>
       <div className="rbh-wizard-footer">
-        <Flex justify="space-between" align="center" gap={8} wrap>
-          <Button disabled={busy} onClick={onClose}>取消</Button>
+        <Flex align="center" gap={8} wrap>
+          <Flex style={{ flex: 1 }}>
+            <Button disabled={busy} onClick={onClose}>取消</Button>
+          </Flex>
           <Flex gap={8} wrap>
-            <Button disabled={step === 0 || busy} onClick={() => { setInvalid([]); setStep(step - 1); }}>上一步</Button>
-            {step < 5 ? <Button disabled={busy || recoveryRequired} type="primary" onClick={next}>下一步</Button> : (
-              <>
-                <Button disabled={busy} loading={!!preview && 'loading' in preview} onClick={runPreview}>预览匹配结果</Button>
-                <Button disabled={reloading} type="primary" loading={saving} onClick={() => submit()}>保存策略</Button>
-              </>
-            )}
+            {step === 5 && viaPreview
+              ? <Button disabled={busy} onClick={() => { setInvalid([]); setViaPreview(false); setStep(previewFrom); }}>返回步骤</Button>
+              : <Button disabled={step === 0 || busy} onClick={() => { setInvalid([]); setViaPreview(false); setStep(step - 1); }}>上一步</Button>}
+            {step < 5 && <Button disabled={busy || recoveryRequired} type="primary" onClick={next}>下一步</Button>}
+          </Flex>
+          <Flex style={{ flex: 1 }} justify="end" gap={8} wrap>
+            {step < 5
+              ? <Button disabled={busy} onClick={() => { setInvalid([]); setPreviewFrom(step); setViaPreview(true); setStep(5); }}>预览</Button>
+              : (
+                <>
+                  <Button disabled={busy} loading={!!preview && 'loading' in preview} onClick={runPreview}>预览匹配结果</Button>
+                  <Button disabled={reloading || (!isEdit && confirmed < steps.length - 1)} type="primary" loading={saving} onClick={() => submit()}>保存策略</Button>
+                </>
+              )}
           </Flex>
         </Flex>
       </div>
@@ -438,7 +444,7 @@ function PolicyWizardDrawer({ id, onClose, registrations, filesystemNames, membe
     <RightDrawerPanel
       open
       title={title}
-      width={720}
+      width={960}
       subTitle={row ? `策略 #${row.idExact} · 修订 ${row.revisionExact}` : undefined}
       onClose={onClose}
     >
