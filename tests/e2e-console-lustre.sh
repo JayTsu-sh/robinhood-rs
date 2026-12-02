@@ -238,6 +238,7 @@ start_daemon() {
     cat > "$work/$mode.yml" <<YAML
 services:
   rbh-daemon:
+    init: true
     environment:
       RBH_HSM_POLL_SECS: "0"
     volumes:
@@ -380,7 +381,7 @@ wait_api managed /api/health '.status == "ok"'
 get "$management" | jq -e --arg id "$managed_id" 'all(.resources[]; .id != $id and .cluster.name != "容器验收集群")' \
     > "$output/removed-after-restart.json" || fail 'The removed mount or its empty cluster returned after a restart.'
 
-status=$(post "$management" '{"name":"Registration race","clusterName":"QA race","mount":{"type":"existing","path":"/mnt/qa-existing"}}' \
+status=$(post "$management" '{"clusterName":"QA race","mount":{"type":"existing","path":"/mnt/qa-existing"}}' \
     "$output/race-register.json")
 [[ $status == 201 ]] || fail "Could not register the external mount, got HTTP $status."
 race_id=$(jq -er '.id' "$output/race-register.json")
