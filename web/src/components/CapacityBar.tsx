@@ -20,7 +20,7 @@ type Props = {
   label?: string;
   className?: string;
   /**
-   * 不可用容量：仅池级统计提供。传 undefined/null 时条只画「已用 + 可用」两段，
+   * 不可用容量：由存储池和 OST 统计提供。传 undefined/null 时条只画「已用 + 可用」两段，
    * 内联数据也不展示「不可用」；不要由组件用 total-used-available 自行推算。
    */
   unavailable?: number | null;
@@ -66,7 +66,7 @@ export function capacityTone(ratio: number | undefined) {
 
 /**
  * LISA 容量单元格：第一行「6px 条 + 右对齐加粗百分比」，第二行内联数据
- * `总量 · 已用 · 可用`（池级再追加 `不可用`）。不使用 info 图标 / Popover。
+ * `总量 · 已用 · 可用`（存储池和 OST 再追加 `不可用`）。不使用 info 图标 / Popover。
  */
 export default function CapacityBar({ sample, unit = 'bytes', label, className, unavailable }: Props) {
   if (!sample) return <span className="rbh-capacity-empty">{EMPTY_TEXT}</span>;
@@ -75,7 +75,7 @@ export default function CapacityBar({ sample, unit = 'bytes', label, className, 
   const totalText = format(sample.total);
   const usedText = format(sample.used);
   const availableText = format(sample.available);
-  // 不可用只由调用方显式传入（池级统计）；OST/MDT/列表没有该维度。
+  // 不可用由调用方显式传入。
   const hasUnavailable = unavailable !== undefined && unavailable !== null;
   const ratioText = formatCapacityRatio(sample.ratio);
   const tone = capacityTone(sample.ratio);
@@ -85,7 +85,7 @@ export default function CapacityBar({ sample, unit = 'bytes', label, className, 
   // aria-valuenow 用百分数（最多 4 位小数），<0.01% 这类极小值仍能被读屏正确表达。
   const ariaValue = Math.round(percentValue * 10_000) / 10_000;
   const name = label ?? '容量使用率';
-  // 第二行内联数据：沿用原始字段与既有格式化精度（不重算），池级多一项「不可用」。
+  // 第二行内联数据沿用原始字段与既有格式化精度。
   const detailsText = [
     `总量 ${totalText}`,
     `已用 ${usedText}`,
@@ -94,8 +94,7 @@ export default function CapacityBar({ sample, unit = 'bytes', label, className, 
   ].join(' · ');
   // 总量未知不画条；使用率 >0 才画填充，极小占比由 CSS min-width 保底 6px。
   const showFill = ratioKnown && sample.ratio! > 0;
-  // 分段宽度：已用按使用率，可用按 available/total；池级不可用段由 flex 填满余量，
-  // 没有不可用维度时（OST/MDT/列表）只画两段。
+  // 分段宽度：已用按使用率，可用按 available/total；不可用段由 flex 填满余量。
   const totalPositive = totalKnown && sample.total! > 0;
   const availableWidth = totalPositive && usable(sample.available)
     ? Math.min(100, Math.max(0, sample.available! / sample.total! * 100))
@@ -120,7 +119,7 @@ export default function CapacityBar({ sample, unit = 'bytes', label, className, 
           style={{ width: `${availableWidth}%` }}
         />
       )}
-      {hasUnavailable && <span className="rbh-capacity-segment rbh-capacity-segment-unavailable" />}
+      {hasUnavailable && unavailable > 0 && <span className="rbh-capacity-segment rbh-capacity-segment-unavailable" />}
     </div>
   ) : null;
 
