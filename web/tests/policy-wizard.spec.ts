@@ -396,6 +396,31 @@ test('step 5, preview, and policy details omit governance bindings while keeping
   for (const removed of ['执行配置', '授权策略', '审批策略', '逐次运行审批']) {
     await expect(page.getByText(removed)).toHaveCount(0);
   }
+  // 策略概览中四张配置卡片按步骤顺序纵向堆叠、不并排；单次 evaluate 同步读取避免抽屉动画帧差。
+  const expectedSectionTitles = ['文件筛选策略', '冷热分层策略', '触发策略', '执行参数'];
+  const sectionCards = await page.evaluate((titles) => {
+    const titleSet = new Set(titles);
+    return Array.from(document.querySelectorAll('.ant-card'))
+      .map((card) => {
+        const title = card.querySelector('.ant-card-head-title')?.textContent?.trim() ?? '';
+        if (!titleSet.has(title)) return null;
+        const rect = card.getBoundingClientRect();
+        return { title, x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+      })
+      .filter((entry): entry is { title: string; x: number; y: number; width: number; height: number } => entry !== null);
+  }, expectedSectionTitles);
+  expect(sectionCards.map((card) => card.title)).toEqual(expectedSectionTitles);
+  for (const card of sectionCards) {
+    expect(card.width).toBeGreaterThan(0);
+    expect(card.height).toBeGreaterThan(0);
+  }
+  for (let i = 1; i < sectionCards.length; i += 1) {
+    const previous = sectionCards[i - 1];
+    const current = sectionCards[i];
+    expect(current.y).toBeGreaterThanOrEqual(previous.y + previous.height - 1);
+    expect(Math.abs(current.x - previous.x)).toBeLessThanOrEqual(2);
+    expect(Math.abs(current.width - previous.width)).toBeLessThanOrEqual(2);
+  }
   await expect(page.getByText('资源修订')).toBeVisible();
   await expect(page.getByText('lustre.pool_migrate · 修订 1')).toBeVisible();
   await expect(page.getByText('cold-files · 修订 2')).toBeVisible();

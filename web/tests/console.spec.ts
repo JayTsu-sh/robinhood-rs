@@ -294,6 +294,13 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await sendPolicyEvent('run', '42');
   await expect(row.getByRole('link', { name: '#502' })).toBeVisible();
 
+  // 操作列更多菜单统一命名为「执行记录」，不再出现「运行记录」。
+  await row.getByRole('button', { name: '更多操作' }).click();
+  const moreMenu = page.locator('.ant-dropdown-menu');
+  await expect(moreMenu.getByRole('menuitem', { name: '执行记录', exact: true })).toBeVisible();
+  await expect(moreMenu.getByRole('menuitem', { name: '运行记录' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
   // 策略详情：状态标签上移标题行，操作行上方不再重复「修订 9 / 已停用」两枚 chip。
   await page.route((url) => url.pathname === '/api/policies/42', (route) => route.fulfill({ json: {
     id: 42, revision, idExact: '42', revisionExact: String(revision),
@@ -733,6 +740,20 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   await expect(cells.nth(7)).toHaveText('—');
   await expect(row.getByRole('button', { name: '存储池异常' })).toHaveCount(0);
   await expect(row).toContainText('配置路径未挂载 Lustre');
+  // 挂载状态与健康状态列统一居中纵向排版与 12px 字号，标签与辅助操作/说明对齐。
+  const mountStatusCell = cells.nth(4).locator('.lustre-status-cell');
+  const healthStatusCell = cells.nth(5).locator('.lustre-status-cell');
+  await expect(mountStatusCell).toHaveCSS('display', 'flex');
+  await expect(mountStatusCell).toHaveCSS('flex-direction', 'column');
+  await expect(mountStatusCell).toHaveCSS('align-items', 'center');
+  await expect(healthStatusCell).toHaveCSS('display', 'flex');
+  await expect(healthStatusCell).toHaveCSS('flex-direction', 'column');
+  await expect(healthStatusCell).toHaveCSS('align-items', 'center');
+  await expect(mountStatusCell.locator('.ant-tag').first()).toHaveCSS('font-size', '12px');
+  await expect(mountStatusCell.locator('.ant-tag').first()).toHaveCSS('margin-right', '0px');
+  await expect(mountStatusCell.getByRole('button', { name: '挂载异常' })).toHaveCSS('font-size', '12px');
+  await expect(healthStatusCell.locator('.ant-tag').first()).toHaveCSS('font-size', '12px');
+  await expect(healthStatusCell.locator('.lustre-cell-note').first()).toHaveCSS('font-size', '12px');
   await row.getByRole('button', { name: '挂载异常' }).press('Enter');
   await expect(page.getByText('连接超时', { exact: true })).toBeVisible();
 
