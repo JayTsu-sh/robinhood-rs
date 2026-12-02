@@ -120,7 +120,7 @@ launch_daemon() {
     RBH_LOG="info" \
     RBH_CONSOLE_COLLECT_SECS=2 \
     RBH_LISTEN_ADDR="127.0.0.1:$PORT" \
-        env -u RBH_POLICY_WRITERS_FILE -u RBH_HSM_PRINCIPAL_FILE \
+        env -u RBH_POLICY_WRITERS_FILE \
         "$BIN_DAEMON" >"$LOG" 2>&1 &
     PID=$!
 }

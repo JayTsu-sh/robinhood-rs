@@ -47,7 +47,6 @@ mkdir -p "$output" "$mount" "$work/config" "$work/client" "$work/browser/node_mo
 compose() (
     mode=$1; shift
     export RBH_CONTAINER_IMAGE=$image RBH_CONTAINER_CONFIG_DIR=$work/config
-    export RBH_HSM_PRINCIPAL_FILE=/run/rbh-config/principal.json
     export RBH_CONSOLE_OBSERVER_ID=$project-$mode
     export RBH_DATABASE_URL="mysql://root:$db_password@127.0.0.1:${ports[0]}/rbh_$mode"
     export RBH_LISTEN_ADDR=127.0.0.1:${ports[$mode]}
@@ -178,7 +177,6 @@ db_password=$(openssl rand -hex 20)
 printf '%s\n' "$db_password" > "$work/db-password"
 export RBH_CONSOLE_LUSTRE_TEST_TOKEN=$(openssl rand -hex 24)
 printf '{"qa-operator":"%s"}\n' "$(printf '%s' "$RBH_CONSOLE_LUSTRE_TEST_TOKEN" | sha256sum | cut -d ' ' -f 1)" > "$work/config/writers.json"
-printf '%s\n' '{"serviceAccount":"tiering-daemon","roles":[]}' > "$work/config/principal.json"
 
 # Only this disposable DB and the daemons use these loopback ports.
 docker run -d --name "$database" --network host --tmpfs /var/lib/mysql:size=768m \

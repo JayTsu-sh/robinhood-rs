@@ -21,6 +21,7 @@ use std::{
 };
 
 use anyhow::Context;
+use rbh_policy::policy::execution::LustreHsm;
 use scheduler_rs::prelude::*;
 use scheduler_rs::store::MemoryStore;
 use tokio_util::sync::CancellationToken;
@@ -103,6 +104,7 @@ pub async fn run() -> anyhow::Result<()> {
         .map(|runtime| runtime.config.mount_path.clone())
         .collect();
     let mut policy_store = rbh_policy::PolicyStore::new(pool.clone())
+        .with_execution_backend(Arc::new(LustreHsm))
         .with_configured_filesystems(runtime_registry.iter().map(|runtime| runtime.config.id.clone()));
     for filesystem in runtime_registry.iter() {
         if let Some(config) = &filesystem.read_heat {
@@ -110,22 +112,6 @@ pub async fn run() -> anyhow::Result<()> {
                 .with_read_heat(filesystem.config.clone(), config.clone(), executor_mounts.clone())
                 .with_context(|| format!("read_heat configuration for {}", filesystem.config.id))?;
         }
-    }
-    if let Some(path) = std::env::var_os("RBH_HSM_PRINCIPAL_FILE") {
-        use rbh_policy::policy::execution::{LustreHsm, Principal, Runtime};
-
-        let json = tokio::fs::read_to_string(path)
-            .await
-            .context("read RBH_HSM_PRINCIPAL_FILE")?;
-        let principal: Principal = serde_json::from_str(&json).context("invalid HSM workload identity")?;
-        anyhow::ensure!(
-            !principal.service_account.trim().is_empty(),
-            "HSM serviceAccount is empty"
-        );
-        policy_store = policy_store.with_execution_runtime(Runtime {
-            principal,
-            hsm: Arc::new(LustreHsm),
-        });
     }
     let classifier_store = rbh_policy::ClassifierStore::new(pool.clone());
 

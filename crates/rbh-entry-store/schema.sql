@@ -1,4 +1,4 @@
--- Initialize an empty Robinhood database on MariaDB 11.
+-- Complete initial schema for an empty Robinhood database on MariaDB 11.
 -- Import this file before starting the daemon. The completion marker is last.
 
 -- Compatibility catalog for /api/compat/lustre.
@@ -341,7 +341,6 @@ CREATE TABLE `policy_operations` (
   `attempts_reserved` int unsigned NOT NULL DEFAULT 1,
   `migration_lease_until` datetime(6) DEFAULT NULL,
   `generation` JSON DEFAULT NULL,
-  `principal` JSON DEFAULT NULL,
   `size` bigint unsigned NOT NULL,
   `accepted_at` datetime(6) DEFAULT NULL,
   `checked_at` datetime(6) DEFAULT NULL,
@@ -374,8 +373,8 @@ INSERT INTO policy_worker_lock (id) VALUES (1);
 
 -- Record completion only after the tables and required rows exist.
 -- Keep the version and required table checks in src/schema.rs in sync with this file.
-CREATE TABLE rbh_schema (
+CREATE TABLE rbh_schema_baseline (
   id tinyint unsigned NOT NULL PRIMARY KEY CHECK (id = 1),
   version int unsigned NOT NULL
 ) ENGINE=InnoDB;
-INSERT INTO rbh_schema (id, version) VALUES (1, 5);
+INSERT INTO rbh_schema_baseline (id, version) VALUES (1, 1);

@@ -40,7 +40,7 @@ const RUN_FIELDS: &str =
      CASE WHEN state IN ('previewed','finished','deferred','cancelled') THEN updated_at END AS finished_at";
 const OPERATION_FIELDS: &str =
     "o.id, o.run_id, r.policy_id, r.revision, o.filesystem, o.fid, o.action, o.archive_id, o.state,
-     o.reason, o.attempted, o.generation, o.principal, o.size, o.accepted_at, o.completion_evidence, o.migration_plan,
+     o.reason, o.attempted, o.generation, o.size, o.accepted_at, o.completion_evidence, o.migration_plan,
      o.checked_at, o.paths, o.attempt_count";
 
 #[derive(Clone, Debug, Serialize, sqlx::FromRow)]
@@ -93,7 +93,6 @@ pub struct PolicyOperation {
     pub attempt_count: Option<u32>,
     pub paths: Option<Json<Vec<String>>>,
     pub generation: Option<Json<Generation>>,
-    pub principal: Option<Json<Value>>,
     pub size: u64,
     pub accepted_at: Option<DateTime<Utc>>,
     pub completion_evidence: Option<Json<Value>>,
@@ -504,9 +503,9 @@ impl PolicyStore {
             }
         }
         run.started_at.get_or_insert(now);
-        if self.runtime.is_none() {
+        if self.execution_backend.is_none() {
             return self
-                .finish_run(&run, "deferred", Some("workload_identity_unavailable"), None)
+                .finish_run(&run, "deferred", Some("execution_backend_unavailable"), None)
                 .await;
         }
         let config = match policy::validate_filesystem(entries, &policy.filesystem).await {
@@ -914,14 +913,13 @@ impl PolicyStore {
     }
 
     async fn reserve_operation(
-        &self, dispatch: &Dispatch<'_>, candidate: &Candidate, invocation: &Invocation, generation: &Generation,
+        dispatch: &Dispatch<'_>, candidate: &Candidate, invocation: &Invocation, generation: &Generation,
         migration: Option<MigrationReservation<'_>>, store: impl MySqlExecutor<'_>,
     ) -> Result<u64, PolicyError> {
-        let runtime = self.runtime.as_ref().expect("dispatch requires a runtime");
         Ok(sqlx::query(
             "INSERT INTO policy_operations (run_id, filesystem, fid, action, archive_id, state, generation, size,
-                 principal, migration_plan, paths, attempts_reserved, migration_lease_until)
-             VALUES (?, ?, ?, ?, ?, 'submitting', ?, ?, ?, ?, ?, ?, ?)",
+                 migration_plan, paths, attempts_reserved, migration_lease_until)
+             VALUES (?, ?, ?, ?, ?, 'submitting', ?, ?, ?, ?, ?, ?)",
         )
         .bind(dispatch.run.id)
         .bind(dispatch.policy.filesystem.as_str())
@@ -930,7 +928,6 @@ impl PolicyStore {
         .bind(invocation.archive_id)
         .bind(Json(generation))
         .bind(generation.size)
-        .bind(Json(&runtime.principal))
         .bind(migration.as_ref().map(|migration| Json(migration.plan)))
         .bind(
             migration
