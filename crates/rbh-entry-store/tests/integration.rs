@@ -47,7 +47,7 @@ async fn connection_requires_a_completed_current_schema() {
     let pool = MySqlPoolOptions::new().connect(&url).await.expect("test DB");
     clear_schema(&pool).await;
 
-    // An uninitialized database and a catalog from the old layout both lack a completion marker.
+    // An empty or partially initialized database lacks a completion marker.
     assert!(matches!(
         EntryStore::connect(&url).await,
         Err(StoreError::SchemaMissing)
@@ -65,19 +65,24 @@ async fn connection_requires_a_completed_current_schema() {
         .execute(&pool)
         .await
         .unwrap();
-    assert!(matches!(
-        EntryStore::connect(&url).await,
-        Err(StoreError::SchemaMissing)
-    ));
-    sqlx::query("INSERT INTO rbh_schema (id, version) VALUES (1, 4)")
+    sqlx::query("INSERT INTO rbh_schema (id, version) VALUES (1, 1)")
         .execute(&pool)
         .await
         .unwrap();
     assert!(matches!(
         EntryStore::connect(&url).await,
-        Err(StoreError::SchemaVersion { actual: 4, expected: 5 })
+        Err(StoreError::SchemaMissing)
     ));
-    sqlx::query("UPDATE rbh_schema SET version = 999 WHERE id = 1")
+
+    sqlx::query("CREATE TABLE rbh_schema_baseline (id TINYINT UNSIGNED PRIMARY KEY, version INT UNSIGNED NOT NULL)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        EntryStore::connect(&url).await,
+        Err(StoreError::SchemaMissing)
+    ));
+    sqlx::query("INSERT INTO rbh_schema_baseline (id, version) VALUES (1, 999)")
         .execute(&pool)
         .await
         .unwrap();
@@ -85,7 +90,7 @@ async fn connection_requires_a_completed_current_schema() {
         EntryStore::connect(&url).await,
         Err(StoreError::SchemaVersion {
             actual: 999,
-            expected: 5
+            expected: 1
         })
     ));
 
@@ -131,6 +136,7 @@ async fn connection_requires_a_completed_current_schema() {
 /// Only called against the explicitly enabled disposable test database.
 async fn clear_schema(pool: &Pool<MySql>) {
     for table in [
+        "rbh_schema_baseline",
         "rbh_schema",
         "console_lustre_cluster_members",
         "console_lustre_clusters",

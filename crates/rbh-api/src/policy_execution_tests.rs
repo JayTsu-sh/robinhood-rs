@@ -21,10 +21,7 @@ use rbh_policy::{
     PolicyStore,
     policy::{
         ActionKind, Invocation,
-        execution::{
-            FidObservation, Generation, NativeHsm, Observation, Principal, Runtime, Submission, SubmissionGate,
-            TerminalError,
-        },
+        execution::{FidObservation, Generation, NativeHsm, Observation, Submission, SubmissionGate, TerminalError},
     },
 };
 use serde_json::{Value, json};
@@ -298,13 +295,7 @@ impl Scenario {
 }
 
 fn open_policy_store(entries: &EntryStore, hsm: Arc<HsmFixture>) -> PolicyStore {
-    PolicyStore::new(entries.pool().clone()).with_execution_runtime(Runtime {
-        principal: Principal {
-            service_account: "hsm-controller".into(),
-            roles: vec!["storage-operator".into()],
-        },
-        hsm,
-    })
+    PolicyStore::new(entries.pool().clone()).with_execution_backend(hsm)
 }
 
 #[tokio::test]
@@ -393,7 +384,7 @@ async fn policy_enforced_runs_execute_directly_record_acceptance_and_recover_aft
     let operations = env.operations(id, run).await;
     assert_eq!(operations[0]["state"], "submitted");
     assert!(operations[0]["acceptedAt"].is_string());
-    assert_eq!(operations[0]["principal"]["serviceAccount"], "hsm-controller");
+    assert!(operations[0].get("principal").is_none());
     assert_eq!(operations[1]["state"], "deferred");
     assert_eq!(operations[1]["reason"], "hsm_state_ineligible");
     assert_eq!(env.submitted(), vec![(first, ActionKind::Archive, 17)]);

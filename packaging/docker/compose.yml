@@ -23,7 +23,6 @@ services:
       - "RBH_CONSOLE_OBSERVER_ID=${RBH_CONSOLE_OBSERVER_ID:?set a stable unique ID for this daemon}"
       - RBH_LUSTRE_MANAGED_ROOT=/mnt
       - RBH_POLICY_WRITERS_FILE=/run/rbh-config/writers.json
-      - RBH_HSM_PRINCIPAL_FILE
     volumes:
       - type: bind
         source: "${RBH_CONTAINER_CONFIG_DIR:?set the absolute path to the daemon configuration directory}"
