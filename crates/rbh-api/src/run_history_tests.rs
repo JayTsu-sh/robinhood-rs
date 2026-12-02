@@ -54,6 +54,82 @@ async fn insert_run(entries: &EntryStore, policy: u64, revision: u64, state: &st
 }
 
 #[tokio::test]
+#[ignore = "requires isolated MariaDB"]
+async fn migration_alerts_count_recent_confirmed_automatic_reversals_for_both_policies() {
+    let (entries, server, cooling, filesystem) = history_fixture("reversals").await;
+    let (_, _, warming, _) = history_fixture("reverse-policy").await;
+    let down = insert_run(&entries, cooling, 1, "finished", "scheduled").await;
+    let up = insert_run(&entries, warming, 1, "finished", "scheduled").await;
+    let down_again = insert_run(&entries, cooling, 1, "finished", "scheduled").await;
+    let manual = insert_run(&entries, cooling, 1, "finished", "manual").await;
+    let unresolved = insert_run(&entries, warming, 1, "running", "scheduled").await;
+
+    for (file, run, source, target, age_seconds) in [
+        (1, down, "hot", "cold", 300),
+        (1, down_again, "hot", "cold", 100),
+        (1, up, "cold", "hot", 200),
+        (2, down, "hot", "cold", 300),
+        (2, up, "cold", "hot", 200),
+        (2, manual, "hot", "cold", 100),
+        (3, down, "hot", "cold", 90_000),
+        (3, up, "cold", "hot", 200),
+        (4, manual, "hot", "cold", 300),
+        (4, up, "cold", "hot", 200),
+        (5, down, "hot", "cold", 300),
+        (5, up, "cold", "hot", 200),
+        (6, down, "hot", "cold", 300),
+        (6, unresolved, "cold", "other", 250),
+        (6, up, "cold", "hot", 200),
+        (7, down, "hot", "cold", 300),
+        (7, up, "cold", "hot", 200),
+        (8, down, "hot", "cold", 300),
+        (8, up, "cold", "hot", 200),
+    ] {
+        let observed_pool = if file == 5 && run == up { "other" } else { target };
+        let observed_age_seconds = if file == 7 && run == down { 90_000 } else { age_seconds };
+        let is_unresolved = run == unresolved;
+        sqlx::query(
+            "INSERT INTO policy_operations (run_id, filesystem, fid, action, state, size,
+                migration_plan, completion_evidence, finished_at, checked_at)
+             VALUES (?, ?, ?, 'lustre.pool_migrate', ?, 4096, ?,
+                JSON_OBJECT('source', 'lustre_layout', 'pool', ?, 'ostIndices', JSON_ARRAY(8),
+                    'observedAtMicros', TIMESTAMPDIFF(MICROSECOND, '1970-01-01', TIMESTAMPADD(SECOND, ?, UTC_TIMESTAMP(6)))),
+                TIMESTAMPADD(SECOND, ?, UTC_TIMESTAMP(6)), TIMESTAMPADD(SECOND, ?, UTC_TIMESTAMP(6)))",
+        )
+        .bind(run)
+        .bind(&filesystem)
+        .bind(fid_codec::encode(&LuFid::new(0x200000401, file, 0)).to_vec())
+        .bind(if is_unresolved { "unknown" } else { "completed" })
+        .bind(json!({"sourcePool": source, "targetPool": target}))
+        .bind(observed_pool)
+        .bind((file != 8 || run != up).then_some(-observed_age_seconds))
+        .bind((!is_unresolved).then_some(-age_seconds))
+        .bind(-age_seconds)
+        .execute(entries.pool())
+        .await
+        .unwrap();
+    }
+
+    let response = server.get("/api/policies/migration-alerts").await;
+    response.assert_status_ok();
+    let alerts = response.json::<Vec<Value>>();
+    let matching: Vec<_> = alerts
+        .iter()
+        .filter(|alert| alert["filesystem"] == filesystem)
+        .collect();
+    assert_eq!(matching.len(), 1, "{alerts:?}");
+    let alert = matching[0];
+    assert_eq!(alert["firstPolicyId"], cooling.to_string());
+    assert_eq!(alert["secondPolicyId"], warming.to_string());
+    assert_eq!(alert["firstPool"], "cold");
+    assert_eq!(alert["secondPool"], "hot");
+    assert_eq!(alert["affectedFiles"], 2);
+    assert_eq!(alert["repeatedFiles"], 1);
+    assert_eq!(alert["latestRunId"], down_again.to_string());
+    assert!(alert["latestAt"].is_string());
+}
+
+#[tokio::test]
 async fn run_control_rejects_approve_action_and_awaiting_approval_filter() {
     let server = policy_test_server(state_without_database_connection());
     server

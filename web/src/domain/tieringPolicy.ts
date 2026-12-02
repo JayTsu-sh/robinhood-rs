@@ -400,11 +400,11 @@ export function policyPoolPair(definition: PolicyDefinition) {
   const dormant = definition.spec.enabled === false && definition.spec.target.directoryScope &&
     base?.type === poolMigration && entries.every(({ decision }) => decision === 'skip');
   if (!rule && !dormant) return null;
-  const { sourcePool, targetPool } = {
+  const { sourcePool, targetPool, minResidence } = {
     ...(base?.type === poolMigration ? base.params : undefined),
     ...rule?.action?.params,
   };
-  return sourcePool && targetPool ? { sourcePool, targetPool } : null;
+  return sourcePool && targetPool ? { sourcePool, targetPool, minResidence } : null;
 }
 
 type FilesystemForValidation = {

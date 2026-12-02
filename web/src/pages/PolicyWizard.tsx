@@ -4,9 +4,11 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import RightDrawerPanel from '@/components/RightDrawerPanel';
 import { PolicyConfiguration } from '@/components/PolicyConfiguration';
 import PolicyPreviewResult from '@/components/PolicyPreviewResult';
+import { MigrationRiskAlert } from '@/components/PolicyMigrationAlerts';
 import PolicyWizardFields from '@/components/PolicyWizardFields';
+import { migrationRisks } from '@/domain/migrationAlerts';
 import {
-  newWizardValues, policyDocument, readEditablePolicy, readHeatActivationIssue, steps, validateStep,
+  newWizardValues, policyDocument, quantityText, readEditablePolicy, readHeatActivationIssue, steps, validateStep,
   type FieldIssue, type PolicySettings, type WizardValues,
 } from '@/domain/tieringPolicy';
 import { previewPolicyDocument, type PolicyPreview } from '@/services/policyPreview';
@@ -16,7 +18,7 @@ import {
 } from '@/services/policies';
 import { withLiveMountStatus, type PolicyFilesystem, type ResourceRegistration } from '@/services/resourceManagement';
 import { useResourceEvents } from '@/services/useResourceEvents';
-import { listFilesystems } from '@/services/tiering';
+import { listFilesystems, type TieringPolicy } from '@/services/tiering';
 import { requestError, useInventory } from '@/services/useInventory';
 import './policy-wizard.css';
 
@@ -38,9 +40,10 @@ function listQueryFromHash() {
   return next.size ? `?${next}` : '';
 }
 
-function Editor({ initial, settings: initialSettings, base: initialBase, filesystems, filesystemNames, membershipError, reload, reloadResources, onClose }: {
+function Editor({ initial, settings: initialSettings, base: initialBase, filesystems, policies, filesystemNames, membershipError, reload, reloadResources, onClose }: {
   initial: WizardValues; settings: PolicySettings; base?: SavedRevision; filesystems: PolicyFilesystem[];
   filesystemNames?: Record<string, string>;
+  policies: readonly TieringPolicy[];
   membershipError?: string;
   reload: (signal: AbortSignal) => Promise<void>;
   reloadResources: () => Promise<unknown>;
@@ -370,6 +373,13 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
               {step >= 4 && activationIssue && <Alert type="warning" showIcon message={activationIssue} />}
               {step === 5 && (
                 <Flex vertical gap={16}>
+                  <MigrationRiskAlert risks={migrationRisks({
+                    id: base ? String(base.id) : undefined, ...settings, filesystem: values.filesystem,
+                    sourcePool: values.sourcePool, targetPool: values.targetPool, trigger: values.trigger,
+                    minResidence: values.minResidence.amount ? quantityText(values.minResidence) : undefined,
+                    directoryScope: values.scoped ? { root: values.root, recursive: values.recursive,
+                      excludedSubtrees: values.excludedSubtrees } : undefined,
+                  }, policies)} />
                   <PolicyConfiguration values={values} settings={settings} filesystemNames={filesystemNames} />
                   <Alert type="info" showIcon message={base ? `保存时保留当前${settings.enabled ? '启用' : '停用'}状态` : '新策略保存为启用状态'} />
                   {preview && 'error' in preview && <Alert type="error" showIcon message="预览失败" description={preview.error} />}
@@ -424,9 +434,10 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
  * 关闭（取消/关闭按钮/点抽屉外）统一走 onClose → `/policies` + 保留列表查询参数；
  * 保存成功后 history.replace 到 `/policies/:id`，由详情抽屉接管。
  */
-function PolicyWizardDrawer({ id, onClose, registrations, filesystemNames, membershipError, refreshMembership, reloadMembership }: {
+function PolicyWizardDrawer({ id, onClose, registrations, policies, filesystemNames, membershipError, refreshMembership, reloadMembership }: {
   id?: string; onClose: () => void; registrations?: ResourceRegistration[]; filesystemNames?: Record<string, string>;
   membershipError?: string; refreshMembership: () => void; reloadMembership: () => Promise<unknown>;
+  policies: readonly TieringPolicy[];
 }) {
   const load = useCallback(async (signal: AbortSignal) => {
     const row = id ? await getPolicy(id, signal) : undefined;
@@ -488,6 +499,7 @@ function PolicyWizardDrawer({ id, onClose, registrations, filesystemNames, membe
           </div>
         ) : registrations && (
           <Editor key={row?.revisionExact ?? 'new'}
+            policies={policies}
             initial={{ ...initial, clusterId: byId.get(initial.filesystem)?.cluster?.id }}
             settings={editable?.settings ?? { enabled: true, mode: 'preview' }}
             base={row && { id: row.idExact, revision: row.revisionExact }}

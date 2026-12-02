@@ -130,6 +130,7 @@ test('the daemon serves the compiled console and its real read APIs', { tag: '@d
 });
 
 test('policies show saved values and distinguish empty, filtered, and failed requests', async ({ page }) => {
+  await page.route('**/api/policies/migration-alerts', (route) => route.fulfill({ json: [] }));
   const sendPolicyEvent = await controlPolicyEvents(page);
   await page.route('**/api/filesystems', (route) => route.fulfill({ json: [] }));
   await page.route('**/api/filesystems/management', (route) => route.fulfill({ json: {
@@ -561,6 +562,63 @@ test('the enabled status column filters policies and ignores legacy local drafts
   await expect(disabledRow).toBeVisible();
   await expect(draftRow).toHaveCount(0);
   await expect(statusHeader.locator('.ant-table-filter-trigger.active')).toHaveCount(0);
+});
+
+test('policy rows and details show observed reversals and enabling warns about a reverse policy', async ({ page }) => {
+  const policy = (id: number, name: string, sourcePool: string, targetPool: string, enabled = true, root = '/team') => ({
+    id, idExact: String(id), revision: 1, revisionExact: '1',
+    definition: {
+      apiVersion: 'hsm.storage.io/v1alpha3', kind: 'Policy', metadata: { name },
+      spec: {
+        enabled, target: { filesystem: 'lab-a', objectType: 'file', directoryScope: { root } },
+        trigger: { type: 'periodic', interval: '1h' }, objective: { type: 'exhaust' },
+        rules: { entries: [{ decision: 'execute', match: true,
+          action: { type: 'lustre.pool_migrate', params: { sourcePool, targetPool, maxFileBytes: '1MiB' } } }] },
+        execution: { activation: { mode: 'enforced' }, budget: { run: {
+          maxOperations: 10, maxSubmitAttempts: 10, maxObjectLogicalBytes: '1MiB', maxDuration: '1m',
+        } } },
+      },
+    },
+  });
+  const cooling = policy(51, '自动降温策略', 'hot', 'cold');
+  const warming = policy(52, '自动升温策略', 'cold', 'hot');
+  const pending = policy(53, '待启用策略', 'cold', 'hot', false, '/team/');
+  const separate = policy(54, '其他目录策略', 'cold', 'hot', true, '/team-other');
+  await controlPolicyEvents(page);
+  await page.route('**/api/runs/summary*', (route) => route.fulfill({ json: {
+    total: 0, queued: 0, running: 0, paused: 0, completedLastDay: 0, completedObjects: 0,
+    failedObjects: 0, completedLogicalBytes: '0',
+  } }));
+  await page.route('**/api/policies?configuredOnly=true&includeLatestRun=true', (route) =>
+    route.fulfill({ json: [cooling, warming, pending, separate] }));
+  await page.route('**/api/policies/51?*', (route) => route.fulfill({ json: cooling }));
+  await page.route('**/api/policies/52?*', (route) => route.fulfill({ json: warming }));
+  await page.route('**/api/policies/migration-alerts', (route) => route.fulfill({ json: [{
+    filesystem: 'lab-a', firstPolicyId: '51', secondPolicyId: '52', firstPool: 'cold', secondPool: 'hot',
+    affectedFiles: 12, repeatedFiles: 3, latestRunId: '501', latestAt: '2026-11-28T06:15:00Z',
+  }] }));
+
+  await page.goto('/console/#/policies');
+  for (const name of ['自动降温策略', '自动升温策略']) {
+    await expect(page.getByRole('row').filter({ hasText: name }).getByText('检测到反复迁移')).toBeVisible();
+  }
+  await expect(page.getByRole('row').filter({ hasText: '其他目录策略' }).getByText('乒乓风险')).toHaveCount(0);
+  await page.getByRole('link', { name: '自动降温策略', exact: true }).click();
+  const detail = page.getByRole('dialog', { name: '自动降温策略' });
+  await expect(detail.getByText('检测到反复迁移')).toBeVisible();
+  await expect(detail.getByText(/12 个文件发生往返/)).toBeVisible();
+  await expect(detail.getByRole('link', { name: '查看迁移记录' })).toHaveAttribute('href', '#/runs/501');
+  await detail.getByRole('link', { name: '查看关联策略 · 自动升温策略' }).click();
+  const related = page.getByRole('dialog', { name: '自动升温策略' });
+  await expect(related.getByText('检测到反复迁移')).toBeVisible();
+  await related.getByRole('button', { name: '关闭抽屉' }).click();
+  await page.getByRole('row').filter({ hasText: '待启用策略' }).getByRole('button', { name: '启用', exact: true }).click();
+  const enable = page.getByRole('dialog', { name: '启用' });
+  await expect(enable.getByText('乒乓风险')).toBeVisible();
+  await expect(enable.getByText(/请为两条策略设置源池最短驻留时间/)).toBeVisible();
+  await enable.getByRole('link', { name: '自动降温策略' }).click();
+  await expect(enable).toBeHidden();
+  await expect(detail.getByText('检测到反复迁移')).toBeVisible();
 });
 
 test('editable active policy fits all compact actions without horizontal overflow', async ({ page }) => {

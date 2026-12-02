@@ -14,6 +14,24 @@ export interface PolicyRevision {
 
 const readOptions = { timeout: 15_000, skipErrorHandler: true };
 
+export interface MigrationAlert {
+  filesystem: string;
+  firstPolicyId: string;
+  secondPolicyId: string;
+  firstPool: string;
+  secondPool: string;
+  affectedFiles: number;
+  repeatedFiles: number;
+  latestRunId: string;
+  latestAt: string;
+}
+
+export async function listMigrationAlerts(signal: AbortSignal) {
+  const rows = await request<MigrationAlert[]>('/api/policies/migration-alerts', { ...readOptions, signal });
+  if (!Array.isArray(rows)) throw new Error('迁移告警响应无效');
+  return rows;
+}
+
 export const policyDetailsPath = (id: number | string, revision?: number | string) =>
   revision === undefined ? `/policies/${encodeURIComponent(id)}` :
     `/policies/${encodeURIComponent(id)}/revisions/${encodeURIComponent(revision)}`;

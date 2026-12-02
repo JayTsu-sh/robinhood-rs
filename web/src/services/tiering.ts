@@ -1,6 +1,6 @@
 import { request } from '@umijs/max';
 
-import { policyPoolPair, readEditablePolicy } from '@/domain/tieringPolicy';
+import { policyPoolPair, readEditablePolicy, type DirectoryScope } from '@/domain/tieringPolicy';
 import type { LatestRun } from './executions';
 import type { PolicyRevision } from './policies';
 
@@ -14,6 +14,9 @@ export interface TieringPolicy {
   filesystem: string;
   sourcePool: string;
   targetPool: string;
+  trigger?: string;
+  directoryScope?: DirectoryScope;
+  minResidence?: string;
   latestRun?: LatestRun;
 }
 
@@ -83,7 +86,8 @@ function toTieringPolicy({ idExact, revisionExact, definition, latestRun }: Poli
     enabled: definition.spec.enabled ?? true,
     mode: definition.spec.execution?.activation?.mode ?? 'preview',
     editable: readEditablePolicy(definition) !== null,
-    filesystem: definition.spec.target.filesystem, latestRun,
+    filesystem: definition.spec.target.filesystem, directoryScope: definition.spec.target.directoryScope,
+    trigger: definition.spec.trigger?.type, latestRun,
   }];
 }
 

@@ -46,6 +46,7 @@ pub fn api_routes() -> Router<AppState> {
         )
         .route("/policies", post(create_policy).get(list_policies))
         .route("/policies/events", get(policy_events))
+        .route("/policies/migration-alerts", get(migration_alerts))
         .route(
             "/policies/{id}",
             get(get_policy)
@@ -89,6 +90,11 @@ pub fn api_routes() -> Router<AppState> {
 
 async fn health() -> impl IntoResponse {
     Json(serde_json::json!({ "status": "ok" }))
+}
+
+#[tracing::instrument(skip(state))]
+async fn migration_alerts(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(state.policy_store.migration_alerts().await?))
 }
 
 // ---- /api/metrics ----
@@ -1334,6 +1340,10 @@ impl IntoResponse for ApiError {
             }
             ApiError::Policy(error @ PolicyError::ResourceInUse(_)) => (StatusCode::CONFLICT, error.to_string()),
             ApiError::Policy(error @ PolicyError::ResourceNotFound(_)) => (StatusCode::NOT_FOUND, error.to_string()),
+            ApiError::Policy(PolicyError::MigrationHistoryIndexMissing) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "请在数据库添加迁移历史索引 idx_policy_operations_migration_history".into(),
+            ),
             ApiError::Unauthorized => {
                 return (
                     StatusCode::UNAUTHORIZED,

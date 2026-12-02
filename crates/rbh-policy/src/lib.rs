@@ -44,6 +44,8 @@ pub enum PolicyError {
     InvalidPolicyField { field: &'static str, message: String },
     #[error("database error: {0}")]
     Db(#[from] sqlx::Error),
+    #[error("migration history index is missing")]
+    MigrationHistoryIndexMissing,
     #[error("policy worker lock row is missing")]
     WorkerLockMissing,
     #[error("migration error: {0}")]

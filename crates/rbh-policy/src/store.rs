@@ -18,9 +18,11 @@ use crate::policy::{
 };
 use rbh_entry_store::{EntryStore, FileSystemConfig, FileSystemId};
 
+mod migration_alerts;
 mod policy_execution;
 mod policy_resources;
 mod read_heat;
+pub use migration_alerts::MigrationAlert;
 pub use policy_execution::history::{
     HistoryOperation, HistoryPage, LatestRun, OperationFilter, OperationResults, OperationSearch, OperationState,
     OperationSummary, RunActivationMode, RunHistory, RunReportSnapshot, RunSearch, RunState,
