@@ -185,6 +185,7 @@ export default function Policies() {
             revision={row.revision}
             name={row.name}
             enabled={row.enabled}
+            mode={row.mode}
             latestRun={row.latestRun}
             showDelete
             onRefresh={reloadAll}
@@ -195,7 +196,7 @@ export default function Policies() {
             showNum={0}
             actions={[{
               key: 'history',
-              title: '运行记录',
+              title: '执行记录',
               handle: () => navigate(runHistoryPath(row.id)),
             }]}
           />
@@ -258,7 +259,7 @@ export default function Policies() {
         virtual={false}
         options={[
           { value: 'all', label: '全部运行状态' },
-          { value: 'never', label: '未执行' },
+          { value: 'never', label: '暂无运行记录' },
           ...runStateOptions,
         ]}
       />

@@ -71,7 +71,7 @@ impl PolicyStore {
             catalog_version: (candidate.size, candidate.mtime, candidate.ctime),
             catalog_atime: None,
         };
-        let backend = &self.runtime.as_ref().expect("dispatch requires a runtime").hsm;
+        let backend = self.execution_backend.as_ref().expect("dispatch requires a backend");
         let tick_started = tick_deadline - PolicyTickTask::INTERVAL;
         let mut run_deadline = deadline.at;
         let mut previous: Option<VerifiedNativeCandidate> = None;
@@ -164,16 +164,15 @@ impl PolicyStore {
             return Ok(ControlFlow::Break(SubmissionDeferral::ActuatorBusy.reason()));
         }
         let mut intent = self.pool.begin().await?;
-        let operation = self
-            .reserve_operation(
-                dispatch,
-                candidate,
-                &verified.invocation,
-                &verified.snapshot.generation,
-                None,
-                &mut *intent,
-            )
-            .await?;
+        let operation = Self::reserve_operation(
+            dispatch,
+            candidate,
+            &verified.invocation,
+            &verified.snapshot.generation,
+            None,
+            &mut *intent,
+        )
+        .await?;
         let backend = Arc::clone(backend);
         let mount = dispatch.config.mount_path.clone();
         let (allow, permit) = oneshot::channel();

@@ -8,6 +8,7 @@ import {
 } from '@/domain/tieringPolicy';
 import { distinctNames, type PolicyFilesystem } from '@/services/resourceManagement';
 import { Reason } from '@/services/resourceHealth';
+import { executionMode } from './ExecutionStatus';
 import { formatBytes } from './ResourceStatus';
 
 const options = (labels: Record<string, string>) =>
@@ -199,7 +200,7 @@ function ScopeFields({ allowToggle }: { allowToggle: boolean }) {
           <Typography.Paragraph type="secondary">只处理普通文件，同一 FID 的所有硬链接都须满足范围。</Typography.Paragraph>
           <Form.Item name="root" label="起始目录" required><Input className="console-mono" placeholder="/team" /></Form.Item>
           <Form.Item name="recursive" valuePropName="checked" getValueProps={(value) => ({ checked: value !== false })}>
-            <Checkbox>递归扫描子目录</Checkbox>
+            <Checkbox>包含子目录</Checkbox>
           </Form.Item>
           <Form.List name="excludedSubtrees">
             {(fields, { add, remove }) => (
@@ -271,21 +272,21 @@ function TriggerFields() {
   return (
     <>
       <Form.Item name="trigger" label="启动方式">
-        <Select options={options({ periodic: '定期执行', pool_usage: '源 Pool 容量水位', manual: '仅手动触发' })} virtual={false} />
+        <Select options={options({ periodic: '定期执行', pool_usage: '按源池使用率触发', manual: '仅手动触发' })} virtual={false} />
       </Form.Item>
       {trigger !== 'manual' && (
         <>
           <QuantityFields path={['interval']} label={trigger === 'pool_usage' ? '检测间隔' : '周期'} units={intervalUnits} />
           {trigger === 'pool_usage' ? <Row gutter={16}>
             <Col xs={24} sm={12}>
-              <Form.Item name="highWatermark" label="高水位（%）· 启动"><Input inputMode="numeric" /></Form.Item>
+            <Form.Item name="highWatermark" label="启动时的源池使用率（%）" extra="达到此比例时启动一轮。"><Input inputMode="numeric" /></Form.Item>
             </Col>
             <Col xs={24} sm={12}>
-              <Form.Item name="lowWatermark" label="低水位（%）· 停止"><Input inputMode="numeric" /></Form.Item>
+            <Form.Item name="lowWatermark" label="停止时的源池使用率（%）" extra="降到此比例时停止安排新迁移。"><Input inputMode="numeric" /></Form.Item>
             </Col>
           </Row> : <Row gutter={16}>
             <Col xs={24} sm={12}>
-              <Form.Item name="firstTime" label="首次日内起点">
+              <Form.Item name="firstTime" label="首次运行时间">
                 <Input type="time" />
               </Form.Item>
             </Col>
@@ -296,11 +297,11 @@ function TriggerFields() {
         </>
       )}
       <Form.Item name="windowEnabled" valuePropName="checked">
-        <Checkbox>限制每日准入窗口</Checkbox>
+        <Checkbox>限制每天允许迁移的时间</Checkbox>
       </Form.Item>
       {windowEnabled && (
         <>
-          <Typography.Paragraph type="secondary">窗口限制新动作准入。开始时刻晚于结束时刻时，窗口跨午夜。</Typography.Paragraph>
+          <Typography.Paragraph type="secondary">系统在开始迁移和交换文件布局前检查时段。开始时间晚于结束时间时，时段跨午夜。</Typography.Paragraph>
           <Row gutter={16}>
             <Col xs={24} md={12}>
               <Form.Item name="timezone" label="IANA 时区" required><Input placeholder="Asia/Shanghai" /></Form.Item>
@@ -324,25 +325,28 @@ function ExecutionFields({ settings, setMode }: {
   return (
     <>
       <Row gutter={16}>
-        <Col xs={24} sm={12}><Form.Item name="maxOperations" label="单轮最大操作数"><Input inputMode="numeric" /></Form.Item></Col>
-        <Col xs={24} sm={12}><Form.Item name="maxSubmitAttempts" label="单轮最大提交尝试数"><Input inputMode="numeric" /></Form.Item></Col>
-        <Col xs={24} sm={12}><QuantityFields path={['maxLogicalBytes']} label="单轮最大逻辑数据量" units={sizeUnits} /></Col>
-        <Col xs={24} sm={12}><QuantityFields path={['maxDuration']} label="单轮最大时长" units={durationUnits} /></Col>
-        <Col xs={24} sm={12}><QuantityFields path={['maxFileBytes']} label="单文件逻辑大小上限" units={sizeUnits} /></Col>
+        <Col xs={24} sm={12}><Form.Item name="maxOperations" label="每轮最多安排迁移的文件数"><Input inputMode="numeric" /></Form.Item></Col>
+        <Col xs={24} sm={12}><Form.Item name="maxSubmitAttempts" label="每轮最多迁移尝试次数" extra="包括首次尝试和重试。"><Input inputMode="numeric" /></Form.Item></Col>
+        <Col xs={24} sm={12}><QuantityFields path={['maxLogicalBytes']} label="每轮安排迁移的文件总大小上限" units={sizeUnits} /></Col>
+        <Col xs={24} sm={12}>
+          <QuantityFields path={['maxDuration']} label="评估完成后最多执行多久" units={durationUnits} />
+          <Typography.Text type="secondary">暂停时间不计入。超时后，正在处理的文件仍可能需要确认结果。</Typography.Text>
+        </Col>
+        <Col xs={24} sm={12}><QuantityFields path={['maxFileBytes']} label="每个文件的大小上限" units={sizeUnits} /></Col>
         <Col xs={24} sm={12}><Form.Item name="maxRate" label="带宽上限（MiB/s）"><Input inputMode="numeric" placeholder="不限" /></Form.Item></Col>
-        <Col xs={24} sm={12}><Form.Item name="maxConcurrency" label="同文件系统最大迁移并发"><Input inputMode="numeric" placeholder="1" /></Form.Item></Col>
-        <Col xs={24} sm={12}><Form.Item name="minTargetFree" label="目标 Pool 最低空闲比例（%）"><Input inputMode="numeric" placeholder="不限" /></Form.Item></Col>
-        <Col xs={24} sm={12}><Form.Item name="candidateOrder" label="候选排序">
+        <Col xs={24} sm={12}><Form.Item name="maxConcurrency" label="同一文件系统最多同时迁移的文件数"><Input inputMode="numeric" placeholder="1" /></Form.Item></Col>
+        <Col xs={24} sm={12}><Form.Item name="minTargetFree" label="目标池至少保留的空闲空间（%）"><Input inputMode="numeric" placeholder="不限" /></Form.Item></Col>
+        <Col xs={24} sm={12}><Form.Item name="candidateOrder" label="优先处理哪些文件">
           <Select allowClear placeholder="按 FID" options={options(candidateOrders)} virtual={false} />
         </Form.Item></Col>
-        <Col xs={24} sm={12}><Form.Item name="retries" label="单对象重试次数"><Input inputMode="numeric" placeholder="0" /></Form.Item></Col>
-        <Col xs={24} sm={12}><Form.Item name="pauseErrorRate" label="暂停错误率（%）"><Input inputMode="numeric" placeholder="留空时禁用" /></Form.Item></Col>
-        <Col xs={24} sm={12}><Form.Item name="pauseMinFailures" label="暂停所需最少失败数"><Input inputMode="numeric" /></Form.Item></Col>
+        <Col xs={24} sm={12}><Form.Item name="retries" label="每个文件最多重试次数"><Input inputMode="numeric" placeholder="0" /></Form.Item></Col>
+        <Col xs={24} sm={12}><Form.Item name="pauseErrorRate" label="触发暂停的失败比例（%）"><Input inputMode="numeric" placeholder="留空时禁用" /></Form.Item></Col>
+        <Col xs={24} sm={12}><Form.Item name="pauseMinFailures" label="触发暂停的最少失败文件数"><Input inputMode="numeric" /></Form.Item></Col>
       </Row>
       <Card size="small" title="执行模式">
-        <Form.Item label="执行模式" htmlFor="execution-mode">
+        <Form.Item label="执行模式" htmlFor="execution-mode" extra="只评估模式只计算符合规则的文件。实际迁移模式会处理通过迁移前检查的文件。">
           <Select id="execution-mode" value={settings.mode} onChange={setMode}
-            options={options({ preview: '仅评估（Dry-run）', enforced: '实际执行' })} virtual={false} />
+            options={options({ preview: executionMode('preview', true), enforced: executionMode('enforced', true) })} virtual={false} />
         </Form.Item>
       </Card>
     </>

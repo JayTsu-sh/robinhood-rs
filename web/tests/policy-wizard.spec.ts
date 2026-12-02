@@ -256,18 +256,21 @@ test('the wizard retries a failed preview and displays exact bytes and directory
   for (let step = 0; step < 5; step += 1) {
     await page.getByRole('button', { name: '下一步' }).click();
   }
-  const calculate = page.getByRole('button', { name: '计算预览' });
+  const calculate = page.getByRole('button', { name: '预览匹配结果' });
   const result = page.getByRole('region', { name: '预览结果' });
   await calculate.click();
   await expect(page.getByText('目标池暂不可用', { exact: true })).toBeVisible();
   await expect(result).toHaveCount(0);
 
   await calculate.click();
-  await expect(result).toContainText('9,007,199,254,740,993');
+  const totalSize = result.getByText('8 PiB', { exact: true });
+  await expect(totalSize).toBeVisible();
+  await totalSize.focus();
+  await expect(page.getByRole('tooltip')).toHaveText('9,007,199,254,740,993 B');
   await expect(page.getByText('预览失败', { exact: true })).toHaveCount(0);
   await expect(result).toContainText('链接位于范围外');
   await expect(result).toContainText('链接位于排除子树');
-  await expect(result).toContainText('链接证据不完整');
+  await expect(result).toContainText('无法确认文件的所有路径');
   await expect(result).toContainText('资源修订');
   await expect(result).toContainText('ActionContract');
   await expect(result).toContainText('lustre.pool_migrate · 修订 1');
@@ -351,7 +354,7 @@ test('step 5, preview, and policy details omit governance bindings while keeping
   // Dry-run (preview) mode
   await assertStep5OnlyExecutionMode();
   // Live (enforced) mode
-  await select(page, '执行模式', '实际执行');
+  await select(page, '执行模式', '实际迁移');
   await assertStep5OnlyExecutionMode();
   expect(governanceRequests).toEqual([]);
 
@@ -359,7 +362,7 @@ test('step 5, preview, and policy details omit governance bindings while keeping
   for (const removed of ['执行配置', '授权策略', '审批策略', '逐次运行审批']) {
     await expect(page.getByText(removed)).toHaveCount(0);
   }
-  await page.getByRole('button', { name: '计算预览' }).click();
+  await page.getByRole('button', { name: '预览匹配结果' }).click();
   const previewResult = page.getByRole('region', { name: '预览结果' });
   await expect(previewResult).toBeVisible();
   await expect(previewResult).toContainText('资源修订');
@@ -391,6 +394,31 @@ test('step 5, preview, and policy details omit governance bindings while keeping
   for (const removed of ['执行配置', '授权策略', '审批策略', '逐次运行审批']) {
     await expect(page.getByText(removed)).toHaveCount(0);
   }
+  // 策略概览中四张配置卡片按步骤顺序纵向堆叠、不并排；单次 evaluate 同步读取避免抽屉动画帧差。
+  const expectedSectionTitles = ['文件筛选策略', '冷热分层策略', '触发策略', '执行参数'];
+  const sectionCards = await page.evaluate((titles) => {
+    const titleSet = new Set(titles);
+    return Array.from(document.querySelectorAll('.ant-card'))
+      .map((card) => {
+        const title = card.querySelector('.ant-card-head-title')?.textContent?.trim() ?? '';
+        if (!titleSet.has(title)) return null;
+        const rect = card.getBoundingClientRect();
+        return { title, x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+      })
+      .filter((entry): entry is { title: string; x: number; y: number; width: number; height: number } => entry !== null);
+  }, expectedSectionTitles);
+  expect(sectionCards.map((card) => card.title)).toEqual(expectedSectionTitles);
+  for (const card of sectionCards) {
+    expect(card.width).toBeGreaterThan(0);
+    expect(card.height).toBeGreaterThan(0);
+  }
+  for (let i = 1; i < sectionCards.length; i += 1) {
+    const previous = sectionCards[i - 1];
+    const current = sectionCards[i];
+    expect(current.y).toBeGreaterThanOrEqual(previous.y + previous.height - 1);
+    expect(Math.abs(current.x - previous.x)).toBeLessThanOrEqual(2);
+    expect(Math.abs(current.width - previous.width)).toBeLessThanOrEqual(2);
+  }
   await expect(page.getByText('资源修订')).toBeVisible();
   await expect(page.getByText('lustre.pool_migrate · 修订 1')).toBeVisible();
   await expect(page.getByText('cold-files · 修订 2')).toBeVisible();
@@ -403,6 +431,47 @@ test('step 5, preview, and policy details omit governance bindings while keeping
   }
   await assertStep5OnlyExecutionMode();
   expect(governanceRequests).toEqual([]);
+});
+
+test('a policy with no excludedSubtrees field opens in the wizard with its directory scope', async ({ page }) => {
+  await mockWizardResources(page);
+  const definition = {
+    apiVersion: 'hsm.storage.io/v1alpha3',
+    kind: 'Policy',
+    metadata: { name: 'api-tiering' },
+    spec: {
+      enabled: true,
+      target: {
+        filesystem: 'lab-a',
+        objectType: 'file',
+        directoryScope: { root: '/projects/archive' },
+        where: { all: [{ field: 'object.size', op: 'lte', value: '16MiB' }] },
+      },
+      trigger: { type: 'manual' },
+      objective: { type: 'exhaust' },
+      rules: {
+        defaults: { action: { type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold', maxFileBytes: '16MiB' } } },
+        exclude: [],
+        entries: [{ name: '降温', priority: 1, match: true, decision: 'execute' }],
+      },
+      execution: {
+        activation: { mode: 'enforced' },
+        budget: { run: { maxOperations: 2, maxSubmitAttempts: 2, maxObjectLogicalBytes: '32MiB', maxDuration: '3m' } },
+      },
+    },
+  };
+  const row = { id: 98, idExact: '98', revision: 1, revisionExact: '1', definition, resourceBindings: [] };
+  await mockPolicyOverview(page, [row]);
+  await page.route(/\/api\/policies\/98(?:\?|$)/, (route) => route.fulfill({ json: row }));
+  await page.route('**/api/runs/summary?policyId=98', (route) => route.fulfill({ json: runSummary }));
+
+  await page.goto('/console/#/policies/98');
+  await page.getByRole('link', { name: '编辑策略', exact: true }).click();
+  await expect(page.getByLabel('策略名称')).toHaveValue('api-tiering');
+  await page.getByRole('button', { name: '下一步' }).click();
+  await expect(page.getByLabel('起始目录')).toHaveValue('/projects/archive');
+  await expect(page.getByLabel('排除子目录 1')).toHaveCount(0);
+  await expect(page.getByLabel('数值', { exact: true })).toHaveValue('16');
 });
 
 test('non-editable policy overview preserves directory scope and trigger fallback', async ({ page }) => {
@@ -555,8 +624,8 @@ test('wizard disambiguates whitespace-equivalent filesystem names, hides pool ti
   await page.getByRole('button', { name: '下一步' }).click();
   await page.getByRole('button', { name: '下一步' }).click();
 
-  // 确认与预览：执行模式显示「仅评估」（不出现「仅预览」），且提示新策略保存为启用状态。
-  await expect(page.getByText('仅评估', { exact: true })).toBeVisible();
+  // 确认与预览：执行模式显示「只评估」（不出现「仅预览」），且提示新策略保存为启用状态。
+  await expect(page.getByText('只评估', { exact: true })).toBeVisible();
   await expect(page.getByText('仅预览')).toHaveCount(0);
   await expect(page.getByText('新策略保存为启用状态')).toBeVisible();
   const wizard = drawerTitle(page, '新建策略');
@@ -582,7 +651,7 @@ test('wizard disambiguates whitespace-equivalent filesystem names, hides pool ti
   await expect(detail.getByText('策略原文', { exact: true })).toHaveCount(0);
   await expect(detail.getByRole('button', { name: '启用', exact: true })).toHaveCount(0);
   await expect(detail.getByRole('button', { name: '停用', exact: true })).toHaveCount(0);
-  await expect(detail.getByRole('button', { name: '立即运行' })).toHaveCount(0);
+  await expect(detail.getByRole('button', { name: '运行一次' })).toHaveCount(0);
 });
 
 test('wizard refreshes mounted filesystems and pools while preserving unsaved fields', async ({ page }) => {
@@ -731,6 +800,67 @@ test('partial conflict refresh stays locked through an independent membership re
   await expect(page.getByLabel('起始目录')).toHaveValue('/saved-scope');
 });
 
+test('standalone conditions, flat exclusions, and numeric sizes retain their policy syntax when edited', async ({ page }) => {
+  await mockWizardResources(page);
+  await mockPolicyOverview(page);
+  const definition = {
+    apiVersion: 'hsm.storage.io/v1alpha3',
+    kind: 'Policy',
+    metadata: { name: 'standalone-conditions' },
+    spec: {
+      enabled: true,
+      target: {
+        filesystem: 'lab-a',
+        objectType: 'file',
+        directoryScope: { root: '/cases', excludedSubtrees: ['/cases/excluded'] },
+        where: { field: 'object.path', op: 'glob', value: '/cases/*' },
+      },
+      trigger: { type: 'manual' },
+      objective: { type: 'exhaust' },
+      rules: {
+        defaults: { action: { type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold', maxFileBytes: '16MiB' } } },
+        exclude: [{ field: 'object.uid', op: 'eq', value: 1000 }, { field: 'object.gid', op: 'eq', value: 2000 }],
+        entries: [
+          { name: '保留小文件', priority: 2, decision: 'skip', match: { all: [{ field: 'object.size', op: 'lt', value: 4_194_304 }] } },
+          { name: '大文件降温', priority: 1, decision: 'execute', match: { field: 'object.size', op: 'gte', value: 8_388_608 } },
+        ],
+      },
+      execution: {
+        activation: { mode: 'preview' },
+        budget: { run: { maxOperations: 8, maxSubmitAttempts: 8, maxObjectLogicalBytes: '64MiB', maxDuration: '2m' } },
+      },
+    },
+  };
+  const row = { id: 78, idExact: '78', revision: 1, revisionExact: '1', definition, resourceBindings: [] };
+  await page.route(/\/api\/policies\/78(?:\?|$)/, (route) => route.fulfill({ json: row }));
+  await page.route('**/api/runs/summary?*', (route) => route.fulfill({ json: runSummary }));
+
+  await page.goto('/console/#/policies/78');
+  await page.getByRole('link', { name: '编辑策略' }).click();
+  const next = () => page.getByRole('button', { name: '下一步' }).click();
+  const amounts = page.getByLabel('数值', { exact: true });
+  await next();
+  const pattern = page.getByLabel('路径或名称');
+  await expect(pattern).toHaveValue('/cases/*');
+  await pattern.fill('/cases/*.dat');
+  await expect(amounts.first()).toHaveValue('1000');
+  await amounts.first().fill('1001');
+  await next();
+  await expect(amounts.nth(1)).toHaveValue('8388608');
+  await amounts.nth(1).fill('9000000');
+  for (let step = 0; step < 3; step += 1) await next();
+
+  const saving = page.waitForRequest((request) => request.method() === 'PUT' && new URL(request.url()).pathname === '/api/policies/78');
+  await page.getByRole('button', { name: '保存策略' }).click();
+  const request = await saving;
+  const expected = structuredClone(definition);
+  expected.spec.target.where.value = '/cases/*.dat';
+  expected.spec.rules.exclude[0].value = 1001;
+  expected.spec.rules.entries[1].match.value = 9_000_000;
+  expect(request.postDataJSON()).toEqual(expected);
+  await expect(page).toHaveURL(/#\/policies\/78$/);
+});
+
 test('legacy time comparisons follow their original rules and conditions across edits and reordering', async ({ page }) => {
   const notify = await controlResourceEvents(page);
   await mockWizardResources(page);
@@ -850,7 +980,7 @@ test('the compiled wizard previews and saves a real enabled revision, with exact
   }
   const result = page.getByRole('region', { name: '预览结果' });
   async function preview(expected: number) {
-    await page.getByRole('button', { name: '计算预览' }).click();
+    await page.getByRole('button', { name: '预览匹配结果' }).click();
     await expect(result.locator('.ant-statistic-content').first()).toHaveText(String(expected));
   }
 
@@ -877,13 +1007,13 @@ test('the compiled wizard previews and saves a real enabled revision, with exact
   await select(page, '单位', '秒');
   await page.getByLabel('数值').fill('1');
   await next();
-  await page.getByLabel('限制每日准入窗口').check();
+  await page.getByLabel('限制每天允许迁移的时间').check();
   await page.getByLabel('结束时刻').fill('22:00');
   await next();
   await expect(page.getByText('结束时刻须有效且不同于开始时刻')).toBeVisible();
   await page.getByLabel('结束时刻').fill('06:00');
   await next();
-  await page.getByLabel('单轮最大操作数').fill('11');
+  await page.getByLabel('每轮最多安排迁移的文件数').fill('11');
   await next();
   await expect(page.getByText(/22:00–06:00.*跨午夜/)).toBeVisible();
   await preview(0);
@@ -910,7 +1040,7 @@ test('the compiled wizard previews and saves a real enabled revision, with exact
   await expect(savedDrawer.getByText('已启用', { exact: true })).toBeVisible();
   await expect(savedDrawer.getByRole('button', { name: '启用', exact: true })).toHaveCount(0);
   await expect(savedDrawer.getByRole('button', { name: '停用', exact: true })).toHaveCount(0);
-  await expect(savedDrawer.getByRole('button', { name: '立即运行' })).toHaveCount(0);
+  await expect(savedDrawer.getByRole('button', { name: '运行一次' })).toHaveCount(0);
   const pathMatch = /\/policies\/(\d+)$/.exec(page.url());
   expect(pathMatch).not.toBeNull();
   const id = pathMatch![1];

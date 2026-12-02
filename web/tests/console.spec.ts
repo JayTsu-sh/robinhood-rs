@@ -239,14 +239,14 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await expect(row.getByRole('button', { name: '启用' })).toBeVisible();
   await expect(page.locator('.ant-statistic-content').nth(1)).toHaveText('1');
 
-  await expect(row).toContainText('派发中');
+  await expect(row).toContainText('正在处理文件');
   await expect(row.getByRole('link', { name: '#501' })).toHaveAttribute('href', '#/runs/501');
   const deleteButton = row.getByRole('button', { name: '删除' });
   await expect(deleteButton).toBeDisabled();
   // Minor 11：禁用态删除按钮用 Tooltip 说明原因，避免只有 disabled 没有解释。
   await page.locator('.rbh-disabled-action').hover();
   await expect(page.locator('.ant-tooltip:visible'))
-    .toContainText('策略存在派发中/待核对运行，结束后可删除');
+    .toContainText('等运行结束、文件结果确认后，就可以删除策略');
   await page.mouse.move(0, 0);
   await expect(page.locator('.ant-tooltip:visible')).toHaveCount(0);
   await expect(page.getByText('原生归档')).toHaveCount(0);
@@ -264,7 +264,7 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   const runState = page.getByRole('combobox', { name: '当前或最近运行状态' });
   await runState.press('ArrowDown');
   const options = page.locator(`[id="${await runState.getAttribute('aria-controls')}"]`);
-  await options.getByRole('option', { name: '未执行' }).click();
+  await options.getByRole('option', { name: '暂无运行记录' }).click();
   await expect(row).toBeVisible();
   await page.getByRole('button', { name: '查询' }).click();
   await expect(page.getByText('没有符合筛选条件的策略')).toBeVisible();
@@ -288,6 +288,13 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   runId = 502;
   await sendPolicyEvent('run', '42');
   await expect(row.getByRole('link', { name: '#502' })).toBeVisible();
+
+  // 操作列更多菜单统一命名为「执行记录」，不再出现「运行记录」。
+  await row.getByRole('button', { name: '更多操作' }).click();
+  const moreMenu = page.locator('.ant-dropdown-menu');
+  await expect(moreMenu.getByRole('menuitem', { name: '执行记录', exact: true })).toBeVisible();
+  await expect(moreMenu.getByRole('menuitem', { name: '运行记录' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
 
   // 策略详情：状态标签上移标题行，操作行上方不再重复「修订 9 / 已停用」两枚 chip。
   await page.route((url) => url.pathname === '/api/policies/42', (route) => route.fulfill({ json: {
@@ -387,7 +394,7 @@ test('policies show saved values and distinguish empty, filtered, and failed req
     await confirm.click();
   };
   await submitWithToken();
-  await expect(dialog).toContainText('策略有活动执行或待核对操作');
+  await expect(dialog).toContainText('策略还有进行中的运行或未确认的结果');
   await expect(dialog.getByRole('link', { name: '查看执行记录' })).toHaveAttribute('href', '#/runs/501');
   await expect(confirm).toBeDisabled();
   await dialog.getByRole('button', { name: '取消' }).click();
@@ -728,6 +735,20 @@ test('Lustre resource list shows separate cluster and filesystem columns, pool c
   await expect(cells.nth(7)).toHaveText('—');
   await expect(row.getByRole('button', { name: '存储池异常' })).toHaveCount(0);
   await expect(row).toContainText('配置路径未挂载 Lustre');
+  // 挂载状态与健康状态列统一居中纵向排版与 12px 字号，标签与辅助操作/说明对齐。
+  const mountStatusCell = cells.nth(4).locator('.lustre-status-cell');
+  const healthStatusCell = cells.nth(5).locator('.lustre-status-cell');
+  await expect(mountStatusCell).toHaveCSS('display', 'flex');
+  await expect(mountStatusCell).toHaveCSS('flex-direction', 'column');
+  await expect(mountStatusCell).toHaveCSS('align-items', 'center');
+  await expect(healthStatusCell).toHaveCSS('display', 'flex');
+  await expect(healthStatusCell).toHaveCSS('flex-direction', 'column');
+  await expect(healthStatusCell).toHaveCSS('align-items', 'center');
+  await expect(mountStatusCell.locator('.ant-tag').first()).toHaveCSS('font-size', '12px');
+  await expect(mountStatusCell.locator('.ant-tag').first()).toHaveCSS('margin-right', '0px');
+  await expect(mountStatusCell.getByRole('button', { name: '挂载异常' })).toHaveCSS('font-size', '12px');
+  await expect(healthStatusCell.locator('.ant-tag').first()).toHaveCSS('font-size', '12px');
+  await expect(healthStatusCell.locator('.lustre-cell-note').first()).toHaveCSS('font-size', '12px');
   await row.getByRole('button', { name: '挂载异常' }).press('Enter');
   await expect(page.getByText('连接超时', { exact: true })).toBeVisible();
 
@@ -874,7 +895,7 @@ test('policy overview statistics and run history coalesce repeated SSE notificat
 
   await page.goto('/console/#/policies/42');
   await expect(page.getByRole('heading', { name: 'sse-coalesce', exact: true })).toBeVisible();
-  await expect(page.getByText('历史执行')).toBeVisible();
+  await expect(page.getByText('历史运行次数')).toBeVisible();
 
   // Fire repeated run notifications faster than the 250ms API latency; in-flight requests must complete and converge.
   for (let i = 2; i <= 5; i += 1) {

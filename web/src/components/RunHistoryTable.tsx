@@ -5,7 +5,8 @@ import { Button, Card, Flex, Input, Typography } from 'antd';
 import { useCallback, useMemo, useState } from 'react';
 import CursorResults from '@/components/CursorResults';
 import NoData from '@/components/Display/NoData';
-import { ExecutionStatus, executionElapsed, executionMode, executionTime, executionTrigger, logicalBytes, runStateOptions } from '@/components/ExecutionStatus';
+import { ExecutionStatus, FileBytes, executionMode, executionTime, executionTrigger, runEndLabel, runStateOptions } from '@/components/ExecutionStatus';
+import { RunResultCounts } from '@/components/RunResults';
 import { executionFilters, listRuns, runDetailsPath, type RunFilters, type RunHistory } from '@/services/executions';
 import { policyDetailsPath } from '@/services/policies';
 
@@ -27,44 +28,62 @@ const columns = (detailQuery: string, active: ColumnFilters): ProColumns<RunHist
   ) },
   {
     title: '触发 / 模式', key: 'activationMode', width: 140,
-    filters: [{ text: '仅评估', value: 'preview' }, { text: '正式执行', value: 'enforced' }],
+    filters: [{ text: '只评估', value: 'preview' }, { text: '实际迁移或执行', value: 'enforced' }],
     filteredValue: active.activationMode ? [active.activationMode] : null,
     // 本地不再删行：过滤条件交给后端，避免与游标分页的数据集不一致。
     onFilter: () => true,
     render: (_, row) => (
       <Flex vertical gap={4}>
         <span>{executionTrigger(row)}</span>
-        <Typography.Text type="secondary">{executionMode(row.activationMode)}</Typography.Text>
+        <Typography.Text type="secondary">{executionMode(row.activationMode, row.isPoolMigration)}</Typography.Text>
       </Flex>
     ),
   },
   {
-    title: '调度状态', key: 'state', width: 150,
+    title: '运行状态', key: 'state', width: 165,
     filters: runStateOptions.map(({ value, label }) => ({ text: label, value })),
     filteredValue: active.state ? [active.state] : null,
     onFilter: () => true,
-    render: (_, row) => <ExecutionStatus state={row.state} />,
+    render: (_, row) => (
+      <Flex vertical gap={4} align="start">
+        <ExecutionStatus state={row.state} reason={row.reason} hasPendingOperations={row.hasPendingOperations}
+          isPoolMigration={row.isPoolMigration} />
+        {row.state === 'running' && row.reason === 'migration_reconciliation_pending' && (
+          <Typography.Text type="secondary">已停止安排新迁移</Typography.Text>
+        )}
+      </Flex>
+    ),
   },
-  { title: '开始 / 派发结束', width: 200, render: (_, row) => (
+  { title: '时间', width: 265, render: (_, row) => (
     <Flex vertical gap={4}>
-      <span>{executionTime(row.startedAt)}</span>
-      <Typography.Text type="secondary">{executionTime(row.finishedAt)}</Typography.Text>
+      {row.startedAt && <span>评估完成 {executionTime(row.startedAt)}</span>}
+      {row.finishedAt && (row.state !== 'previewed' || !row.startedAt) && (
+        <Typography.Text type="secondary">{runEndLabel(row)} {executionTime(row.finishedAt)}</Typography.Text>
+      )}
+      {!row.startedAt && !row.finishedAt && <span>已排队 {executionTime(row.createdAt)}</span>}
     </Flex>
   ) },
-  { title: '派发耗时', width: 110, render: (_, row) => executionElapsed(row.startedAt, row.finishedAt) },
-  { title: '候选数 / 估算逻辑量', width: 215, render: (_, row) => (
+  { title: '评估结果', width: 200, render: (_, row) => row.candidateCount == null ? '—' : (
     <Flex vertical gap={4}>
-      <span>{row.candidateCount?.toLocaleString('zh-CN') ?? '—'}</span>
-      <Typography.Text type="secondary">{logicalBytes(row.estimatedBytesExact)}</Typography.Text>
+      <span>符合{row.isPoolMigration ? '迁移' : ''}规则 {row.candidateCount.toLocaleString('zh-CN')} 个</span>
+      <Typography.Text type="secondary">总大小 <FileBytes value={row.estimatedBytesExact} /></Typography.Text>
     </Flex>
   ) },
-  { title: '完成 / 异常 / 待核对', width: 160, render: (_, { operationResults }) => {
-    if (!operationResults) return '—';
-    const { byState, pendingCount } = operationResults;
-    const counts = [byState.completed ?? 0, (byState.failed ?? 0) + (byState.deferred ?? 0) + (byState.unknown ?? 0), pendingCount];
-    return counts.map((count) => count.toLocaleString('zh-CN')).join(' / ');
+  { title: '文件结果', width: 250, render: (_, row) => {
+    if (row.state === 'previewed') return row.isPoolMigration ? '只评估，未移动文件' : '只评估，未执行操作';
+    if (!row.operationResults?.matchedCount) return '—';
+    const { operationResults, isPoolMigration } = row;
+    return (
+      <Flex gap={4} vertical>
+        <RunResultCounts results={operationResults} isPoolMigration={isPoolMigration} />
+        {(operationResults.byState.completed ?? 0) > 0 && (
+          <Typography.Text type="secondary">已{isPoolMigration ? '迁移' : '完成'}文件总大小{' '}
+            <FileBytes value={operationResults.completedLogicalBytes} />
+          </Typography.Text>
+        )}
+      </Flex>
+    );
   } },
-  { title: '完成逻辑量', width: 170, render: (_, { operationResults }) => logicalBytes(operationResults?.completedLogicalBytes ?? null) },
 ];
 
 function RunFilterForm({
@@ -168,7 +187,7 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
       refreshKey={refreshKey} resetKey={variant === 'plain' ? resetKey : undefined}
       refreshable={variant === 'card'}>
       {(rows) => <ProTable columns={tableColumns} rowKey="idExact" dataSource={rows} search={false}
-        options={false} toolBarRender={false} pagination={false} scroll={{ x: 1490 }}
+        options={false} toolBarRender={false} pagination={false} scroll={{ x: 1280 }}
         onChange={(_, tableFilters) => {
           const nextState = tableFilters.state?.[0] == null ? undefined : String(tableFilters.state[0]);
           const nextMode = tableFilters.activationMode?.[0] == null ? undefined : String(tableFilters.activationMode[0]);

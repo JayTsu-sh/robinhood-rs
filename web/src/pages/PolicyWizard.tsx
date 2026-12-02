@@ -373,7 +373,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
             <Button disabled={step === 0 || busy} onClick={() => { setInvalid([]); setStep(step - 1); }}>上一步</Button>
             {step < 5 ? <Button disabled={busy || recoveryRequired} type="primary" onClick={next}>下一步</Button> : (
               <>
-                <Button disabled={busy} loading={!!preview && 'loading' in preview} onClick={runPreview}>计算预览</Button>
+                <Button disabled={busy} loading={!!preview && 'loading' in preview} onClick={runPreview}>预览匹配结果</Button>
                 <Button disabled={reloading} type="primary" loading={saving} onClick={() => submit()}>保存策略</Button>
               </>
             )}

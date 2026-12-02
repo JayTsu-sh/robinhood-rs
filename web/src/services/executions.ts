@@ -7,6 +7,8 @@ export interface LatestRun {
   revision: string;
   state: string;
   startedAt: string | null;
+  reason?: string | null;
+  hasPendingOperations?: boolean;
 }
 
 export interface RunHistory {
@@ -19,12 +21,14 @@ export interface RunHistory {
   policyName: string | null;
   activationMode: string | null;
   policyMode: string | null;
+  isPoolMigration?: boolean;
   reason: string | null;
   candidateCount: number | null;
   estimatedBytesExact: string | null;
   triggerSource: 'scheduled' | 'manual';
   createdAt: string;
   operationResults?: OperationResults;
+  hasPendingOperations?: boolean;
 }
 
 export interface RunDetail extends RunHistory {

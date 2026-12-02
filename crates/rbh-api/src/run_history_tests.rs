@@ -127,6 +127,18 @@ async fn operator_controls_are_persisted_and_history_keeps_file_evidence() {
 #[ignore = "requires isolated MariaDB"]
 async fn run_history_filters_before_paging_and_reads_pinned_revisions() {
     let (entries, server, policy, original_name) = history_fixture("runs").await;
+    sqlx::query(
+        "UPDATE policy_revisions
+         SET definition = JSON_SET(JSON_REMOVE(definition, '$.spec.rules.entries[0].action'),
+             '$.spec.rules.defaults', JSON_OBJECT('action', JSON_OBJECT(
+                 'type', 'lustre.pool_migrate',
+                 'params', JSON_OBJECT('sourcePool', 'hot', 'targetPool', 'cold', 'maxFileBytes', '1GiB'))))
+         WHERE policy_id = ? AND revision = 1",
+    )
+    .bind(policy)
+    .execute(entries.pool())
+    .await
+    .unwrap();
     let old = insert_run(&entries, policy, 1, "finished", "manual").await;
     let recent = insert_run(&entries, policy, 2, "deferred", "scheduled").await;
     let other = history_fixture("runs").await;
@@ -136,12 +148,14 @@ async fn run_history_filters_before_paging_and_reads_pinned_revisions() {
     response.assert_status_ok();
     let page = response.json::<Value>();
     assert_eq!(page["items"][0]["id"], recent);
+    assert_eq!(page["items"][0]["isPoolMigration"], false);
     assert_eq!(page["nextCursor"], recent.to_string());
     let response = server.get(&format!("{list}&beforeId={recent}")).await;
     response.assert_status_ok();
     let page = response.json::<Value>();
     assert_eq!(page["items"].as_array().unwrap().len(), 1);
     assert_eq!(page["items"][0]["id"], old);
+    assert_eq!(page["items"][0]["isPoolMigration"], true);
     assert!(page["nextCursor"].is_null());
     let response = server.get(&format!("{list}&state=finished&runId={old}")).await;
     response.assert_status_ok();
@@ -196,6 +210,7 @@ async fn run_history_filters_before_paging_and_reads_pinned_revisions() {
     assert_eq!(run["policyIdExact"], policy.to_string());
     assert_eq!(run["policyName"], original_name);
     assert_eq!(run["activationMode"], "preview");
+    assert_eq!(run["isPoolMigration"], true);
     assert_eq!(run["policyMode"], "continuous");
     assert_eq!(run["triggerSource"], "manual");
     assert!(run.get("requestedBy").is_none());
@@ -254,6 +269,16 @@ async fn policy_inventory_prefers_active_runs_and_falls_back_to_latest() {
 #[ignore = "requires isolated MariaDB"]
 async fn operation_history_filters_beyond_one_hundred_rows_and_refreshes_layout_evidence() {
     let (entries, server, policy, name) = history_fixture("files").await;
+    sqlx::query(
+        "UPDATE policy_revisions SET definition = JSON_SET(definition, '$.spec.rules.entries[0].action',
+            JSON_OBJECT('type', 'lustre.pool_migrate',
+                'params', JSON_OBJECT('sourcePool', 'hot', 'targetPool', 'cold', 'maxFileBytes', '1GiB')))
+         WHERE policy_id = ? AND revision = 1",
+    )
+    .bind(policy)
+    .execute(entries.pool())
+    .await
+    .unwrap();
     let run = insert_run(&entries, policy, 1, "finished", "manual").await;
     let plan = json!({"sourcePool":"hot","targetPool":"cold","stripeCount":2,"stripeSize":1048576});
     let evidence =
@@ -340,7 +365,13 @@ async fn operation_history_filters_beyond_one_hundred_rows_and_refreshes_layout_
     response.assert_status_ok();
     let row = response.json::<Value>();
     assert_eq!(row["state"], "finished");
+    assert_eq!(row["isPoolMigration"], true);
     assert_eq!(row["hasPendingOperations"], true);
+    let response = server
+        .get(&format!("/api/policies/{policy}?includeLatestRun=true"))
+        .await;
+    response.assert_status_ok();
+    assert_eq!(response.json::<Value>()["latestRun"]["hasPendingOperations"], true);
     assert_eq!(row["operationResults"]["matchedCount"], 103);
     assert_eq!(row["operationResults"]["pendingCount"], 1);
     assert_eq!(row["operationResults"]["completedLogicalBytes"], "909727124728840293");

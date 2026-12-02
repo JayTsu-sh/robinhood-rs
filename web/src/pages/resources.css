@@ -182,6 +182,20 @@
   content: '';
 }
 
+.lustre-status-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.lustre-resources .lustre-status-cell .ant-tag {
+  margin: 0;
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 20px;
+}
+
 .lustre-cell-note,
 .lustre-resources .console-status-reason .ant-typography {
   color: var(--lustre-muted);
@@ -190,6 +204,20 @@
 
 div.lustre-cell-note {
   margin-top: 3px;
+}
+
+.lustre-resources .lustre-status-cell .lustre-cell-note {
+  margin-top: 0;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.lustre-resources .lustre-status-cell .lustre-table-button,
+.lustre-resources .lustre-status-cell .lustre-health-warning {
+  margin-left: 0;
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .lustre-long-value {

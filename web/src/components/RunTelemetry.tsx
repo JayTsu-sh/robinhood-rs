@@ -2,14 +2,10 @@ import { Alert, Card, Descriptions, Flex, Timeline, Typography } from 'antd';
 import { useCallback } from 'react';
 import { getRunTelemetry, type RunDetail } from '@/services/executions';
 import { useInventory } from '@/services/useInventory';
-import { executionElapsed, executionMode, executionTime, executionTrigger, logicalBytes } from './ExecutionStatus';
+import { executionElapsed, executionMode, executionTime, executionTrigger, logicalBytes, runEndLabel } from './ExecutionStatus';
 
 const controlLabels: Record<string, string> = {
   pause: '操作员暂停', resume: '操作员恢复', cancel: '操作员取消',
-};
-
-const endLabels: Record<string, string> = {
-  previewed: '仅评估完成', cancelled: '运行取消', deferred: '运行暂缓', finished: '派发结束',
 };
 
 export default function RunTelemetry({ run, refreshKey }: { run: RunDetail; refreshKey: number }) {
@@ -17,9 +13,10 @@ export default function RunTelemetry({ run, refreshKey }: { run: RunDetail; refr
   const { state } = useInventory(load, load, { keepPrevious: true, refreshKey });
   const telemetry = state.status === 'ready' ? state.data : undefined;
   const events = [
-    { time: Date.parse(run.createdAt), label: '进入运行队列' },
-    ...(run.startedAt ? [{ time: Date.parse(run.startedAt), label: '候选评估完成' }] : []),
-    ...(run.finishedAt ? [{ time: Date.parse(run.finishedAt), label: endLabels[run.state] ?? '运行结束' }] : []),
+    { time: Date.parse(run.createdAt), label: '已排队' },
+    ...(run.startedAt ? [{ time: Date.parse(run.startedAt), label: '评估完成' }] : []),
+    ...(run.finishedAt && (run.state !== 'previewed' || !run.startedAt)
+      ? [{ time: Date.parse(run.finishedAt), label: runEndLabel(run) }] : []),
     ...(telemetry?.controls.map(({ action, occurredAtMillis }) =>
       ({ time: occurredAtMillis, label: controlLabels[action] ?? action })) ?? []),
   ].filter(({ time }) => Number.isFinite(time)).sort((a, b) => a.time - b.time);
@@ -33,7 +30,7 @@ export default function RunTelemetry({ run, refreshKey }: { run: RunDetail; refr
 
   return (
     <Flex vertical gap={12}>
-      {error && <Alert showIcon type="warning" message="读取运行遥测失败" description={error} />}
+      {error && <Alert showIcon type="warning" message="读取运行时间线和统计失败" description={error} />}
       <div className="rbh-run-telemetry">
         <Card className="rbh-card" title={<h2 className="rbh-run-section-title">运行时间线</h2>}>
           <Flex vertical gap={16}>
@@ -45,20 +42,20 @@ export default function RunTelemetry({ run, refreshKey }: { run: RunDetail; refr
                 </Flex>,
               }))} />
               {run.activationMode === 'enforced' && run.startedAt && run.finishedAt && (
-                <Typography.Text type="secondary">评估后历时 {executionElapsed(run.startedAt, run.finishedAt)}</Typography.Text>
+                <Typography.Text type="secondary">从评估完成到上述结束时间，共 {executionElapsed(run.startedAt, run.finishedAt)}</Typography.Text>
               )}
             </div>
             <Descriptions title={<h3 className="rbh-run-section-title">运行信息</h3>} column={1} size="small" items={[
-              { key: 'activation', label: '执行模式', children: executionMode(run.activationMode) },
+              { key: 'activation', label: '执行模式', children: executionMode(run.activationMode, run.isPoolMigration) },
               { key: 'trigger', label: '触发来源', children: executionTrigger(run) },
               ...(policyMode ? [{ key: 'mode', label: '策略模式', children: policyMode }] : []),
             ]} />
           </Flex>
         </Card>
-        {showThroughput && <Card className="rbh-card" title={<h2 className="rbh-run-section-title">完成吞吐趋势</h2>}>
+        {showThroughput && <Card className="rbh-card" title={<h2 className="rbh-run-section-title">每分钟平均完成速度</h2>}>
           {samples.length ? <Flex vertical gap={8}>
-            <Typography.Text type="secondary">按确认完成的分钟汇总逻辑量，折算为 MiB/s。</Typography.Text>
-            <Flex align="end" gap={4} className="rbh-run-chart" role="img" aria-label="每分钟确认完成的逻辑吞吐">
+            <Typography.Text type="secondary">每分钟统计已确认完成的文件大小，折算为 MiB/s。</Typography.Text>
+            <Flex align="end" gap={4} className="rbh-run-chart" role="img" aria-label="每分钟平均完成速度">
               {samples.map(({ minute, mibPerSecond, bytes }) => <div key={minute}
                 title={`${executionTime(minute * 60_000)} · ${mibPerSecond.toFixed(2)} MiB/s · ${logicalBytes(bytes)}`}
                 style={{ height: `${Math.max(2, 100 * mibPerSecond / maxRate)}%` }}
@@ -71,7 +68,7 @@ export default function RunTelemetry({ run, refreshKey }: { run: RunDetail; refr
               </Typography.Text>}
             </Flex>
           </Flex> : <Typography.Text type="secondary">
-            {state.status === 'loading' ? '正在读取完成吞吐数据。' : '暂无已确认完成的吞吐样本。'}
+            {state.status === 'loading' ? '正在读取数据。' : '还没有统计数据。'}
           </Typography.Text>}
         </Card>}
       </div>
