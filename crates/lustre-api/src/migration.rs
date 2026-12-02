@@ -455,7 +455,7 @@ fn open_migration_mount(mount: &Path) -> Result<PoolMount, MigrationError> {
 fn migration_mount_error(error: LustreApiError) -> MigrationError {
     match error {
         LustreApiError::NotALustreMount(_) => MigrationError::Deferred("source_mount_changed"),
-        LustreApiError::Io(error) if error.kind() == io::ErrorKind::NotFound => {
+        LustreApiError::Io(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {
             MigrationError::Deferred("source_mount_changed")
         }
         error => error.into(),
