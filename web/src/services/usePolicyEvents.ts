@@ -1,17 +1,25 @@
 import { useEffect } from 'react';
 
-export function usePolicyEvents(onUpdate: () => void, policyId?: string, enabled = true) {
+/** onGlobalUpdate 接收所有事件；onUpdate 仅接收匹配策略的事件及 open/resync。 */
+export function usePolicyEvents(onUpdate: () => void, policyId?: string, enabled = true, onGlobalUpdate?: () => void) {
   useEffect(() => {
     if (!enabled) return;
     let source: EventSource;
     let batchTimer: number | undefined;
     let reconnectTimer: number | undefined;
 
-    function schedule() {
+    let updateMatched = false;
+
+    function schedule(matched = true) {
+      if (!matched && !onGlobalUpdate) return;
+      updateMatched ||= matched;
       if (batchTimer !== undefined) return;
       batchTimer = window.setTimeout(() => {
         batchTimer = undefined;
-        onUpdate();
+        const matched = updateMatched;
+        updateMatched = false;
+        onGlobalUpdate?.();
+        if (matched) onUpdate();
       }, 150);
     }
 
@@ -21,10 +29,10 @@ export function usePolicyEvents(onUpdate: () => void, policyId?: string, enabled
       connection.addEventListener('open', () => schedule());
       connection.addEventListener('resync', () => schedule());
       connection.addEventListener('policy', ({ data }: MessageEvent<string>) => {
-        if (policyId === undefined || policyId === data) schedule();
+        schedule(policyId === undefined || policyId === data);
       });
       connection.addEventListener('run', ({ data }: MessageEvent<string>) => {
-        if (policyId === undefined || policyId === data) schedule();
+        schedule(policyId === undefined || policyId === data);
       });
       connection.addEventListener('error', () => {
         if (connection.readyState === EventSource.CLOSED) reconnectTimer = window.setTimeout(connect, 5_000);
@@ -37,5 +45,5 @@ export function usePolicyEvents(onUpdate: () => void, policyId?: string, enabled
       window.clearTimeout(batchTimer);
       window.clearTimeout(reconnectTimer);
     };
-  }, [enabled, onUpdate, policyId]);
+  }, [enabled, onUpdate, onGlobalUpdate, policyId]);
 }
