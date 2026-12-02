@@ -495,7 +495,7 @@ impl ResourceAdministration {
             if let Some(expected) = expected {
                 match (exact, result) {
                     (Some(entry), Ok(Some(mount)))
-                        if !entry.stacked
+                        if !entry.is_stacked()
                             && entry.source.as_deref() == Some(expected.as_str())
                             && mount.mount_info_id() == Some(entry.id)
                             && mount.source() == expected =>
@@ -704,7 +704,7 @@ impl ResourceAdministration {
         .await;
         let observed = read_mount_instances();
         let matching_mount = observed.as_ref().ok().and_then(|mounts| {
-            let mount = mounts.get(&path).filter(|mount| !mount.stacked)?;
+            let mount = mounts.get(&path).filter(|mount| !mount.is_stacked())?;
             let source = mount.source.as_deref()?;
             verified_mount_source(&prepared_source, source).then_some((mount.id, source))
         });
@@ -729,7 +729,7 @@ impl ResourceAdministration {
                 && let Some(mount) = mounts.get(&path)
             {
                 tracing::warn!(path = %path.display(), mount_id = mount.id,
-                    actual = ?mount.lustre_source, expected = %prepared_source, stacked = mount.stacked,
+                    actual = ?mount.lustre_source, expected = %prepared_source, stacked = mount.is_stacked(),
                     "could not identify the mount created by the Lustre command");
             }
             discard_new_mount(&path, None, created_directory).await;
@@ -1650,27 +1650,71 @@ fn read_mounts() -> Result<BTreeMap<PathBuf, Option<String>>, ApiError> {
 struct MountEntry {
     id: u64,
     parent_id: u64,
-    stacked: bool,
+    stack: Vec<MountEntry>,
     read_only: bool,
     source: Option<String>,
     lustre_source: Option<String>,
 }
 
-fn visible_exact_mount<'a>(path: &Path, mounts: &'a BTreeMap<PathBuf, MountEntry>) -> Option<&'a MountEntry> {
-    let entry = mounts.get(path).filter(|entry| !entry.stacked)?;
-    let mut child = entry;
-    for ancestor in path.ancestors().skip(1).filter_map(|ancestor| mounts.get(ancestor)) {
-        // An old child can remain in mountinfo after another mount covers
-        // its parent path. Only trust a complete, unstacked parent chain.
-        if ancestor.stacked || child.parent_id != ancestor.id {
+impl MountEntry {
+    fn is_stacked(&self) -> bool {
+        !self.stack.is_empty()
+    }
+
+    fn layers(&self) -> impl Iterator<Item = &Self> {
+        std::iter::once(self).chain(&self.stack)
+    }
+
+    fn visible_layer(&self, parent_id: Option<u64>) -> Option<&Self> {
+        let mut roots = self.layers().filter(|entry| match parent_id {
+            Some(parent) => entry.parent_id == parent,
+            None => !self
+                .layers()
+                .any(|other| other.id == entry.parent_id && other.id != entry.id),
+        });
+        let mut current = roots.next()?;
+        if roots.next().is_some() {
             return None;
         }
-        child = ancestor;
+        for _ in 0..=self.stack.len() {
+            let mut above = self
+                .layers()
+                .filter(|entry| entry.parent_id == current.id && entry.id != current.id);
+            let Some(next) = above.next() else {
+                return Some(current);
+            };
+            if above.next().is_some() {
+                return None;
+            }
+            current = next;
+        }
+        None
     }
-    mounts
-        .get(Path::new("/"))
-        .filter(|root| root.id == child.id)
-        .map(|_| entry)
+}
+
+fn visible_exact_mount<'a>(path: &Path, mounts: &'a BTreeMap<PathBuf, MountEntry>) -> Option<&'a MountEntry> {
+    if !path.is_absolute() {
+        return None;
+    }
+    let target = mounts.get(path)?;
+    let root_path = Path::new("/");
+    let mut current = mounts.get(root_path)?.visible_layer(None)?;
+    if path == root_path {
+        return Some(current);
+    }
+    let ancestors: Vec<_> = path
+        .ancestors()
+        .skip(1)
+        .filter_map(|ancestor| mounts.get(ancestor))
+        .collect();
+    for entry in ancestors.into_iter().rev().skip(1) {
+        // A mount under a covered parent does not affect path traversal.
+        // Follow only stacks attached to the currently visible mount.
+        if entry.layers().any(|layer| layer.parent_id == current.id) {
+            current = entry.visible_layer(Some(current.id))?;
+        }
+    }
+    target.visible_layer(Some(current.id))
 }
 
 fn read_mount_instances() -> Result<BTreeMap<PathBuf, MountEntry>, ApiError> {
@@ -1702,18 +1746,24 @@ fn parse_mount_instances(input: &str) -> BTreeMap<PathBuf, MountEntry> {
                 MountEntry {
                     id,
                     parent_id,
-                    stacked: false,
+                    stack: Vec::new(),
                     read_only: read_only(mount_flags) || read_only(superblock_flags),
                     source,
                     lustre_source,
                 },
             ))
         })
-        .fold(BTreeMap::new(), |mut mounts, (path, mut mount)| {
-            mount.stacked = mounts.contains_key(&path);
-            mounts.insert(path, mount);
-            mounts
-        })
+        .fold(
+            BTreeMap::<PathBuf, MountEntry>::new(),
+            |mut mounts, (path, mut mount)| {
+                if let Some(mut previous) = mounts.remove(&path) {
+                    mount.stack = std::mem::take(&mut previous.stack);
+                    mount.stack.push(previous);
+                }
+                mounts.insert(path, mount);
+                mounts
+            },
+        )
 }
 
 pub(crate) fn registered_mount_present(path: &Path, source: &str) -> Result<bool, ApiError> {
@@ -1728,7 +1778,7 @@ async fn discard_new_mount(path: &Path, mount: Option<(u64, &str)>, created_dire
     let cleanup = async {
         if let Some((id, source)) = mount
             && let Some(current) = read_mount_instances()?.get(path)
-            && !current.stacked
+            && !current.is_stacked()
             && current.id == id
             && current.source.as_deref() == Some(source)
         {
@@ -2167,15 +2217,30 @@ mod mount_diagnostic_tests {
             "7 6 0:7 / /stacked rw - tmpfs tmpfs rw\n",
             "8 7 0:8 / /stacked/data rw - lustre mgs@tcp:/test rw\n",
             "9 1 0:9 / /mnt/ro ro - lustre mgs@tcp:/test rw\n",
+            "10 6 0:10 / /stacked/data rw - lustre hidden@tcp:/test rw\n",
+            "11 6 0:11 / /stacked/hidden rw - lustre hidden@tcp:/test rw\n",
+            "12 1 0:12 / /ambiguous rw - tmpfs tmpfs rw\n",
+            "13 1 0:13 / /ambiguous rw - tmpfs tmpfs rw\n",
+            "14 6 0:14 / /stacked/gap rw - tmpfs tmpfs rw\n",
+            "15 7 0:15 / /stacked/gap/child rw - lustre mgs@tcp:/test rw\n",
         ));
         let visible = visible_exact_mount(Path::new("/srv/top/healthy"), &mounts).unwrap();
         assert_eq!(visible.id, 3);
         assert!(visible.read_only);
         assert!(visible_exact_mount(Path::new("/mnt/ro"), &mounts).unwrap().read_only);
+        assert_eq!(visible_exact_mount(Path::new("/stacked"), &mounts).unwrap().id, 7);
+        assert_eq!(visible_exact_mount(Path::new("/stacked/data"), &mounts).unwrap().id, 8);
+        assert_eq!(
+            visible_exact_mount(Path::new("/stacked/gap/child"), &mounts)
+                .unwrap()
+                .id,
+            15
+        );
         for path in [
             "/srv/top/hidden",
             "/srv/top/hidden/child",
-            "/stacked/data",
+            "/stacked/hidden",
+            "/ambiguous",
             "/srv/top/healthy/alias",
         ] {
             assert!(visible_exact_mount(Path::new(path), &mounts).is_none(), "{path}");
@@ -2189,8 +2254,8 @@ mod mount_diagnostic_tests {
             "11 10 0:2 / /mnt/a rw - lustre other@tcp:/test rw,flock\n",
             "12 1 0:3 / /mnt/b rw - lustre mgs@tcp:/test rw,flock",
         ));
-        assert!(mounts[Path::new("/mnt/a")].stacked);
-        assert!(!mounts[Path::new("/mnt/b")].stacked);
+        assert!(mounts[Path::new("/mnt/a")].is_stacked());
+        assert!(!mounts[Path::new("/mnt/b")].is_stacked());
     }
 
     #[tokio::test]
@@ -2330,8 +2395,15 @@ mod mount_diagnostic_tests {
             .await
             .unwrap();
         let visible = parse_mount_instances(&format!(
-            "1 0 0:1 / / rw - tmpfs tmpfs rw\n601 1 0:2 / {} rw - lustre 192.0.2.1@tcp:/testfs rw",
-            path.display()
+            concat!(
+                "1 0 0:1 / / rw - tmpfs tmpfs rw\n",
+                "2 1 0:2 / {parent} rw - tmpfs tmpfs rw\n",
+                "3 2 0:3 / {parent} rw - tmpfs tmpfs rw\n",
+                "601 3 0:4 / {path} rw - lustre 192.0.2.1@tcp:/testfs rw\n",
+                "602 2 0:5 / {path} rw - lustre 192.0.2.9@tcp:/unrelated rw"
+            ),
+            parent = path.parent().unwrap().display(),
+            path = path.display(),
         ));
         let mut view = observations.get(&id).await.unwrap().unwrap();
         admin
