@@ -244,6 +244,30 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await expect(row.getByRole('button', { name: '启用' })).toBeVisible();
   await expect(page.locator('.ant-statistic-content').nth(1)).toHaveText('1');
 
+  // 顶部「已启用策略」「已停用策略」统计支持点击筛选（与 Lustre 集群一致），完成对象数保持只读。
+  const enabledMetric = page.getByRole('button', { name: '筛选已启用策略' });
+  const disabledMetric = page.getByRole('button', { name: '筛选已停用策略' });
+  await expect(page.getByRole('button', { name: /完成对象/ })).toHaveCount(0);
+  await expect(enabledMetric).toHaveAttribute('aria-pressed', 'false');
+  await enabledMetric.click();
+  await expect(enabledMetric).toHaveAttribute('aria-pressed', 'true');
+  await expect(enabledMetric).toContainText('已启用策略 · 已筛选');
+  await expect(enabledMetric).toHaveCSS('border-left-color', 'rgb(134, 156, 77)');
+  await expect(page).toHaveURL(/#\/policies\?enabled=enabled$/);
+  await expect(page.getByText('没有符合筛选条件的策略')).toBeVisible();
+  await enabledMetric.click();
+  await expect(enabledMetric).toHaveAttribute('aria-pressed', 'false');
+  await expect(page).toHaveURL(/#\/policies$/);
+  await expect(row).toBeVisible();
+  await disabledMetric.click();
+  await expect(disabledMetric).toHaveAttribute('aria-pressed', 'true');
+  await expect(disabledMetric).toContainText('已停用策略 · 已筛选');
+  await expect(page).toHaveURL(/#\/policies\?enabled=disabled$/);
+  await expect(row).toBeVisible();
+  await disabledMetric.click();
+  await expect(disabledMetric).toHaveAttribute('aria-pressed', 'false');
+  await expect(page).toHaveURL(/#\/policies$/);
+
   await expect(row).toContainText('正在处理文件');
   await expect(row.getByRole('link', { name: '#501' })).toHaveAttribute('href', '#/runs/501');
   const deleteButton = row.getByRole('button', { name: '删除' });
@@ -863,7 +887,6 @@ test('policy overview statistics and run history coalesce repeated SSE notificat
       idExact: '42',
       revisionExact: '1',
       definition,
-      resourceBindings: [],
       latestRun: { id: String(latestRunId), revision: '1', state: 'previewed', startedAt: '2026-12-01T08:00:00Z' },
     },
   }));
@@ -965,7 +988,6 @@ test('policy execution history disables pagination during delayed page loads and
       idExact: '42',
       revisionExact: '1',
       definition,
-      resourceBindings: [],
       latestRun: { id: '301', revision: '1', state: 'previewed', startedAt: '2026-12-01T08:00:00Z' },
     },
   }));

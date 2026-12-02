@@ -14,7 +14,7 @@ use crate::PolicyError;
 use crate::policy::{
     self, CompiledPolicy, PreviewResult,
     heat::{HeatProfile, ReadHeatConfig},
-    resources::ResourceBinding,
+    resources::{ResourceBinding, ResourceKind},
 };
 use rbh_entry_store::{EntryStore, FileSystemConfig, FileSystemId};
 
@@ -70,6 +70,7 @@ pub struct PolicyRevision {
     pub id_exact: String,
     pub revision_exact: String,
     pub definition: Json<serde_json::Value>,
+    #[serde(skip_serializing)]
     pub resource_bindings: Option<Json<Vec<ResourceBinding>>>,
     #[sqlx(skip)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -434,7 +435,15 @@ impl PolicyStore {
         record_policy_revision(
             &mut tx,
             id,
-            row.resource_bindings.map(|bindings| bindings.0).unwrap_or_default(),
+            row.resource_bindings
+                .map(|bindings| {
+                    bindings
+                        .0
+                        .into_iter()
+                        .filter(|binding| binding.kind == ResourceKind::Selector)
+                        .collect()
+                })
+                .unwrap_or_default(),
         )
         .await?;
         tx.commit().await?;
@@ -544,14 +553,7 @@ impl PolicyStore {
             .compile_revision(policy::parse(&row.definition)?, &bindings)
             .await?;
         policy
-            .preview_with_heat(
-                entries,
-                row.revision,
-                bindings,
-                self.read_heat.get(&policy.filesystem),
-                fid,
-                true,
-            )
+            .preview_with_heat(entries, row.revision, self.read_heat.get(&policy.filesystem), fid, true)
             .await
     }
 
@@ -564,7 +566,7 @@ impl PolicyStore {
         tracing::Span::current().record("filesystem", tracing::field::display(input.filesystem()));
         self.ensure_configured(input.filesystem())?;
         let mut tx = self.pool.begin_with("START TRANSACTION READ ONLY").await?;
-        let (policy, bindings) = Self::bind_policy(&mut tx, input).await?;
+        let (policy, _) = Self::bind_policy(&mut tx, input).await?;
         tx.commit().await?;
         let migration = policy
             .pool_migration()
@@ -580,30 +582,15 @@ impl PolicyStore {
             migration.validate_pools(&config.mount_path).await?;
         }
         policy
-            .preview_with_heat(
-                entries,
-                (),
-                bindings,
-                self.read_heat.get(&policy.filesystem),
-                None,
-                true,
-            )
+            .preview_with_heat(entries, (), self.read_heat.get(&policy.filesystem), None, true)
             .await
     }
 
     async fn preview_compiled<Revision>(
-        &self, entries: &EntryStore, policy: &CompiledPolicy, revision: Revision, bindings: Vec<ResourceBinding>,
-        fid: Option<lustre_api::LuFid>,
+        &self, entries: &EntryStore, policy: &CompiledPolicy, revision: Revision, fid: Option<lustre_api::LuFid>,
     ) -> Result<PreviewResult<Revision>, PolicyError> {
         policy
-            .preview_with_heat(
-                entries,
-                revision,
-                bindings,
-                self.read_heat.get(&policy.filesystem),
-                fid,
-                false,
-            )
+            .preview_with_heat(entries, revision, self.read_heat.get(&policy.filesystem), fid, false)
             .await
     }
 }

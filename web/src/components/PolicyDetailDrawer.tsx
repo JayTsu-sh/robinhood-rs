@@ -4,7 +4,7 @@ import { Alert, Button, Card, Descriptions, Flex, Spin, Tag } from 'antd';
 import { useCallback, useState, type ReactNode } from 'react';
 import { executionTime, LatestRunLink, logicalBytes } from '@/components/ExecutionStatus';
 import InventoryStatistics from '@/components/InventoryStatistics';
-import { PolicyBindings, PolicyConfiguration } from '@/components/PolicyConfiguration';
+import { PolicyConfiguration } from '@/components/PolicyConfiguration';
 import RightDrawerDetail from '@/components/RightDrawerDetail';
 import RunHistoryTable from '@/components/RunHistoryTable';
 import { policyPoolPair, readEditablePolicy } from '@/domain/tieringPolicy';
@@ -75,7 +75,6 @@ function Overview({ row, filesystemName, historical, actions, refreshKey, onOpen
         ]} />
       </Card>
       {decoded && <PolicyConfiguration values={decoded.values} settings={decoded.settings} omitBasics layout="grid" />}
-      <PolicyBindings bindings={row.resourceBindings} columns={{ xs: 1, sm: 2, lg: 3 }} />
     </Flex>
   );
 }

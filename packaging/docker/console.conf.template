@@ -1,7 +1,7 @@
 # Publish console operations from the daemon's private Unix socket.
 map "$request_method:$uri" $rbh_console_api_allowed {
     default 0;
-    ~^(GET|HEAD):/api/(health|filesystems|policies|runs|action-contracts|selectors)(/|$) 1;
+    ~^(GET|HEAD):/api/(health|filesystems|policies|runs|selectors)(/|$) 1;
     ~^POST:/api/filesystems/(management(/[^/]+)?|refresh)$ 1;
     ~^POST:/api/policies(/preview|/[0-9]+/(preview|run))?$ 1;
     ~^POST:/api/runs/[0-9]+/control$ 1;

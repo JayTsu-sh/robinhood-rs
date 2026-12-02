@@ -7,11 +7,10 @@ import ActionColumn from '@/components/Display/ActionColumn';
 import NoData from '@/components/Display/NoData';
 import { LatestRunLink, runStateOptions } from '@/components/ExecutionStatus';
 import InventoryPage from '@/components/InventoryPage';
-import InventoryStatistics from '@/components/InventoryStatistics';
 import PolicyDetailDrawer from '@/components/PolicyDetailDrawer';
 import PolicyWizardDrawer from '@/pages/PolicyWizard';
 import PolicyExecutionActions from '@/components/PolicyExecutionActions';
-import type { StatisticIconKind } from '@/components/Statistic';
+import { StatisticInline, statisticIcon, type StatisticItem } from '@/components/Statistic';
 import { getRunStatistics, runHistoryPath } from '@/services/executions';
 import { policyDetailsPath, policyEditPath } from '@/services/policies';
 import { filesystemDetailsPath, listTieringPolicies, type TieringPolicy } from '@/services/tiering';
@@ -233,10 +232,39 @@ export default function Policies() {
     matchesQuery([row.name, row.id, row.filesystem, policyFilesystemLabel(names, row.filesystem), row.sourcePool, row.targetPool]) &&
     (applied.runState === 'all' || (row.latestRun?.state ?? 'never') === applied.runState),
   );
-  const statItems: [string, number | string, StatisticIconKind?][] = [
-    ['已启用策略', scopedRows.filter((row) => row.enabled).length, 'success'],
-    ['已停用策略', scopedRows.filter((row) => !row.enabled).length],
-    ['近 24 小时全局完成对象', stats?.completedLastDay ?? '—', 'success'],
+  function toggleStatusFilter(target: 'enabled' | 'disabled') {
+    const next = new URLSearchParams(params);
+    if (statusFilter === target) next.delete('enabled'); else next.set('enabled', target);
+    setParams(next);
+    setPage(1);
+  }
+
+  const statItems: StatisticItem[] = [
+    {
+      key: 'enabled',
+      title: statusFilter === 'enabled' ? '已启用策略 · 已筛选' : '已启用策略',
+      value: scopedRows.filter((row) => row.enabled).length,
+      icon: statisticIcon('success'),
+      accent: 'success',
+      active: statusFilter === 'enabled',
+      ariaLabel: '筛选已启用策略',
+      onClick: () => toggleStatusFilter('enabled'),
+    },
+    {
+      key: 'disabled',
+      title: statusFilter === 'disabled' ? '已停用策略 · 已筛选' : '已停用策略',
+      value: scopedRows.filter((row) => !row.enabled).length,
+      accent: 'muted',
+      active: statusFilter === 'disabled',
+      ariaLabel: '筛选已停用策略',
+      onClick: () => toggleStatusFilter('disabled'),
+    },
+    {
+      key: 'completedLastDay',
+      title: '近 24 小时全局完成对象',
+      value: stats?.completedLastDay ?? '—',
+      icon: statisticIcon('success'),
+    },
   ];
 
   // 工具栏左组：新建策略锚点（保留链接语义）在最左，其后是 URL 来源标签。
@@ -318,7 +346,7 @@ export default function Policies() {
         refreshError={state.status === 'ready' ? state.refreshError : undefined}
         retry={reloadAll}
       >
-        <InventoryStatistics variant="inline" items={statItems} className="rbh-policy-statistics" />
+        <StatisticInline items={statItems} className="rbh-policy-statistics" />
 
         {/* 页面专属 class：窄屏工具栏规则收窄到本页表卡，不外溢到共享表卡。 */}
         <div className="rbh-table-panel rbh-policies-panel">

@@ -69,6 +69,10 @@ test('creates a Lustre mount even when a background read fails during editing', 
   await expect(form.getByLabel('挂载路径')).toHaveCount(0);
   await form.getByRole('button', { name: '添加', exact: true }).click();
   await expect(form.getByLabel('集群名称')).toHaveAttribute('aria-invalid', 'true');
+  await expect(form.getByText('请输入 Lustre 文件系统名称')).toBeVisible();
+  await form.getByLabel('Lustre 文件系统名称').fill('too-long-fs');
+  await expect(form.getByText('仅支持 1–8 位英文字母、数字、下划线或连字符')).toBeVisible();
+  await expect(form.getByText('[A-Za-z0-9_-]')).toHaveCount(0);
   await form.getByLabel('集群名称').fill(record.cluster.name);
   await expect(form.getByText('创建新集群', { exact: false })).toBeVisible();
   await expect(form.getByLabel('接入方式')).toHaveCount(0);
