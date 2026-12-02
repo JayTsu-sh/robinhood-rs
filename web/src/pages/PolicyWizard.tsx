@@ -317,7 +317,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
     <div className="rbh-wizard">
       <div className="rbh-wizard-scroll" ref={scrollRef}>
         <Card className="rbh-card rbh-wizard-steps">
-          <Steps current={step} onChange={(index) => { setStep(index); setInvalid([]); }}
+          <Steps current={step} labelPlacement="vertical" onChange={(index) => { setStep(index); setInvalid([]); }}
             items={steps.map(({ short }, index) => ({
               title: short, disabled: index > confirmed || busy, status: index < confirmed && index !== step ? 'finish' : undefined,
             }))} />
