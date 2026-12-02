@@ -29,6 +29,18 @@ function StorageTableScroll({ label, children }: { label: string; children: Reac
   return <div className="storage-table-scroll" role="group" aria-label={label} tabIndex={0}>{children}</div>;
 }
 
+function StorageCapacity({ capacity, label }: { capacity?: Capacity; label: string }) {
+  const sample = capacity?.sample;
+  return <CapacityBar label={label} sample={sample ? {
+    total: sample.totalBytes,
+    used: sample.usedBytes,
+    available: sample.availableBytes,
+    ratio: sample.usedRatio,
+  } : null} unavailable={sample
+    ? Math.max(sample.totalBytes - sample.usedBytes - sample.availableBytes, 0)
+    : undefined} />;
+}
+
 export default function ResourceStorage({ resource, now }: {
   resource: FilesystemResource;
   now: number;
@@ -70,18 +82,7 @@ export default function ResourceStorage({ resource, now }: {
       // 池级「容量构成」：已用 + 可用 + 不可用三维；列宽保证条、百分比与内联数据不挤压。
       title: '容量构成', width: poolWidths.capacity,
       // 与列表 / OST / MDT 共用同一容量条组件与格式化，避免存储池出现第二套口径。
-      render: (_, { capacity }) => {
-        const sample = capacity?.sample;
-        return <CapacityBar label="存储池容量使用率" sample={sample ? {
-          total: sample.totalBytes,
-          used: sample.usedBytes,
-          available: sample.availableBytes,
-          ratio: sample.usedRatio,
-        } : null} unavailable={sample
-          // 池级统计包含「不可用」维度；由调用方显式传入，组件不做全局推算。
-          ? Math.max(sample.totalBytes - sample.usedBytes - sample.availableBytes, 0)
-          : undefined} />;
-      },
+      render: (_, { capacity }) => <StorageCapacity capacity={capacity} label="存储池容量使用率" />,
     },
     {
       // 采集状态与时间拆成两列：状态是 pill（无边框胶囊），时间单独成列、单行展示。
@@ -111,7 +112,7 @@ export default function ResourceStorage({ resource, now }: {
       ) : <Typography.Text type="secondary">{membershipUnknown ? '池成员未知' : '未加入存储池'}</Typography.Text>,
     },
     {
-      // OST 级「容量使用」只有已用 + 可用两维（严禁出现「不可用」）。
+      // OST 与存储池使用相同的容量构成口径。
       title: '容量使用', width: ostWidths.capacity,
       // 原「总容量/已用/可用/使用率」四列合并为一条容量条，仍按使用率排序。
       sorter: (a, b, order) => {
@@ -120,15 +121,7 @@ export default function ResourceStorage({ resource, now }: {
         if (left !== undefined && right !== undefined) return left - right;
         return (Number(left === undefined) - Number(right === undefined)) * (order === 'descend' ? -1 : 1);
       },
-      render: (_, { capacity }) => {
-        const sample = capacity?.sample;
-        return <CapacityBar label="OST 容量使用率" sample={sample ? {
-          total: sample.totalBytes,
-          used: sample.usedBytes,
-          available: sample.availableBytes,
-          ratio: sample.usedRatio,
-        } : null} />;
-      },
+      render: (_, { capacity }) => <StorageCapacity capacity={capacity} label="OST 容量使用率" />,
     },
     {
       title: '采集状态', width: ostWidths.state,
