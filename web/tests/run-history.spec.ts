@@ -182,10 +182,10 @@ test('execution history opens a pinned run and refreshes operations after dispat
   const runInfoCard = runContent.locator('.ant-card.rbh-card').first();
   await expect(runInfoCard).toHaveCSS('border-top-width', '0px');
   await expect(runInfoCard.locator('.ant-card-head')).toHaveCSS('border-bottom-width', '1px');
-  // 同一帧读取标题和抽屉坐标，避免入场动画在两次 boundingBox 之间推进。
+  // 两个矩形在同一次页面执行中读取，避免 Drawer 动画推进导致跨帧坐标不可比。
   await expect.poll(() => runInfoCard.locator('.ant-card-head-title').first().evaluate((title) => {
     const drawer = title.closest('[role="dialog"]');
-    if (!drawer) throw new Error('Run detail drawer is missing');
+    if (!drawer) return Infinity;
     return Math.abs(title.getBoundingClientRect().x - drawer.getBoundingClientRect().x - 32);
   })).toBeLessThanOrEqual(2);
   // 列表与详情路由复用同一实例：打开详情不重取列表。
