@@ -952,11 +952,22 @@ test('runs page coalesces delayed SSE refreshes without resetting its cursor sta
   await expect(page.getByRole('link', { name: '#301', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '下一页' }).click();
   await expect(page.getByRole('link', { name: '#201', exact: true })).toBeVisible();
+  // 无关策略事件只刷新全局统计，不重读筛选后的列表。
+  const readsBeforeUnrelated = reads.length;
+  const summariesBeforeUnrelated = summaries;
+  count = 9;
+  await send('run', '99');
+  await expect(page.locator('.ant-statistic-content-value').nth(2)).toHaveText('9');
+  expect(summaries).toBeGreaterThan(summariesBeforeUnrelated);
+  expect(reads).toHaveLength(readsBeforeUnrelated);
+  await expect(page.getByText('第 2 页')).toBeVisible();
   const initialReads = reads.length;
   const initialSummaries = summaries;
   for (let i = 2; i <= 8; i++) {
     count = i;
     await send('run', '42');
+    // 同一防抖窗口末尾的无关事件不得覆盖已匹配的刷新标记。
+    if (i === 8) await send('run', '99');
     await new Promise((resolve) => setTimeout(resolve, 80));
   }
   await expect(page.getByRole('row').filter({ hasText: '#201' })).toContainText('规则 8 个');
@@ -966,6 +977,12 @@ test('runs page coalesces delayed SSE refreshes without resetting its cursor sta
   expect(reads.length - initialReads).toBeGreaterThan(0);
   expect(reads.length - initialReads).toBeLessThanOrEqual(5);
   expect(summaries - initialSummaries).toBeLessThanOrEqual(5);
+  // resync 必须补偿当前页，即使没有匹配策略 ID 的增量事件。
+  count = 10;
+  await send('resync');
+  await expect(page.getByRole('row').filter({ hasText: '#201' })).toContainText('规则 10 个');
+  await expect(page.locator('.ant-statistic-content-value').nth(2)).toHaveText('10');
+  await expect(page.getByText('第 2 页')).toBeVisible();
   await page.getByRole('button', { name: '上一页' }).click();
   await expect(page.getByRole('link', { name: '#301', exact: true })).toBeVisible();
   await expect(page.getByText('第 1 页')).toBeVisible();
