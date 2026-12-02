@@ -435,6 +435,47 @@ test('step 5, preview, and policy details omit governance bindings while keeping
   expect(governanceRequests).toEqual([]);
 });
 
+test('a policy with no excludedSubtrees field opens in the wizard with its directory scope', async ({ page }) => {
+  await mockWizardResources(page);
+  const definition = {
+    apiVersion: 'hsm.storage.io/v1alpha3',
+    kind: 'Policy',
+    metadata: { name: 'api-tiering' },
+    spec: {
+      enabled: true,
+      target: {
+        filesystem: 'lab-a',
+        objectType: 'file',
+        directoryScope: { root: '/projects/archive' },
+        where: { all: [{ field: 'object.size', op: 'lte', value: '16MiB' }] },
+      },
+      trigger: { type: 'manual' },
+      objective: { type: 'exhaust' },
+      rules: {
+        defaults: { action: { type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold', maxFileBytes: '16MiB' } } },
+        exclude: [],
+        entries: [{ name: '降温', priority: 1, match: true, decision: 'execute' }],
+      },
+      execution: {
+        activation: { mode: 'enforced' },
+        budget: { run: { maxOperations: 2, maxSubmitAttempts: 2, maxObjectLogicalBytes: '32MiB', maxDuration: '3m' } },
+      },
+    },
+  };
+  const row = { id: 98, idExact: '98', revision: 1, revisionExact: '1', definition, resourceBindings: [] };
+  await mockPolicyOverview(page, [row]);
+  await page.route(/\/api\/policies\/98(?:\?|$)/, (route) => route.fulfill({ json: row }));
+  await page.route('**/api/runs/summary?policyId=98', (route) => route.fulfill({ json: runSummary }));
+
+  await page.goto('/console/#/policies/98');
+  await page.getByRole('link', { name: '编辑策略', exact: true }).click();
+  await expect(page.getByLabel('策略名称')).toHaveValue('api-tiering');
+  await page.getByRole('button', { name: '下一步' }).click();
+  await expect(page.getByLabel('起始目录')).toHaveValue('/projects/archive');
+  await expect(page.getByLabel('排除子目录 1')).toHaveCount(0);
+  await expect(page.getByLabel('数值', { exact: true })).toHaveValue('16');
+});
+
 test('non-editable policy overview preserves directory scope and trigger fallback', async ({ page }) => {
   const nonEditableDefinition = {
     apiVersion: 'hsm.storage.io/v1alpha3',
