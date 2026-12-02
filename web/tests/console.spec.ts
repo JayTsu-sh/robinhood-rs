@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import type { ResourceRegistration } from '../src/services/resourceManagement';
 import type { FilesystemResource } from '../src/services/tiering';
 import { drawerTitle, pageTitle } from './page-title';
 import { controlPolicyEvents, controlResourceEvents, installMockEventSource } from './resource-events';
@@ -39,13 +40,16 @@ test('retired migration preview bookmarks return to the policies list', async ({
 });
 
 test('the daemon serves the compiled console and its real read APIs', { tag: '@daemon' }, async ({ page, request }) => {
-  const [policyResponse, resourceResponse] = await Promise.all([
+  const [policyResponse, resourceResponse, registrationResponse] = await Promise.all([
     request.get('/api/policies?configuredOnly=true'),
     request.get('/api/filesystems'),
+    request.get('/api/filesystems/management'),
   ]);
   expect(policyResponse.ok()).toBe(true);
   expect(resourceResponse.ok()).toBe(true);
+  expect(registrationResponse.ok()).toBe(true);
   const resources: FilesystemResource[] = await resourceResponse.json();
+  const { resources: registrations }: { resources: ResourceRegistration[] } = await registrationResponse.json();
   const policies: {
     id: number;
     revision: number;
@@ -84,7 +88,17 @@ test('the daemon serves the compiled console and its real read APIs', { tag: '@d
     await expect(row).toContainText(`${pair?.sourcePool} → ${pair?.targetPool}`);
     await expect(row).toContainText(spec.enabled === false ? '已停用' : '已启用');
     await expect(row.getByRole('cell').nth(0)).toHaveText(String(id));
-    await expect(row.getByRole('cell').nth(3)).toHaveText(spec.target.filesystem);
+    const filesystem = spec.target.filesystem;
+    const registration = registrations.find(({ id }) => id === filesystem);
+    if (process.env.RBH_CONSOLE_REQUIRE_LIVE_DATA === '1') {
+      expect(registration, 'the saved policy must refer to a registered filesystem').toBeDefined();
+    }
+    const filesystemLink = row.getByRole('cell').nth(3).getByRole('link');
+    const label = registration
+      ? `${registration.cluster?.name ?? '未归属'} / ${registration.name || filesystem}`
+      : `未注册 / ${filesystem}`;
+    await expect(filesystemLink).toContainText(label);
+    await expect(filesystemLink).toHaveAttribute('href', `#/resources/detail?${new URLSearchParams({ filesystem })}`);
   }
   const nav = page.getByRole('navigation', { name: '控制台导航' });
   await nav.getByRole('link', { name: 'Lustre 集群' }).click();
