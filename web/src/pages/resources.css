@@ -149,14 +149,14 @@
   align-items: center;
   gap: 5px;
   margin: 0 4px 2px 0;
-  padding: 2px 7px;
+  padding: 0 8px;
   border-color: transparent;
   border-radius: 5px;
   background: #edf1f6;
   color: #506176;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  line-height: 1.5;
+  line-height: 20px;
 }
 
 .lustre-resources .ant-table-cell .ant-tag-success {
@@ -182,14 +182,38 @@
   content: '';
 }
 
+.lustre-status-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.lustre-resources .lustre-status-cell .ant-tag {
+  margin: 0;
+}
+
 .lustre-cell-note,
 .lustre-resources .console-status-reason .ant-typography {
   color: var(--lustre-muted);
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 18px;
 }
 
 div.lustre-cell-note {
   margin-top: 3px;
+}
+
+.lustre-status-cell div.lustre-cell-note {
+  margin-top: 0;
+  text-align: center;
+}
+
+.lustre-resources .lustre-status-cell .lustre-table-button,
+.lustre-resources .lustre-status-cell .lustre-health-warning {
+  margin-left: 0;
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .lustre-long-value {

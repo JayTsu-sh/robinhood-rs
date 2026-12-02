@@ -1,5 +1,5 @@
 import { policyFilesystemLabel } from '@/services/resourceManagement';
-import { Card, Col, Descriptions, Empty, Flex, Row, Typography } from 'antd';
+import { Card, Descriptions, Empty, Flex, Typography } from 'antd';
 import {
   candidateOrders, comparisons, conditionFields, namespaceComparisons, quantityText, steps,
   type ConditionGroup, type PolicySettings, type WizardValues,
@@ -16,14 +16,10 @@ function conditions(group: ConditionGroup, empty: string) {
 
 type SectionId = (typeof steps)[number]['id'];
 
-function gridSpan(id: SectionId) {
-  return id === 'filter' || id === 'trigger' ? 12 : 24;
-}
-
 function sectionColumns(id: SectionId, grid: boolean) {
   if (!grid) return 1;
   if (id === 'execution') return { xs: 1, sm: 2, lg: 3 };
-  if (id === 'filter') return { xs: 1, md: 2 };
+  if (id === 'filter' || id === 'trigger') return { xs: 1, md: 2 };
   return 1;
 }
 
@@ -81,7 +77,7 @@ export function PolicyConfiguration({
   if (!sections.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚无已确认配置" />;
   const grid = layout === 'grid';
   const renderCard = ({ step, items }: (typeof sections)[number]) => (
-    <Card key={step.id} size="small" title={step.title} style={grid ? { height: '100%' } : undefined}>
+    <Card key={step.id} size="small" title={step.title}>
       <Descriptions size="small" column={sectionColumns(step.id, grid)} items={items.map(([label, value]) => ({
         key: label,
         label,
@@ -91,22 +87,7 @@ export function PolicyConfiguration({
     </Card>
   );
 
-  if (!grid) {
-    return <Flex vertical gap={12}>{sections.map(renderCard)}</Flex>;
-  }
-  const ordered = [
-    ...sections.filter(({ step }) => step.id === 'filter' || step.id === 'trigger'),
-    ...sections.filter(({ step }) => step.id !== 'filter' && step.id !== 'trigger'),
-  ];
-  return (
-    <Row gutter={[12, 12]}>
-      {ordered.map((section) => (
-        <Col key={section.step.id} xs={24} lg={gridSpan(section.step.id)}>
-          {renderCard(section)}
-        </Col>
-      ))}
-    </Row>
-  );
+  return <Flex vertical gap={12}>{sections.map(renderCard)}</Flex>;
 }
 
 export function PolicyBindings({ bindings, columns = 1 }: {

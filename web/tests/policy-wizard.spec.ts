@@ -393,6 +393,15 @@ test('step 5, preview, and policy details omit governance bindings while keeping
   for (const removed of ['执行配置', '授权策略', '审批策略', '逐次运行审批']) {
     await expect(page.getByText(removed)).toHaveCount(0);
   }
+  // 策略概览中「文件筛选策略」与「触发策略」纵向堆叠、不并排。
+  const filterCard = page.locator('.ant-card', { has: page.locator('.ant-card-head-title', { hasText: '文件筛选策略' }) });
+  const triggerCard = page.locator('.ant-card', { has: page.locator('.ant-card-head-title', { hasText: '触发策略' }) });
+  const [filterBox, triggerBox] = await Promise.all([filterCard.boundingBox(), triggerCard.boundingBox()]);
+  expect(filterBox).not.toBeNull();
+  expect(triggerBox).not.toBeNull();
+  expect(triggerBox!.y).toBeGreaterThanOrEqual(filterBox!.y + filterBox!.height);
+  expect(Math.abs(triggerBox!.x - filterBox!.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(triggerBox!.width - filterBox!.width)).toBeLessThanOrEqual(2);
   await expect(page.getByText('资源修订')).toBeVisible();
   await expect(page.getByText('lustre.pool_migrate · 修订 1')).toBeVisible();
   await expect(page.getByText('cold-files · 修订 2')).toBeVisible();

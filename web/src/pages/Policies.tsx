@@ -195,7 +195,7 @@ export default function Policies() {
             showNum={0}
             actions={[{
               key: 'history',
-              title: '运行记录',
+              title: '执行记录',
               handle: () => navigate(runHistoryPath(row.id)),
             }]}
           />

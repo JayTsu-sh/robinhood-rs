@@ -118,16 +118,14 @@ function resourceColumns(
       render: (_, { registration, mountStatus }) => {
         const error = registration?.lastMountError;
         return (
-          <>
+          <div className="lustre-status-cell">
             <MountStatus status={mountStatus} />
             {mountStatus !== 'mounted' && error && (
-              <div>
-                <Popover title="最近挂载失败" trigger="click" content={<div className="lustre-mount-error">{error}</div>}>
-                  <Button type="link" size="small" className="lustre-table-button">挂载异常</Button>
-                </Popover>
-              </div>
+              <Popover title="最近挂载失败" trigger="click" content={<div className="lustre-mount-error">{error}</div>}>
+                <Button type="link" size="small" className="lustre-table-button">挂载异常</Button>
+              </Popover>
             )}
-          </>
+          </div>
         );
       },
     },
@@ -136,10 +134,16 @@ function resourceColumns(
       width: 110,
       align: 'center',
       render: (_, { resource, health }) => {
-        if (!resource) return <span className="lustre-cell-note">未采集</span>;
+        if (!resource) {
+          return (
+            <div className="lustre-status-cell">
+              <Tag>未采集</Tag>
+            </div>
+          );
+        }
         const labels = { normal: '正常', abnormal: '异常', pending: '待确认' };
         return (
-          <>
+          <div className="lustre-status-cell">
             <Tag color={health === 'normal' ? 'success' : health === 'abnormal' ? 'error' : 'default'}>{labels[health]}</Tag>
             {resource.observedAt !== null && now - resource.observedAt >= STALE_AFTER_SECONDS
               && <Tag color="warning">{staleLabel('快照')}</Tag>}
@@ -151,7 +155,7 @@ function resourceColumns(
                 <div className="lustre-mount-error">{reasonText(resource.reason) ?? '采集失败'}</div>
               </HealthWarning>
             )}
-          </>
+          </div>
         );
       },
     },
