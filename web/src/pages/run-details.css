@@ -99,15 +99,6 @@
   font-weight: 600;
 }
 
-.rbh-run-dispatch-counts dd {
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.rbh-run-issue-counts {
-  font-size: 15px;
-}
-
 .rbh-run-link {
   border: 0;
   padding: 0;

@@ -55,7 +55,9 @@ pub struct PolicyRun {
     pub estimated_bytes: Option<u64>,
     pub trigger_source: String,
     pub created_at: DateTime<Utc>,
+    /// Time the initial candidate evaluation finished.
     pub started_at: Option<DateTime<Utc>>,
+    /// Time scheduling reached a terminal state. File operations may still be pending.
     pub finished_at: Option<DateTime<Utc>>,
     #[serde(skip)]
     paused_millis: u64,

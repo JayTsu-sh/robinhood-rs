@@ -5,6 +5,7 @@ import {
   type ConditionGroup, type PolicySettings, type WizardValues,
 } from '@/domain/tieringPolicy';
 import type { PolicyRevision } from '@/services/policies';
+import { executionMode } from './ExecutionStatus';
 
 function conditions(group: ConditionGroup, empty: string) {
   if (!group.clauses.length) return empty;
@@ -47,7 +48,7 @@ export function PolicyConfiguration({
     ],
     [
       ['起始目录', values.scoped ? values.root : '未限定目录'],
-      ['递归扫描', values.recursive === false ? '否' : '是'],
+      ['包含子目录', values.recursive === false ? '否' : '是'],
       ['排除子目录', values.scoped ? values.excludedSubtrees.join('、') || '无' : '—'],
       ['纳入条件', conditions(values.include, '全部普通文件')],
       ['排除条件', conditions(values.exclude, '无额外条件')],
@@ -56,25 +57,26 @@ export function PolicyConfiguration({
       `${i + 1}. ${name}`, `${decision === 'execute' ? '池迁移' : '保留'} · ${conditions(condition, '匹配所有剩余候选')}`,
     ]),
     [
-      ['启动方式', values.trigger === 'manual' ? '仅手动触发' : `每 ${quantityText(values.interval)}`],
+      ['启动方式', values.trigger === 'manual' ? '仅手动触发' : values.trigger === 'pool_usage'
+        ? `每 ${quantityText(values.interval)} 检查一次源池使用率` : `每 ${quantityText(values.interval)} 运行一次`],
       ...(values.trigger === 'pool_usage'
-        ? [['源 Pool 高／低水位', `${values.highWatermark}% / ${values.lowWatermark}%`]] : []),
+        ? [['源池使用率（启动 / 停止安排）', `${values.highWatermark}% / ${values.lowWatermark}%`]] : []),
       ...((values.trigger ?? 'periodic') === 'periodic' && values.firstTime ?
-        [['首次日内起点', `${values.firstTime} (${values.firstTimezone})`]] : []),
-      ['每日准入窗口', values.windowEnabled ?
+        [['首次运行时间', `${values.firstTime} (${values.firstTimezone})`]] : []),
+      ['每天允许迁移的时间', values.windowEnabled ?
         `${values.start}–${values.end} (${values.timezone}${values.start > values.end ? '，跨午夜' : ''})` : '不限'],
     ],
     [
-      ['单轮操作数', values.maxOperations], ['单轮提交尝试数', values.maxSubmitAttempts],
-      ['单轮逻辑数据量', quantityText(values.maxLogicalBytes)], ['单轮时长', quantityText(values.maxDuration)],
-      ['单文件逻辑大小', quantityText(values.maxFileBytes)],
+      ['每轮最多安排迁移的文件数', values.maxOperations], ['每轮最多迁移尝试次数', values.maxSubmitAttempts],
+      ['每轮安排迁移的文件总大小上限', quantityText(values.maxLogicalBytes)], ['评估完成后最多执行多久', quantityText(values.maxDuration)],
+      ['每个文件的大小上限', quantityText(values.maxFileBytes)],
       ...(values.maxRate ? [['带宽上限', `${values.maxRate} MiB/s`]] : []),
-      ...(values.minTargetFree ? [['目标 Pool 最低空闲比例', `${values.minTargetFree}%`]] : []),
-      ['候选排序', candidateOrders[values.candidateOrder ?? 'fid']],
-      ['单对象重试次数', values.retries ?? '0'],
-      ['同文件系统最大迁移并发', values.maxConcurrency ?? '1'],
-      ...(values.pauseErrorRate ? [['错误率暂停', `${values.pauseErrorRate}% 且失败至少 ${values.pauseMinFailures} 次`]] : []),
-      ['执行模式', settings.mode === 'enforced' ? '实际执行' : '仅评估'],
+      ...(values.minTargetFree ? [['目标池至少保留的空闲空间', `${values.minTargetFree}%`]] : []),
+      ['优先处理哪些文件', candidateOrders[values.candidateOrder ?? 'fid']],
+      ['每个文件最多重试次数', values.retries ?? '0'],
+      ['同一文件系统最多同时迁移的文件数', values.maxConcurrency ?? '1'],
+      ...(values.pauseErrorRate ? [['失败达到设定值时暂停', `${values.pauseErrorRate}% 且失败至少 ${values.pauseMinFailures} 次`]] : []),
+      ['执行模式', executionMode(settings.mode, true)],
     ],
   ].map((items, index) => ({ step: steps[index], items })).slice(0, confirmed).slice(omitBasics ? 1 : 0);
 

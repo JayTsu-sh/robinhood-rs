@@ -1,13 +1,14 @@
 import { Link } from '@umijs/max';
-import { Flex, Tag, Typography } from 'antd';
+import { Flex, Tag, Tooltip, Typography } from 'antd';
 import { runDetailsPath, type LatestRun, type RunHistory } from '@/services/executions';
+import { formatCapacityBytes } from './CapacityBar';
 
 const runStates = {
   queued: { label: '排队中', color: 'default' },
-  running: { label: '派发中', color: 'processing' },
+  running: { label: '正在处理文件', color: 'processing' },
   paused: { label: '已暂停', color: 'warning' },
-  previewed: { label: '已评估', color: 'blue' },
-  finished: { label: '派发已结束', color: 'blue' },
+  previewed: { label: '评估完成', color: 'blue' },
+  finished: { label: '本轮已结束', color: 'blue' },
   deferred: { label: '已暂缓', color: 'warning' },
   cancelled: { label: '已取消', color: 'default' },
 };
@@ -17,27 +18,60 @@ export function isActiveRun(state: string | undefined) {
 }
 
 const operationStates = {
-  submitting: { label: '提交中', color: 'processing' },
-  submitted: { label: '已提交', color: 'processing' },
-  unknown: { label: '结果未知', color: 'warning' },
+  submitting: { label: '处理中', color: 'processing' },
+  submitted: { label: 'Lustre 已接收', color: 'processing' },
+  unknown: { label: '结果待确认', color: 'warning' },
   completed: { label: '已完成', color: 'success' },
   failed: { label: '失败', color: 'error' },
-  deferred: { label: '暂缓', color: 'warning' },
+  deferred: { label: '本轮跳过', color: 'warning' },
 };
 
 const stateOptions = (states: Record<string, { label: string }>) =>
   Object.entries(states).map(([value, { label }]) => ({ value, label }));
 
 export const runStateOptions = stateOptions(runStates);
-export const operationStateOptions = stateOptions(operationStates);
-export const exceptionStateOptions = operationStateOptions.filter(({ value }) =>
-  ['failed', 'deferred', 'unknown'].includes(value),
-);
+export const exceptionStates = ['failed', 'deferred', 'unknown'];
 
-export function ExecutionStatus({ state, operation = false }: { state: string; operation?: boolean }) {
+export function operationStateLabel(state: string, isPoolMigration?: boolean) {
+  if (state === 'completed' && isPoolMigration) return '已迁移';
+  return operationStates[state as keyof typeof operationStates]?.label ?? state;
+}
+
+export function operationStateOptions(isPoolMigration?: boolean) {
+  return Object.keys(operationStates).map((value) => ({ label: operationStateLabel(value, isPoolMigration), value }));
+}
+
+export function runEndLabel(run: Pick<RunHistory, 'state' | 'isPoolMigration'>) {
+  if (run.state === 'finished') {
+    return run.isPoolMigration ? '已停止安排新迁移' : '已停止安排新操作';
+  }
+  return runStates[run.state as keyof typeof runStates]?.label ?? '本轮已结束';
+}
+
+const runningLabels: Record<string, string> = {
+  filesystem_migration_busy: '等待其他迁移完成',
+  migration_reconciliation_pending: '正在确认迁移结果',
+  migration_preflight_pending: '正在检查文件',
+  filesystem_hsm_outstanding_limit: '等待其他 Lustre 操作完成',
+  native_hsm_reconciliation_pending: '正在确认文件结果',
+};
+
+export function ExecutionStatus({ state, operation = false, isPoolMigration, reason, hasPendingOperations }: {
+  state: string;
+  operation?: boolean;
+  isPoolMigration?: boolean;
+  reason?: string | null;
+  hasPendingOperations?: boolean;
+}) {
   const states: Record<string, { label: string; color: string }> = operation ? operationStates : runStates;
   const { color, label } = states[state] ?? { color: 'default', label: state };
-  return <Tag color={color}>{label}</Tag>;
+  const displayLabel = operation
+    ? operationStateLabel(state, isPoolMigration)
+    : state === 'running' && reason ? runningLabels[reason] ?? label
+      : state === 'finished' && hasPendingOperations
+        ? runEndLabel({ state, isPoolMigration })
+        : label;
+  return <Tag color={color}>{displayLabel}</Tag>;
 }
 
 const datetime = new Intl.DateTimeFormat('zh-CN', {
@@ -64,24 +98,38 @@ export function logicalBytes(value: string | null) {
   return value === null ? '—' : `${BigInt(value).toLocaleString('en-US')} B`;
 }
 
-export function executionMode(mode: string | null) {
-  if (mode === 'enforced') return '正式执行';
-  if (mode === 'preview') return '仅评估';
+export function FileBytes({ value }: { value: string | null }) {
+  const exact = logicalBytes(value);
+  if (value === null) return exact;
+  const readable = formatCapacityBytes(Number(value));
+  if (readable === exact) return readable;
+  return (
+    <Tooltip title={exact} trigger={['hover', 'focus']}>
+      <span className="rbh-run-byte-value" tabIndex={0}>{readable}</span>
+    </Tooltip>
+  );
+}
+
+export function executionMode(mode: string | null, isPoolMigration?: boolean) {
+  if (mode === 'enforced') return isPoolMigration ? '实际迁移' : '实际执行';
+  if (mode === 'preview') return '只评估';
   return mode ?? '—';
 }
 
 export function executionTrigger({ triggerSource }: Pick<RunHistory, 'triggerSource'>) {
-  return triggerSource === 'scheduled' ? '周期调度' : '手动提交';
+  return triggerSource === 'scheduled' ? '自动触发' : '手动触发';
 }
 
 export function LatestRunLink({ run, inline = false }: { run?: LatestRun; inline?: boolean }) {
-  if (!run) return <Typography.Text type="secondary">未执行</Typography.Text>;
-  const started = <Typography.Text type="secondary">开始 {executionTime(run.startedAt)}</Typography.Text>;
+  if (!run) return <Typography.Text type="secondary">暂无运行记录</Typography.Text>;
+  const started = run.startedAt &&
+    <Typography.Text type="secondary">评估完成 {executionTime(run.startedAt)}</Typography.Text>;
+  const status = <ExecutionStatus state={run.state} reason={run.reason} hasPendingOperations={run.hasPendingOperations} />;
   if (inline) {
     return (
       <Flex gap={8} align="center" wrap>
         <Link to={runDetailsPath(run.id)}>#{run.id}</Link>
-        <ExecutionStatus state={run.state} />
+        {status}
         {started}
       </Flex>
     );
@@ -90,7 +138,7 @@ export function LatestRunLink({ run, inline = false }: { run?: LatestRun; inline
     <Flex gap={6} vertical>
       <Flex gap={8} align="center" wrap>
         <Link to={runDetailsPath(run.id)}>#{run.id}</Link>
-        <ExecutionStatus state={run.state} />
+        {status}
       </Flex>
       {started}
     </Flex>

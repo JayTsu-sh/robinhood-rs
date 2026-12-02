@@ -1,40 +1,36 @@
-import { Card, Flex, Tooltip, Typography } from 'antd';
+import { Card, Flex, Typography } from 'antd';
 import type { ReactNode } from 'react';
 import { DirectoryScopeResults } from '@/components/PolicyPreviewResult';
 import type { OperationResults, RunDetail } from '@/services/executions';
-import { formatCapacityBytes } from './CapacityBar';
-import { exceptionStateOptions, isActiveRun, logicalBytes } from './ExecutionStatus';
-import { OperationStateCounts } from './RunResults';
+import { exceptionStates, FileBytes, isActiveRun } from './ExecutionStatus';
+import { RunResultCounts } from './RunResults';
 import RunTelemetry from './RunTelemetry';
 
 const schedulingReasons: Record<string, string> = {
-  source_pool_below_high_watermark: '源池未达到高水位，本轮暂缓。',
-  source_pool_low_watermark_reached: '源池已达到低水位，停止派发。',
-  source_pool_capacity_unavailable: '暂时无法读取源池容量。',
-  policy_run_budget: '已达到本轮执行预算。',
-  admission_window_closed: '当前不在配置的执行窗口内。',
-  error_rate_limit: '失败比例达到阈值，派发已暂停。',
-  filesystem_migration_busy: '正在等待文件系统的迁移并发槽位。',
-  migration_reconciliation_pending: '本轮已停止派发，正在核对已登记的迁移。',
-  policy_revision_inactive: '本轮绑定的策略修订已失效。',
-  paused_by_operator: '操作员暂停了派发。',
+  source_pool_below_high_watermark: '源池使用率还没达到启动阈值，本轮暂缓。',
+  source_pool_low_watermark_reached: '源池使用率已降到停止阈值，本轮停止安排新迁移。',
+  source_pool_capacity_unavailable: '暂时无法查看源池使用率。',
+  policy_run_budget: '已达到本轮上限。',
+  admission_window_closed: '当前不在允许执行的时间内。',
+  error_rate_limit: '失败比例达到设定值，本轮已暂停。',
+  filesystem_migration_busy: '等待其他迁移完成后再处理下一批文件。',
+  migration_reconciliation_pending: '已停止安排新迁移，正在确认文件迁移结果。',
+  migration_preflight_pending: '正在检查文件是否仍满足迁移条件。',
+  migration_preflight_tick_budget: '正在等待下一批文件检查。',
+  filesystem_hsm_outstanding_limit: '正在等待其他 Lustre 操作完成。',
+  native_hsm_reconciliation_pending: '正在确认此前的 Lustre 操作结果。',
+  workload_identity_unavailable: '服务未配置执行身份，本轮暂缓。',
+  registered_mount_source_changed: '文件系统挂载来源已变化，本轮暂缓。',
+  filesystem_not_configured: '服务未配置此文件系统，本轮暂缓。',
+  permit_store_requires_synchronous_commit: '数据库未开启同步提交，暂时无法处理文件。',
+  policy_deleted: '策略已删除。',
+  policy_revision_inactive: '本轮使用的策略版本已停用或被替换。',
+  paused_by_operator: '操作员暂停了本轮运行。',
   resumed_by_operator: '操作员已恢复运行。',
-  cancelled_by_operator: '操作员取消了本轮派发。',
+  cancelled_by_operator: '操作员取消了本轮运行。',
 };
 
 const formatCount = (value: number | null | undefined) => value?.toLocaleString('zh-CN') ?? '—';
-
-function RunBytes({ value }: { value: string | null }) {
-  const exact = logicalBytes(value);
-  if (value === null) return exact;
-  const readable = formatCapacityBytes(Number(value));
-  if (readable === exact) return exact;
-  return (
-    <Tooltip title={exact} trigger={['hover', 'focus']}>
-      <span className="rbh-run-byte-value" tabIndex={0}>{readable}</span>
-    </Tooltip>
-  );
-}
 
 function RunMetrics({ items, emphasized = false }: {
   items: { label: string; value: ReactNode }[];
@@ -63,42 +59,40 @@ function RunSummary({ run, results, controls }: { run: RunDetail; results?: Oper
             <summary>{reason}</summary>
             <code>{run.reason}</code>
           </details>
-          : <Typography.Text>调度原因 <Typography.Text code>{run.reason}</Typography.Text></Typography.Text>)}
+          : <Typography.Text>原因 <Typography.Text code>{run.reason}</Typography.Text></Typography.Text>)}
         {(run.activationMode === 'preview' || run.state === 'previewed') && (
-          <Typography.Text>{run.state === 'previewed' ? '仅评估完成。本轮没有派发文件操作。' : '仅评估模式不派发文件操作。'}</Typography.Text>
+          <Typography.Text>{run.state === 'previewed'
+            ? run.isPoolMigration ? '评估完成，未移动文件。' : '评估完成，未执行文件操作。'
+            : '本轮只评估。'}</Typography.Text>
         )}
-        {results && <RunMetrics emphasized items={[
-          { label: '已完成文件', value: formatCount(results.byState.completed ?? 0) },
-          { label: '已完成逻辑量', value: <RunBytes value={results.completedLogicalBytes} /> },
-          { label: '待核对文件', value: formatCount(results.pendingCount) },
-          { label: '异常结果', value: (
-            <Flex gap={12} wrap className="rbh-run-issue-counts">
-              {exceptionStateOptions.filter(({ value }) => value !== 'unknown' || results.byState[value] > 0)
-                .map(({ value, label }) => <span key={value}>{label} {formatCount(results.byState[value] ?? 0)}</span>)}
-            </Flex>
-          ) },
-        ]} />}
+        {results && <>
+          <RunResultCounts results={results} isPoolMigration={run.isPoolMigration} />
+          <RunMetrics emphasized items={[{
+            label: run.isPoolMigration ? '已迁移文件总大小' : '已完成文件总大小',
+            value: <FileBytes value={results.completedLogicalBytes} />,
+          }]} />
+        </>}
       </Flex>
     </Card>
   );
 }
 
-function CandidateEvaluation({ run }: { run: RunDetail }) {
+function EvaluationResult({ run }: { run: RunDetail }) {
   return (
-    <Card className="rbh-card" title={<h2 className="rbh-run-section-title">候选评估</h2>}>
+    <Card className="rbh-card" title={<h2 className="rbh-run-section-title">评估结果</h2>}>
       {run.candidateCount == null ? (
         <Typography.Text type="secondary">
-          {isActiveRun(run.state) ? '等待候选评估结果。' : '本轮未取得候选评估结果。'}
+          {isActiveRun(run.state) ? '等待评估结果。' : '本轮没有评估结果。'}
         </Typography.Text>
       ) : (
         <Flex vertical gap={16}>
           <RunMetrics items={[
-            { label: '初始候选 FID', value: formatCount(run.candidateCount) },
-            { label: '候选估算逻辑量', value: <RunBytes value={run.estimatedBytesExact} /> },
+            { label: run.isPoolMigration ? '符合迁移规则的文件数' : '符合规则的文件数', value: formatCount(run.candidateCount) },
+            { label: '这些文件的总大小', value: <FileBytes value={run.estimatedBytesExact} /> },
           ]} />
           {run.directoryScope && (
             <div className="rbh-run-scope">
-              <h3 className="rbh-run-section-title">目录范围初始评估</h3>
+              <h3 className="rbh-run-section-title">目录范围检查</h3>
               <DirectoryScopeResults scope={run.directoryScope} />
             </div>
           )}
@@ -108,29 +102,25 @@ function CandidateEvaluation({ run }: { run: RunDetail }) {
   );
 }
 
-function FileDispatch({ run, onOpenTab }: { run: RunDetail; onOpenTab: (tab: 'operations' | 'exceptions') => void }) {
+function FileProcessing({ run, onOpenTab }: { run: RunDetail; onOpenTab: (tab: 'operations' | 'exceptions') => void }) {
   const results = run.operationResults;
   const recorded = results?.matchedCount;
-  const exceptions = results && exceptionStateOptions.some(({ value }) => results.byState[value] > 0);
+  const exceptions = results && exceptionStates.some((state) => results.byState[state] > 0);
   return (
     <Card className="rbh-card" title={<h2 className="rbh-run-section-title">文件处理</h2>}>
       <Flex vertical gap={12}>
-        <dl className="rbh-run-meta rbh-run-dispatch-counts">
-          <div><dt>已记录操作</dt><dd>{formatCount(recorded)}</dd></div>
-          <div><dt>初始候选</dt><dd>{formatCount(run.candidateCount)}</dd></div>
-        </dl>
-        {recorded != null && recorded > 0 && (
-          <Typography.Text type="secondary">初始候选来自评估。派发阶段会重新检查文件，操作记录也包含复核后暂缓的文件。</Typography.Text>
-        )}
-        {results && (results.matchedCount > 0 ? (
+        {recorded ? (
           <>
-            <OperationStateCounts counts={results.byState} />
+            <Typography.Text>已有 {formatCount(recorded)} 个文件的处理记录。</Typography.Text>
+            {run.isPoolMigration && (
+              <Typography.Text type="secondary">迁移前会再次检查文件是否仍符合条件。</Typography.Text>
+            )}
             <Flex gap={16} wrap>
               <button type="button" className="rbh-run-link" onClick={() => onOpenTab('operations')}>查看逐文件明细</button>
               {exceptions && <button type="button" className="rbh-run-link" onClick={() => onOpenTab('exceptions')}>查看异常明细</button>}
             </Flex>
           </>
-        ) : <Typography.Text type="secondary">尚无文件操作记录。</Typography.Text>)}
+        ) : <Typography.Text type="secondary">还没有文件处理记录。</Typography.Text>}
       </Flex>
     </Card>
   );
@@ -148,8 +138,8 @@ export default function RunOverview({ run, refreshKey, controls, onOpenTab }: {
   return (
     <Flex className="rbh-run-overview" gap={24} vertical>
       <RunSummary run={run} results={showFileProcessing ? run.operationResults : undefined} controls={controls} />
-      <CandidateEvaluation run={run} />
-      {showFileProcessing && <FileDispatch run={run} onOpenTab={onOpenTab} />}
+      <EvaluationResult run={run} />
+      {showFileProcessing && <FileProcessing run={run} onOpenTab={onOpenTab} />}
       <RunTelemetry run={run} refreshKey={refreshKey} />
     </Flex>
   );

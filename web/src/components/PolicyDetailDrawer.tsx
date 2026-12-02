@@ -21,10 +21,10 @@ function PolicyRunStatistics({ id, refreshKey }: { id: string; refreshKey: numbe
   const { state } = useInventory(load, load, { keepPrevious: true, queueRefresh: true, refreshKey });
   const stats = state.status === 'ready' ? state.data : undefined;
   return <InventoryStatistics items={[
-    ['历史执行', stats?.total ?? '—'],
-    ['历史完成对象', stats?.completedObjects ?? '—'],
-    ['历史失败对象', stats?.failedObjects ?? '—'],
-    ['已完成逻辑量', logicalBytes(stats?.completedLogicalBytes ?? null)],
+    ['历史运行次数', stats?.total ?? '—'],
+    ['历史已完成文件数', stats?.completedObjects ?? '—'],
+    ['历史处理失败数', stats?.failedObjects ?? '—'],
+    ['历史已完成文件总大小', logicalBytes(stats?.completedLogicalBytes ?? null)],
   ]} />;
 }
 
