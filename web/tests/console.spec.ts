@@ -1359,3 +1359,101 @@ test('historical snapshot failure remains an error even when current policy is a
   await expect(detail.getByRole('alert')).toContainText('historical unavailable');
   await expect(detail.getByRole('combobox', { name: '历史修订' })).toHaveCount(0);
 });
+
+for (const delayedStatus of [200, 500]) {
+  test(`historical snapshot renders before supplementary discovery completes (${delayedStatus})`, async ({ page }) => {
+    const record = (revision: string) => ({ id: 42, idExact: '42', revisionExact: revision,
+      definition: { metadata: { name: 'independent-history', description: 'snapshot is immediately readable' },
+        spec: { enabled: true, target: { filesystem: 'lab-a' }, trigger: { type: 'manual' }, rules: { entries: [] } } } });
+    await page.route('**/api/policies?*', route => route.fulfill({ json: [] }));
+    await page.route('**/api/filesystems', route => route.fulfill({ json: [] }));
+    await page.route('**/api/filesystems/management', route => route.fulfill({ json: { resources: [], availableMounts: [], canCreateMount: false } }));
+    await page.route(/\/api\/runs\/summary(?:\?|$)/, route => route.fulfill({ json: { total: 0, completedObjects: 0 } }));
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let snapshots = 0;
+    let discoveries = 0;
+    await page.route(/\/api\/policies\/42(?:\/revisions\/3)?(?:\?|$)/, async route => {
+      if (new URL(route.request().url()).pathname.endsWith('/revisions/3')) {
+        snapshots++;
+        return route.fulfill({ json: record('3') });
+      }
+      discoveries++;
+      if (discoveries === 1) {
+        await gate;
+        if (delayedStatus === 500) return route.fulfill({ status: 500, json: { error: 'discovery failed' } });
+      }
+      return route.fulfill({ json: record('5') });
+    });
+    try {
+      await page.goto('/console/#/policies/42/revisions/3');
+      const detail = drawerTitle(page, 'independent-history');
+      // The gate remains closed: this assertion cannot pass if snapshot
+      // rendering still waits for the supplementary request or its timeout.
+      await expect(detail.getByText('snapshot is immediately readable', { exact: true })).toBeVisible();
+      await expect(detail.getByText('正在读取当前修订', { exact: true })).toBeVisible();
+      await expect(detail.getByRole('link', { name: '查看当前修订' })).toHaveCount(0);
+      expect(discoveries).toBe(1);
+      await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+      let dropdown = page.locator('.ant-select-dropdown:visible');
+      await expect(dropdown.getByText('修订 3', { exact: true })).toBeVisible();
+      await expect(dropdown.getByText('修订 5', { exact: true })).toHaveCount(0);
+      await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+      release();
+      if (delayedStatus === 500) {
+        const warning = detail.getByRole('alert').filter({ hasText: '当前修订暂不可用' });
+        await expect(warning).toBeVisible();
+        await expect(detail.getByText('snapshot is immediately readable', { exact: true })).toBeVisible();
+        await warning.getByRole('button', { name: /^重\s*试$/ }).click();
+      }
+      await expect(detail.getByRole('link', { name: '查看当前修订' })).toBeVisible();
+      await expect(detail.getByText('正在读取当前修订', { exact: true })).toHaveCount(0);
+      await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+      dropdown = page.locator('.ant-select-dropdown:visible');
+      await expect(dropdown.getByText('修订 5', { exact: true })).toBeVisible();
+      expect(snapshots).toBe(1);
+      expect(discoveries).toBe(delayedStatus === 500 ? 2 : 1);
+      await expect(detail.getByText('snapshot is immediately readable', { exact: true })).toBeVisible();
+    } finally {
+      release();
+    }
+  });
+}
+
+test('late supplementary metadata cannot replace another policy after navigation', async ({ page }) => {
+  const record = (id: string, revision: string) => ({ id: Number(id), idExact: id, revisionExact: revision,
+    definition: { metadata: { name: `history-${id}`, description: `snapshot-${id}` },
+      spec: { enabled: true, target: { filesystem: 'lab-a' }, trigger: { type: 'manual' }, rules: { entries: [] } } } });
+  await page.route('**/api/policies?*', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems/management', route => route.fulfill({ json: { resources: [], availableMounts: [], canCreateMount: false } }));
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, route => route.fulfill({ json: { total: 0, completedObjects: 0 } }));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let lateResponseSent = false;
+  await page.route(/\/api\/policies\/(42|43)(?:\/revisions\/(2|3))?(?:\?|$)/, async route => {
+    const parts = new URL(route.request().url()).pathname.split('/');
+    const id = parts[3];
+    if (parts[4] === 'revisions') return route.fulfill({ json: record(id, parts[5]) });
+    if (id === '42') await gate;
+    await route.fulfill({ json: record(id, id === '42' ? '99' : '7') });
+    if (id === '42') lateResponseSent = true;
+  });
+  try {
+    await page.goto('/console/#/policies/42/revisions/3');
+    await expect(drawerTitle(page, 'history-42').getByText('snapshot-42', { exact: true })).toBeVisible();
+    await page.goto('/console/#/policies/43/revisions/2');
+    const detail = drawerTitle(page, 'history-43');
+    await expect(detail.getByText('snapshot-43', { exact: true })).toBeVisible();
+    await expect(detail.getByRole('link', { name: '查看当前修订' })).toBeVisible();
+    release();
+    await expect.poll(() => lateResponseSent).toBe(true);
+    await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+    const dropdown = page.locator('.ant-select-dropdown:visible');
+    await expect(dropdown.getByText('修订 7', { exact: true })).toBeVisible();
+    await expect(dropdown.getByText('修订 99', { exact: true })).toHaveCount(0);
+    await expect(detail.getByText('snapshot-43', { exact: true })).toBeVisible();
+  } finally {
+    release();
+  }
+});

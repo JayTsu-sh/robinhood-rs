@@ -1,7 +1,7 @@
 import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { ClockCircleOutlined, PartitionOutlined } from '@ant-design/icons';
 import { Link, useNavigate, useSearchParams } from '@umijs/max';
-import { Alert, Button, Card, Descriptions, Flex, Select, Spin, Statistic, Tag, Tooltip } from 'antd';
+import { Alert, Button, Card, Descriptions, Flex, Select, Spin, Statistic, Tag, Tooltip, Typography } from 'antd';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { executionTime, ExecutionStatus, FileBytes, logicalBytes } from '@/components/ExecutionStatus';
 import { PolicyConfiguration } from '@/components/PolicyConfiguration';
@@ -13,7 +13,7 @@ import { getRunStatistics, runDetailsPath } from '@/services/executions';
 import { getPolicy, policyDetailsPath, type MigrationAlert, type PolicyRevision } from '@/services/policies';
 import { policyFilesystemLabel } from '@/services/resourceManagement';
 import { filesystemDetailsPath, type TieringPolicy } from '@/services/tiering';
-import { useInventory } from '@/services/useInventory';
+import { requestError, useInventory } from '@/services/useInventory';
 import { usePolicyEvents } from '@/services/usePolicyEvents';
 
 /** 最近 50 个修订；更早版本通过输入精确修订号查找，始终限制分配量。 */
@@ -132,15 +132,22 @@ type Props = {
  */
 export default function PolicyDetailDrawer({ id, revision, filesystemNames, policies, migrationAlerts, onClose }: Props) {
   const historical = revision !== undefined;
-  const load = useCallback(async (signal: AbortSignal) => {
-    const [snapshot, latest] = await Promise.all([
-      getPolicy(id, signal, revision, true),
-      revision === undefined ? Promise.resolve(undefined) : getPolicy(id, signal).catch(() => undefined),
-    ]);
-    return { ...snapshot, latestRevisionExact: latest?.revisionExact ?? snapshot.revisionExact,
-      currentRevisionAvailable: revision === undefined || latest !== undefined };
-  }, [id, revision]);
+  const load = useCallback((signal: AbortSignal) => getPolicy(id, signal, revision, true), [id, revision]);
   const { state, refresh } = useInventory(load, load, { keepPrevious: true, queueRefresh: true });
+  // Supplementary discovery has its own lifetime; a slow current endpoint
+  // must never delay a historical snapshot or its error response.
+  const loadLatest = useCallback(async (signal: AbortSignal) => {
+    try {
+      return { id, historical, policy: historical ? await getPolicy(id, signal) : undefined, error: undefined };
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return { id, historical, policy: undefined, error: requestError(error) };
+    }
+  }, [id, historical]);
+  const { state: latestState, refresh: refreshLatest } = useInventory(loadLatest);
+  const latest = latestState.status === 'ready' && latestState.data.id === id
+    && latestState.data.historical === historical ? latestState.data : undefined;
+  const latestPolicy = historical ? latest?.policy : undefined;
   const [refreshKey, setRefreshKey] = useState(0);
   // SSE 刷新：详情与运行统计一起重读。
   const refreshAll = useCallback(() => {
@@ -157,7 +164,7 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
   const decoded = row ? readEditablePolicy(row.definition) : null;
   const [revisionSearch, setRevisionSearch] = useState('');
   const [revisionOpen, setRevisionOpen] = useState(false);
-  const latestRevision = row?.latestRevisionExact ?? '1';
+  const latestRevision = latestPolicy?.revisionExact ?? row?.revisionExact ?? '1';
   const revisionOptions = useMemo(() => historyRevisionOptions(latestRevision, row?.revisionExact ?? '1', revisionSearch),
     [latestRevision, row?.revisionExact, revisionSearch]);
   // 修订链接保留列表来源参数（如 ?filesystem=），只剔除抽屉自己的 tab。
@@ -209,13 +216,14 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
           切换其他修订
         </button>
       </span>
-      {historical && row.currentRevisionAvailable && <Link style={{ marginLeft: 8 }} to={`${policyDetailsPath(row.idExact)}${listQuery}`}>查看当前修订</Link>}
+      {historical && latestPolicy && <Link style={{ marginLeft: 8 }} to={`${policyDetailsPath(row.idExact)}${listQuery}`}>查看当前修订</Link>}
     </span>
   );
   const notices = <>
-    {historical && row && !row.currentRevisionAvailable && <Alert type="warning" showIcon
+    {historical && row && !latest && <Typography.Text type="secondary" role="status">正在读取当前修订</Typography.Text>}
+    {historical && row && latest?.error && <Alert type="warning" showIcon
       message="当前修订暂不可用，正在显示历史快照"
-      action={<Button onClick={refresh}>重试</Button>} />}
+      action={<Button onClick={refreshLatest}>重试</Button>} />}
     {!historical && <PolicyMigrationAlerts id={id} alerts={migrationAlerts} policies={policies}
       risks={current ? migrationRisks(current, policies) : []} />}
     {actions}
