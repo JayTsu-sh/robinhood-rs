@@ -135,9 +135,10 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
   const load = useCallback(async (signal: AbortSignal) => {
     const [snapshot, latest] = await Promise.all([
       getPolicy(id, signal, revision, true),
-      revision === undefined ? Promise.resolve(undefined) : getPolicy(id, signal),
+      revision === undefined ? Promise.resolve(undefined) : getPolicy(id, signal).catch(() => undefined),
     ]);
-    return { ...snapshot, latestRevisionExact: latest?.revisionExact ?? snapshot.revisionExact };
+    return { ...snapshot, latestRevisionExact: latest?.revisionExact ?? snapshot.revisionExact,
+      currentRevisionAvailable: revision === undefined || latest !== undefined };
   }, [id, revision]);
   const { state, refresh } = useInventory(load, load, { keepPrevious: true, queueRefresh: true });
   const [refreshKey, setRefreshKey] = useState(0);
@@ -208,10 +209,13 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
           切换其他修订
         </button>
       </span>
-      {historical && <Link style={{ marginLeft: 8 }} to={`${policyDetailsPath(row.idExact)}${listQuery}`}>查看当前修订</Link>}
+      {historical && row.currentRevisionAvailable && <Link style={{ marginLeft: 8 }} to={`${policyDetailsPath(row.idExact)}${listQuery}`}>查看当前修订</Link>}
     </span>
   );
   const notices = <>
+    {historical && row && !row.currentRevisionAvailable && <Alert type="warning" showIcon
+      message="当前修订暂不可用，正在显示历史快照"
+      action={<Button onClick={refresh}>重试</Button>} />}
     {!historical && <PolicyMigrationAlerts id={id} alerts={migrationAlerts} policies={policies}
       risks={current ? migrationRisks(current, policies) : []} />}
     {actions}

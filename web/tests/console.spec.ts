@@ -1318,3 +1318,44 @@ test('policy statistic counts toggle list filters and removable toolbar tags', a
   await expect(page.getByRole('link', { name: '启用样例', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: '停用样例', exact: true })).toBeVisible();
 });
+
+for (const currentStatus of [404, 500]) {
+  test(`historical snapshot remains readable when current policy returns ${currentStatus}`, async ({ page }) => {
+    const record = { id: 42, idExact: '42', revisionExact: '3',
+      definition: { metadata: { name: 'retained-history', description: 'historical snapshot stays available' },
+        spec: { enabled: true, target: { filesystem: 'lab-a' }, trigger: { type: 'manual' }, rules: { entries: [] } } } };
+    await page.route('**/api/policies?*', route => route.fulfill({ json: [] }));
+    await page.route('**/api/filesystems', route => route.fulfill({ json: [] }));
+    await page.route('**/api/filesystems/management', route => route.fulfill({ json: { resources: [], availableMounts: [], canCreateMount: false } }));
+    await page.route(/\/api\/runs\/summary(?:\?|$)/, route => route.fulfill({ json: { total: 0, completedObjects: 0 } }));
+    await page.route(/\/api\/policies\/42(?:\/revisions\/3)?(?:\?|$)/, route =>
+      new URL(route.request().url()).pathname.endsWith('/revisions/3')
+        ? route.fulfill({ json: record })
+        : route.fulfill({ status: currentStatus, json: { error: 'current unavailable' } }));
+    await page.goto('/console/#/policies/42/revisions/3');
+    const detail = drawerTitle(page, 'retained-history');
+    await expect(detail.getByText('historical snapshot stays available', { exact: true })).toBeVisible();
+    await expect(detail.getByRole('alert').filter({ hasText: '当前修订暂不可用' })).toContainText('当前修订暂不可用，正在显示历史快照');
+    await expect(detail.getByRole('link', { name: '查看当前修订' })).toHaveCount(0);
+    await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+    const dropdown = page.locator('.ant-select-dropdown:visible');
+    await expect(dropdown.getByText('修订 3', { exact: true })).toBeVisible();
+    await expect(dropdown.getByText('修订 2', { exact: true })).toBeVisible();
+    expect(await dropdown.locator('.ant-select-item-option').count()).toBeLessThanOrEqual(30);
+  });
+}
+
+test('historical snapshot failure remains an error even when current policy is available', async ({ page }) => {
+  await page.route('**/api/policies?*', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems/management', route => route.fulfill({ json: { resources: [], availableMounts: [], canCreateMount: false } }));
+  await page.route(/\/api\/policies\/42(?:\/revisions\/3)?(?:\?|$)/, route =>
+    new URL(route.request().url()).pathname.endsWith('/revisions/3')
+      ? route.fulfill({ status: 500, json: { error: 'historical unavailable' } })
+      : route.fulfill({ json: { idExact: '42', revisionExact: '5' } }));
+  await page.goto('/console/#/policies/42/revisions/3');
+  const detail = drawerTitle(page, '策略 #42');
+  await expect(detail.getByRole('alert')).toContainText('读取策略失败');
+  await expect(detail.getByRole('alert')).toContainText('historical unavailable');
+  await expect(detail.getByRole('combobox', { name: '历史修订' })).toHaveCount(0);
+});
