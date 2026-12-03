@@ -184,7 +184,7 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
 
   const activeFilter = filter.group || filter.policyName || filter.runId || filter.state || filter.activationMode || (filter.policyId && !policyId);
   const results = (
-    <RunPageResults key={`${filterKey}/${sequence}`} load={load}
+    <RunPageResults key={`${filterKey}/${sequence}`} load={load} refreshable={variant === 'card'}
       refreshKey={refreshKey} resetKey={variant === 'plain' ? resetKey : undefined}>
       {(rows) => <ProTable columns={tableColumns} rowKey="idExact" dataSource={rows} search={false}
         options={false} headerTitle={false} toolBarRender={variant === 'plain' ? () => [

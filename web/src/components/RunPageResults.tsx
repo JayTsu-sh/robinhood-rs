@@ -1,11 +1,13 @@
-import { LeftOutlined, RightOutlined } from '@ant-design/icons';
+import { LeftOutlined, ReloadOutlined, RightOutlined } from '@ant-design/icons';
 import { Alert, Button, Flex, Pagination, Spin } from 'antd';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { RunPage } from '@/services/executions';
 import { useInventory } from '@/services/useInventory';
 
-export default function RunPageResults<T>({ load, refreshKey, resetKey, children }: {
+export default function RunPageResults<T>({ load, refreshable = false, refreshKey, resetKey, children }: {
   load: (page: number, signal: AbortSignal) => Promise<RunPage<T>>;
+  /** Card 历史列表的手动刷新：回到首页，首页则重读。 */
+  refreshable?: boolean;
   refreshKey?: number;
   resetKey?: number;
   children: (rows: T[]) => ReactNode;
@@ -27,8 +29,13 @@ export default function RunPageResults<T>({ load, refreshKey, resetKey, children
   return <>
     {loading && !result && <div className="console-loading" role="status"><Spin />正在读取</div>}
     {state.status === 'error' && <Alert type="error" showIcon message="读取失败" description={state.message} action={<Button onClick={refresh}>重试</Button>} />}
+    {state.status === 'ready' && state.refreshError && <Alert type="warning" showIcon
+      message="刷新执行记录失败" description={`${state.refreshError}；当前显示上次成功读取的数据。`}
+      action={<Button loading={refreshing} onClick={refresh}>重试</Button>} />}
     {result && children(result.items)}
-    <Flex className="console-pagination" justify="end" wrap>
+    <Flex className="console-pagination" justify="end" gap={8} wrap>
+      {refreshable && <Button type="text" icon={<ReloadOutlined aria-hidden />} disabled={loading}
+        onClick={() => { if (current === 1) refresh(); else setCurrent(1); }}>刷新列表</Button>}
       <Pagination current={current} pageSize={10} total={total} showSizeChanger={false} disabled={loading}
         showTotal={(count, range) => `第 ${range[0]}-${range[1]} 条/总共 ${count} 条`}
         onChange={setCurrent} itemRender={(_, type, element) => type === 'prev' || type === 'next'
