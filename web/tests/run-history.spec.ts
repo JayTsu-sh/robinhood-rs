@@ -495,6 +495,29 @@ test('runs page and active run controls omit operator approval UI while keeping 
   expect(controls).toEqual(['pause', 'resume', 'cancel']);
 });
 
+test('current policy run link uses the run ID when it differs from the policy ID', async ({ page }) => {
+  const policy = {
+    id: 42, idExact: '42', revisionExact: '7',
+    definition: { metadata: { name: 'current-run-link' }, spec: {
+      enabled: false, target: { filesystem: 'lab-a' }, trigger: { type: 'manual' }, rules: { entries: [] },
+    } },
+    latestRun: { id: '501', revision: '7', state: 'finished', startedAt: null, triggerSource: 'manual' },
+  };
+  await page.route('**/api/policies?*', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems/management', route => route.fulfill({ json: {
+    resources: [], availableMounts: [], canCreateMount: false,
+  } }));
+  await page.route(/\/api\/policies\/42(?:\?|$)/, route => route.fulfill({ json: policy }));
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, route => route.fulfill({ json: {
+    total: 1, completedObjects: 0, completedLogicalBytes: '0',
+  } }));
+  await page.goto('/console/#/policies/42');
+  const current = drawerTitle(page, 'current-run-link');
+  await expect(current.getByRole('link', { name: '查看记录', exact: true })).toHaveAttribute('href', '#/runs/501');
+  await expect(page).toHaveURL(/#\/policies\/42$/);
+});
+
 test('the built console reads a recorded run and file evidence from the daemon', { tag: '@daemon' }, async ({ page, request }) => {
   test.skip(process.env.RBH_CONSOLE_RUN_HISTORY_TEST !== '1', 'requires the isolated MariaDB run history fixture');
   const response = await request.get('/api/runs?policyName=history-files-&limit=1');
@@ -581,7 +604,8 @@ test('the built console reads a recorded run and file evidence from the daemon',
   await revision.getByRole('link', { name: '查看当前修订' }).click();
   const current = drawerTitle(page, `${record.policyName}-current`);
   await expect(current).toBeVisible();
-  await expect(current.getByRole('cell', { name: record.idExact, exact: true })).toBeVisible();
+  await expect(current.getByRole('link', { name: '查看记录', exact: true }))
+    .toHaveAttribute('href', `#/runs/${record.idExact}`);
 });
 
 test('closing a run opened from the second page keeps the page number', async ({ page }) => {
