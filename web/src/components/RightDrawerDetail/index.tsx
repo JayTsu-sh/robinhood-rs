@@ -23,9 +23,11 @@ export type RightDrawerDetailProps = {
   status?: ReactNode;
   /** 标题与页签之间的通栏区域（读取失败提示、详情摘要等）。 */
   banner?: ReactNode;
-  tabs: RightDrawerDetailTab[];
-  activeKey: string;
-  onTabChange: (key: string) => void;
+  tabs?: RightDrawerDetailTab[];
+  activeKey?: string;
+  onTabChange?: (key: string) => void;
+  /** 无页签时直接展示分组内容。 */
+  children?: ReactNode;
   /** 默认 1000：详情抽屉在 1440 下收窄 100px，同时保证存储池/OST/MDT 全部列不横滚。 */
   width?: number;
   /** 切换页签时卸载未激活内容；运行详情的明细表用它控制请求范围。 */
@@ -81,7 +83,7 @@ export function targetsCurrentHash(nodes: EventTarget[]): boolean {
  * - 头部只承载标题/状态/副标题与关闭按钮，操作入口由调用方放进页签内容。
  */
 export default function RightDrawerDetail({
-  open, onClose, title, icon, subTitle, status, banner, tabs, activeKey, onTabChange,
+  open, onClose, title, icon, subTitle, status, banner, tabs, activeKey, onTabChange, children,
   width = 1000, destroyInactiveTabs = false, drawerProps,
 }: RightDrawerDetailProps) {
   const titleId = useId();
@@ -163,8 +165,8 @@ export default function RightDrawerDetail({
         </div>
         <div className="rbh-drawer-detail-content">
           {banner}
-          <Tabs className="rbh-tabs rbh-drawer-detail-tabs" activeKey={activeKey} onChange={onTabChange}
-            items={tabs} destroyOnHidden={destroyInactiveTabs} />
+          {children ?? <Tabs className="rbh-tabs rbh-drawer-detail-tabs" activeKey={activeKey} onChange={onTabChange}
+            items={tabs} destroyOnHidden={destroyInactiveTabs} />}
         </div>
       </div>
     </Drawer>

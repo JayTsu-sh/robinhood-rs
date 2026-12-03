@@ -28,12 +28,12 @@
   overflow-wrap: anywhere;
 }
 
-/* 概览：四个分组竖向单列依次堆叠（评审决定）：
- * 健康状态 → 信息采集 → 容量摘要 → 关联分层策略，DOM 顺序即展示顺序；
- * 间距沿用上方 .resource-detail-body 的 16px。 */
+/* 概览：最大宽度 720px，容量、运行状态、关联策略纵向排列。 */
 .resource-overview {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  max-width: 720px;
   gap: 16px;
 }
 
@@ -88,7 +88,47 @@
   color: rgba(0, 0, 0, 0.65);
 }
 
-/* 挂载信息（远端口径）：单列表格 + 参数 chip，详情页与抽屉共用。 */
+/* 挂载信息：状态条、可复制的节点来源与挂载参数。仅作用于本页签。 */
+.resource-mount-details { display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 720px; padding: 0 0 24px; }
+.resource-mount-banner { display: flex; align-items: center; gap: 0; padding: 16px; border-radius: 8px; background: #f5f6f8; color: #596579; }
+.resource-mount-banner-mounted { background: #eff9e8; color: #389e0d; }
+.resource-mount-state { display: inline-flex; align-items: center; justify-content: flex-start; gap: 12px; min-width: 172px; flex-shrink: 0; }
+.resource-mount-state > .anticon { font-size: 20px; }
+.resource-mount-details .resource-mount-banner .ant-tag { justify-content: flex-start; flex-shrink: 0; margin: 0; padding: 0; background: transparent; font-size: 16px; line-height: 24px; font-weight: 600; }
+.resource-mount-access-mode { margin-left: 0; padding-left: 24px; border-left: 1px solid #c9d4c3; color: #596579; font-size: 14px; line-height: 24px; font-weight: 600; }
+.resource-mount-source-card { border: 1px solid #e0e5ed; border-radius: 8px; padding: 0 14px; }
+.resource-mount-source-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 8px 0; border-bottom: 1px solid #eef2f7; }
+.resource-mount-source-heading h2 { margin: 0; color: #4b5563; font-size: 16px; line-height: 24px; font-weight: 600; }
+.resource-mount-node-count { display: block; color: #64758b; font-size: 12px; line-height: 20px; }
+.resource-mount-copy-all.ant-typography { margin-left: auto; padding: 2px 8px; border: 1px solid #b3d4ff; border-radius: 6px; background: #f0f7ff; color: var(--rbh-color-primary); font-size: 12px; line-height: 22px; }
+.resource-mount-copy-all .ant-typography-copy { margin: 0; }
+.resource-mount-source-list { min-width: 0; }
+.resource-mount-node,
+.resource-mount-remote { box-sizing: border-box; min-height: 40px; display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 24px; align-items: center; padding: 8px 0; font-size: 14px; line-height: 22px; }
+.resource-mount-node + .resource-mount-node,
+.resource-mount-remote { border-top: 1px solid #eef2f7; }
+.resource-mount-node > :first-child,
+.resource-mount-remote > :first-child { color: #596579; border-right: 1px solid #e0e5ed; }
+.resource-mount-node > :last-child,
+.resource-mount-remote > :last-child { min-width: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 20px; }
+.resource-mount-node > .ant-typography:only-child { grid-column: 1 / -1; border: 0; }
+.resource-mount-meta { margin: 0; }
+.resource-mount-other h2 { margin: 0 0 8px; color: #4b5563; font-size: 16px; line-height: 24px; font-weight: 600; }
+.resource-mount-meta > div { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 16px; align-items: baseline; padding: 12px 0; border-top: 1px solid #eef2f7; font-size: 14px; line-height: 24px; }
+.resource-mount-meta > div:first-child { border-top: 0; }
+.resource-mount-meta dt { color: #596579; }
+.resource-mount-meta dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.resource-mount-details .resource-mount-option { padding: 2px 10px; border: 1px solid #e0e5ed; border-radius: 4px; background: #f5f6f8; color: #263a52; }
+@media (max-width: 479px) {
+  .resource-mount-details { padding: 0 0 16px; }
+  .resource-mount-state { min-width: 96px; }
+  .resource-mount-access-mode { margin-left: 0; padding-left: 12px; }
+  .resource-mount-node,
+  .resource-mount-remote,
+  .resource-mount-meta > div { grid-template-columns: 96px minmax(0, 1fr); gap: 8px; }
+}
+
+/* 兼容此前挂载表格的局部规则。 */
 .resource-mount-table {
   margin-top: 2px;
 }
@@ -119,29 +159,13 @@
   overflow-wrap: anywhere;
 }
 
-.resource-overview .ant-tag.ant-tag-success,
-.resource-mount-table .ant-tag.ant-tag-success {
-  border-color: transparent;
-  background: var(--rbh-pill-success-bg);
-  color: var(--rbh-pill-success-text);
-}
-
 .resource-mount-options {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
 
-.resource-mount-option {
-  display: inline-block;
-  padding: 1px 8px;
-  border: 1px solid #e0e7ef;
-  border-radius: 5px;
-  background: #f7f9fc;
-  color: #263a52;
-  font-size: 13px;
-  line-height: 1.6;
-}
+
 
 @media (max-width: 575px) {
   .resource-mount-table .ant-descriptions-item-label {
@@ -163,43 +187,61 @@
   font-weight: 600;
 }
 
-/* 详情抽屉语义 tag：与列表 resources.css 的表格 tag 同一套视觉
- * （浅色语义底 + 深色语义字 + 左侧圆点）。主题的军绿 colorSuccess 只决定
- * antd 默认底色，这里按列表口径整体接管，抽屉内不再出现橄榄底 tag。
- * 间距保持 antd 默认，不照搬列表针对表格行的 margin。 */
-.resource-detail-body .ant-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 7px;
-  border-color: transparent;
-  border-radius: 5px;
-  background: #edf1f6;
-  color: #506176;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.5;
+/* 本次设计稿仅作用于资源详情的概览 Tab。 */
+.resource-overview > .rbh-card.ant-card {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.resource-overview > .rbh-card.ant-card > .ant-card-head {
+  min-height: 0;
+  margin-bottom: 10px;
+  padding: 0;
+  border: 0;
+  font-size: 16px;
+}
+.resource-overview > .rbh-card.ant-card > .ant-card-body { padding: 0; }
+.resource-overview > .resource-overview-capacity.ant-card {
+  padding: 18px 20px;
+  border: 1px solid #e6eaf0;
+  border-radius: 8px;
+  background: linear-gradient(110deg, #fafcff, #f3f7ff);
+}
+.resource-overview > .resource-overview-capacity.ant-card > .ant-card-head { margin-bottom: 6px; font-size: 14px; }
+.resource-overview-available { color: #0965cf; font-size: 36px; font-weight: 700; line-height: 1.2; }
+.resource-overview .resource-capacity-summary { display: flex; flex-direction: column; gap: 14px; margin-top: 12px; }
+.resource-overview .resource-capacity-summary .rbh-capacity-summary { display: none; }
+.resource-overview-capacity-legend { display: flex; flex-wrap: wrap; gap: 8px 28px; margin-top: 14px; color: #596579; font-size: 13px; }
+.resource-overview-capacity-legend > span { display: inline-flex; align-items: center; gap: 8px; }
+.resource-overview-capacity-legend i { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; }
+.resource-overview-dot-used { background: #2a68bf; }
+.resource-overview-dot-available { background: #b3d4ff; }
+.resource-overview-dot-gap { background: #c7ccd4; }
+.resource-overview > .resource-overview-health.ant-card,
+.resource-overview > .resource-overview-policies.ant-card { min-width: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
+.resource-overview > .resource-overview-health.ant-card > .ant-card-head,
+.resource-overview > .resource-overview-policies.ant-card > .ant-card-head { margin-bottom: 6px; font-size: 14px; }
+.resource-overview .resource-health-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 12px 0; border: 1px solid #e6eaf0; border-radius: 8px; }
+.resource-overview .resource-health-list > li { display: flex; flex-direction: column; align-items: flex-start; flex-wrap: nowrap; gap: 6px; min-width: 0; padding: 0 16px; border: 0; }
+.resource-overview .resource-health-list > li + li { border-left: 1px solid #e6eaf0; }
+.resource-overview .resource-health-label { min-width: 0; font-size: 14px; }
+.resource-overview .resource-health-list .ant-tag { margin-inline-end: 0; }
+.resource-overview .resource-health-detail { flex-basis: auto; width: 100%; }
+.resource-overview .resource-overview-capacity-legend { column-gap: 16px; font-size: 12px; }
+@media (max-width: 575px) {
+  .resource-overview > .resource-overview-capacity.ant-card { padding: 16px; }
+  .resource-overview .resource-health-list > li { padding: 0 8px; }
+  .resource-overview .resource-health-label { font-size: 13px; }
 }
 
-.resource-detail-body .ant-tag-success {
-  background: #e5f5ed;
-  color: #16764f;
+.resource-overview-dot-total { background: #8190a5; }
+.resource-basic-collection-time { min-width: 0; padding-left: 16px; border-left: 1px solid #dce0e6; font-size: 13px; overflow-wrap: anywhere; }
+.resource-basic-collection { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px 16px; font-weight: 400; }
+@media (max-width: 575px) {
+  .resource-basic-information > .ant-card-head > .ant-card-head-wrapper { flex-wrap: wrap; gap: 8px; }
+  .resource-basic-information .ant-card-extra { margin-left: 0; max-width: 100%; }
+  .resource-basic-collection { justify-content: flex-start; }
 }
-
-.resource-detail-body .ant-tag-warning {
-  background: #fff3d9;
-  color: #87580b;
-}
-
-.resource-detail-body .ant-tag-error {
-  background: #fdebea;
-  color: #a33833;
-}
-
-.resource-detail-body .ant-tag::before {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  content: '';
-}
+.rbh-resource-detail .rbh-tabs.ant-tabs .ant-tabs-tab,
+.rbh-resource-detail .rbh-tabs.ant-tabs .ant-tabs-tab .ant-tabs-tab-btn { font-size: 18px; line-height: 26px; }

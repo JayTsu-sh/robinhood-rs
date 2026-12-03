@@ -1,3 +1,4 @@
+import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { Alert, Button, Card, Descriptions, Flex, Spin, Table, Typography } from 'antd';
 import { useCallback, type ReactNode } from 'react';
 import { ExecutionStatus, FileBytes, operationStateLabel, operationStateOptions } from '@/components/ExecutionStatus';
@@ -30,7 +31,7 @@ const fileReasons: Record<string, string> = {
 };
 
 export function fileResultReason(reason: string | null) {
-  return reason ? fileReasons[reason.split(':', 1)[0]] ?? reason : '—';
+  return reason ? fileReasons[reason.split(':', 1)[0]] ?? reason : EMPTY_TEXT;
 }
 
 export function pendingFileCounts(byState?: OperationResults['byState']) {

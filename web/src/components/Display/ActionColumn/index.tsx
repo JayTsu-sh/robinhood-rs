@@ -92,7 +92,8 @@ export default function ActionColumn({ actions, showNum = 2, moreNode, spaceSize
       icon: isLoading(item) ? <LoadingOutlined spin /> : undefined,
       label: item.tooltipTitle ? (
         <Tooltip title={item.tooltipTitle} placement="right">
-          {content}
+          {/* 禁用菜单项不接收指针事件，提示触发节点需显式接收悬停。 */}
+          <span style={{ display: 'block', pointerEvents: 'auto' }}>{content}</span>
         </Tooltip>
       ) : (
         content

@@ -90,8 +90,8 @@ test('detail and form drawers cap their width at min(design, 92vw) on wide and n
     await page.goto('/console/#/policies');
     await page.getByRole('link', { name: '按访问时间降温' }).click();
     await expect(drawerTitle(page, '按访问时间降温')).toBeVisible();
-    // 详情：桌面 1000，窄屏回落到 92vw；内容区不得横向溢出。
-    await expectDrawerWidth(page, 1000);
+    // 策略详情：桌面 800，窄屏回落到 92vw；内容区不得横向溢出。
+    await expectDrawerWidth(page, 800);
     await expectContentFits(page);
     await page.getByRole('button', { name: '关闭抽屉' }).click();
     await expect(drawerTitle(page, '按访问时间降温')).toHaveCount(0);

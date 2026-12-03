@@ -1,3 +1,4 @@
+import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { Link } from '@umijs/max';
 import { Flex, Tag, Tooltip, Typography } from 'antd';
 import { runDetailsPath, type LatestRun, type RunHistory } from '@/services/executions';
@@ -5,10 +6,10 @@ import { formatCapacityBytes } from './CapacityBar';
 
 const runStates = {
   queued: { label: '排队中', color: 'default' },
-  running: { label: '正在处理文件', color: 'processing' },
+  running: { label: '处理中', color: 'processing' },
   paused: { label: '已暂停', color: 'warning' },
   previewed: { label: '评估完成', color: 'blue' },
-  finished: { label: '本轮已结束', color: 'blue' },
+  finished: { label: '已结束', color: 'blue' },
   deferred: { label: '已暂缓', color: 'warning' },
   cancelled: { label: '已取消', color: 'default' },
 };
@@ -45,7 +46,7 @@ export function runEndLabel(run: Pick<RunHistory, 'state' | 'isPoolMigration'>) 
   if (run.state === 'finished') {
     return run.isPoolMigration ? '已停止安排新迁移' : '已停止安排新操作';
   }
-  return runStates[run.state as keyof typeof runStates]?.label ?? '本轮已结束';
+  return runStates[run.state as keyof typeof runStates]?.label ?? '已结束';
 }
 
 const runningLabels: Record<string, string> = {
@@ -56,12 +57,13 @@ const runningLabels: Record<string, string> = {
   native_hsm_reconciliation_pending: '正在确认文件结果',
 };
 
-export function ExecutionStatus({ state, operation = false, isPoolMigration, reason, hasPendingOperations }: {
+export function ExecutionStatus({ state, operation = false, isPoolMigration, reason, hasPendingOperations, plain = false }: {
   state: string;
   operation?: boolean;
   isPoolMigration?: boolean;
   reason?: string | null;
   hasPendingOperations?: boolean;
+  plain?: boolean;
 }) {
   const states: Record<string, { label: string; color: string }> = operation ? operationStates : runStates;
   const { color, label } = states[state] ?? { color: 'default', label: state };
@@ -71,7 +73,7 @@ export function ExecutionStatus({ state, operation = false, isPoolMigration, rea
       : state === 'finished' && hasPendingOperations
         ? runEndLabel({ state, isPoolMigration })
         : label;
-  return <Tag color={color}>{displayLabel}</Tag>;
+  return plain ? <span>{displayLabel}</span> : <Tag color={color}>{displayLabel}</Tag>;
 }
 
 const datetime = new Intl.DateTimeFormat('zh-CN', {
@@ -80,22 +82,22 @@ const datetime = new Intl.DateTimeFormat('zh-CN', {
 });
 
 export function executionTime(time: string | number | null | undefined) {
-  if (time == null) return '—';
+  if (time == null) return EMPTY_TEXT;
   const date = new Date(time);
-  return Number.isNaN(date.getTime()) ? '—' : datetime.format(date);
+  return Number.isNaN(date.getTime()) ? EMPTY_TEXT : datetime.format(date);
 }
 
 export function executionElapsed(start: string | null, end: string | null | undefined) {
-  if (!start || !end) return '—';
+  if (!start || !end) return EMPTY_TEXT;
   const seconds = Math.floor((Date.parse(end) - Date.parse(start)) / 1000);
-  if (!Number.isFinite(seconds) || seconds < 0) return '—';
+  if (!Number.isFinite(seconds) || seconds < 0) return EMPTY_TEXT;
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor(seconds % 3600 / 60);
   return `${hours ? `${hours} 小时 ` : ''}${minutes ? `${minutes} 分 ` : ''}${seconds % 60} 秒`;
 }
 
 export function logicalBytes(value: string | null) {
-  return value === null ? '—' : `${BigInt(value).toLocaleString('en-US')} B`;
+  return value === null ? EMPTY_TEXT : `${BigInt(value).toLocaleString('en-US')} B`;
 }
 
 export function FileBytes({ value }: { value: string | null }) {
@@ -113,22 +115,22 @@ export function FileBytes({ value }: { value: string | null }) {
 export function executionMode(mode: string | null, isPoolMigration?: boolean) {
   if (mode === 'enforced') return isPoolMigration ? '实际迁移' : '实际执行';
   if (mode === 'preview') return '只评估';
-  return mode ?? '—';
+  return mode ?? EMPTY_TEXT;
 }
 
 export function executionTrigger({ triggerSource }: Pick<RunHistory, 'triggerSource'>) {
   return triggerSource === 'scheduled' ? '自动触发' : '手动触发';
 }
 
-export function LatestRunLink({ run, inline = false }: { run?: LatestRun; inline?: boolean }) {
+export function LatestRunLink({ run, inline = false, showTime = true }: { run?: LatestRun; inline?: boolean; showTime?: boolean }) {
   if (!run) return <Typography.Text type="secondary">暂无运行记录</Typography.Text>;
-  const started = run.startedAt &&
+  const started = showTime && run.startedAt &&
     <Typography.Text type="secondary">评估完成 {executionTime(run.startedAt)}</Typography.Text>;
   const status = <ExecutionStatus state={run.state} reason={run.reason} hasPendingOperations={run.hasPendingOperations} />;
   if (inline) {
     return (
       <Flex gap={8} align="center" wrap>
-        <Link to={runDetailsPath(run.id)}>#{run.id}</Link>
+        <Tooltip title={`执行记录#${run.id}`}><Link to={runDetailsPath(run.id)}>查看记录</Link></Tooltip>
         {status}
         {started}
       </Flex>
@@ -137,7 +139,7 @@ export function LatestRunLink({ run, inline = false }: { run?: LatestRun; inline
   return (
     <Flex gap={6} vertical>
       <Flex gap={8} align="center" wrap>
-        <Link to={runDetailsPath(run.id)}>#{run.id}</Link>
+        <Tooltip title={`执行记录#${run.id}`}><Link to={runDetailsPath(run.id)}>查看记录</Link></Tooltip>
         {status}
       </Flex>
       {started}

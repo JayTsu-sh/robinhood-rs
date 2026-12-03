@@ -1,3 +1,4 @@
+import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { Card, Flex, Typography } from 'antd';
 import type { ReactNode } from 'react';
 import { DirectoryScopeResults } from '@/components/PolicyPreviewResult';
@@ -30,7 +31,7 @@ const schedulingReasons: Record<string, string> = {
   cancelled_by_operator: '操作员取消了本轮运行。',
 };
 
-const formatCount = (value: number | null | undefined) => value?.toLocaleString('zh-CN') ?? '—';
+const formatCount = (value: number | null | undefined) => value?.toLocaleString('zh-CN') ?? EMPTY_TEXT;
 
 function RunMetrics({ items, emphasized = false }: {
   items: { label: string; value: ReactNode }[];

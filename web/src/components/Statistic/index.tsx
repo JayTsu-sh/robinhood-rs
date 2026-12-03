@@ -1,4 +1,4 @@
-import { CheckCircleFilled, CloseCircleFilled, ExclamationCircleFilled, LoadingOutlined } from '@ant-design/icons';
+import { CheckCircleFilled, CloseCircleFilled, ExclamationCircleFilled, FilterFilled, LoadingOutlined, PauseCircleFilled } from '@ant-design/icons';
 import { Card, Col, Row, Space, Statistic } from 'antd';
 import { useId, type ReactNode } from 'react';
 import { EMPTY_TEXT } from '../utils/symbols';
@@ -7,7 +7,7 @@ import '../../styles/components.css';
 export type StatisticStatus = 'healthy' | 'warning' | 'error' | 'normal' | 'important' | 'success';
 
 /** 列表页统计项的图标语义：成功 / 失败 / 警告与进行中 / 信息加载（对齐 LISA 任务列表）。 */
-export type StatisticIconKind = 'success' | 'error' | 'warning' | 'loading';
+export type StatisticIconKind = 'success' | 'error' | 'warning' | 'loading' | 'running' | 'paused' | 'completed';
 
 export type StatisticAccent = 'success' | 'muted';
 
@@ -41,16 +41,17 @@ export type StatisticInlineProps = {
  * LISA 原始实现依赖 iconfont，这里改用 antd 图标保证离线可用。
  */
 export function statisticIcon(kind: StatisticIconKind): ReactNode {
-  if (kind === 'success') {
+  if (kind === 'success' || kind === 'completed') {
     return <CheckCircleFilled className="rbh-stat-icon rbh-stat-icon-success" aria-hidden />;
   }
+  if (kind === 'paused') return <PauseCircleFilled className="rbh-stat-icon rbh-stat-icon-paused" aria-hidden />;
   if (kind === 'error') {
     return <CloseCircleFilled className="rbh-stat-icon rbh-stat-icon-error" aria-hidden />;
   }
   if (kind === 'warning') {
     return <ExclamationCircleFilled className="rbh-stat-icon rbh-stat-icon-warning" aria-hidden />;
   }
-  return <LoadingOutlined className="rbh-stat-icon rbh-stat-icon-loading" aria-hidden />;
+  return <LoadingOutlined spin className="rbh-stat-icon rbh-stat-icon-loading" aria-hidden />;
 }
 
 /**
@@ -112,6 +113,7 @@ export function StatisticInline({ items, className }: StatisticInlineProps) {
             aria-describedby={valueId}
             onClick={onClick}
           >
+            {active && <span className="rbh-stat-selected-badge"><FilterFilled aria-hidden />已筛选</span>}
             <Statistic
               title={titleNode}
               value={value ?? EMPTY_TEXT}

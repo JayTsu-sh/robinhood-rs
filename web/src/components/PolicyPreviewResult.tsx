@@ -1,3 +1,4 @@
+import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { Card, Col, Descriptions, Row, Statistic, Table, Typography } from 'antd';
 import type { DirectoryScopeSummary, PolicyPreview, ReadHeatPreview } from '@/services/policyPreview';
 import { formatCapacityBytes } from './CapacityBar';
@@ -93,7 +94,7 @@ export default function PolicyPreviewResult({ preview }: { preview: PolicyPrevie
                 { title: '路径 / FID', render: (_, { paths, fid }) => <div className="console-mono">
                   {paths.map((path) => <div key={path}>{path}</div>)}<Typography.Text type="secondary">{fid}</Typography.Text>
                 </div> },
-                { title: '命中规则', dataIndex: 'rule', width: 170, render: (rule) => rule ?? '—' },
+                { title: '命中规则', dataIndex: 'rule', width: 170, render: (rule) => rule ?? EMPTY_TEXT },
                 { title: '评估结果', dataIndex: 'outcome', width: 180, render: (outcome, { heatReason }) =>
                   heatReason ? reasonLabels[heatReason] ?? outcomes[outcome] : outcomes[outcome] ?? outcome },
               ]} />

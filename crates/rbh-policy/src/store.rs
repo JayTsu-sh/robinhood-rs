@@ -25,7 +25,7 @@ mod read_heat;
 pub use migration_alerts::MigrationAlert;
 pub use policy_execution::history::{
     HistoryOperation, HistoryPage, LatestRun, OperationFilter, OperationResults, OperationSearch, OperationState,
-    OperationSummary, RunActivationMode, RunHistory, RunReportSnapshot, RunSearch, RunState,
+    OperationSummary, RunActivationMode, RunGroup, RunHistory, RunNameSearch, RunReportSnapshot, RunSearch, RunState,
 };
 pub use policy_execution::{PolicyOperation, PolicyRun, RunControl};
 pub use policy_resources::ResourceRevision;

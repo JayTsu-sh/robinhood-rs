@@ -1,15 +1,15 @@
-import { PartitionOutlined } from '@ant-design/icons';
+import { EMPTY_TEXT } from '@/components/utils/symbols';
+import { ClockCircleOutlined, PartitionOutlined } from '@ant-design/icons';
 import { Link, useNavigate, useSearchParams } from '@umijs/max';
-import { Alert, Button, Card, Descriptions, Flex, Select, Spin, Tag } from 'antd';
+import { Alert, Button, Card, Descriptions, Flex, Select, Spin, Statistic, Tag, Tooltip } from 'antd';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
-import { executionTime, LatestRunLink, logicalBytes } from '@/components/ExecutionStatus';
-import InventoryStatistics from '@/components/InventoryStatistics';
+import { executionTime, ExecutionStatus, FileBytes, logicalBytes } from '@/components/ExecutionStatus';
 import { PolicyConfiguration } from '@/components/PolicyConfiguration';
 import { PolicyMigrationAlerts } from '@/components/PolicyMigrationAlerts';
 import RightDrawerDetail from '@/components/RightDrawerDetail';
 import { policyPoolPair, readEditablePolicy } from '@/domain/tieringPolicy';
 import { migrationRisks } from '@/domain/migrationAlerts';
-import { getRunStatistics } from '@/services/executions';
+import { getRunStatistics, runDetailsPath } from '@/services/executions';
 import { getPolicy, policyDetailsPath, type MigrationAlert, type PolicyRevision } from '@/services/policies';
 import { policyFilesystemLabel } from '@/services/resourceManagement';
 import { filesystemDetailsPath, type TieringPolicy } from '@/services/tiering';
@@ -37,55 +37,73 @@ function PolicyRunStatistics({ id, refreshKey }: { id: string; refreshKey: numbe
   // keepPrevious + queueRefresh：SSE 连续通知时合并成一次刷新，不闪空统计。
   const { state } = useInventory(load, load, { keepPrevious: true, queueRefresh: true, refreshKey });
   const stats = state.status === 'ready' ? state.data : undefined;
-  return <InventoryStatistics items={[
-    ['历史运行次数', stats?.total ?? '—'],
-    ['历史已完成文件数', stats?.completedObjects ?? '—'],
-    ['历史处理失败数', stats?.failedObjects ?? '—'],
-    ['历史已完成文件总大小', logicalBytes(stats?.completedLogicalBytes ?? null)],
-  ]} />;
+  const items = [
+    ['运行次数', stats?.total ?? EMPTY_TEXT],
+    ['已完成文件数', stats?.completedObjects ?? EMPTY_TEXT],
+    ['处理失败', stats?.failedObjects ?? EMPTY_TEXT],
+    ['已完成文件大小', logicalBytes(stats?.completedLogicalBytes ?? null)],
+  ] as const;
+  return <div className="rbh-policy-history-metrics">{items.map(([title, value]) =>
+    <Statistic key={title} title={title} value={value}
+      formatter={title === '已完成文件大小' ? () => <FileBytes value={stats?.completedLogicalBytes ?? null} /> : undefined} />,
+  )}</div>;
 }
 
-/**
- * 概览页签：统计条 + 策略信息 + 已确认配置。
- *
- * 「策略配置」页签已并入概览：可编辑策略的目录范围/启动方式/执行参数由
- * `PolicyConfiguration omitBasics layout="grid"` 展示，基本信息里不再重复，
- * 保证每个字段只出现一次。
- */
-function Overview({ row, filesystemName, historical, actions, refreshKey }: {
-  row: PolicyRevision; filesystemName: string; historical: boolean; actions?: ReactNode;
-  refreshKey: number;
+function RunOverview({ row, historical, refreshKey }: { row: PolicyRevision; historical: boolean; refreshKey: number }) {
+  if (historical) return <Alert type="info" showIcon message="历史修订不包含运行快照，请查看当前修订的运行概览。" />;
+  const run = row.latestRun;
+  return <section className="rbh-policy-run-overview" aria-labelledby="policy-run-information">
+      <div className="rbh-policy-run-summary">
+      <div className="rbh-policy-run-summary-header">
+      <h2 id="policy-run-information">运行汇总</h2>
+      <dl className="rbh-policy-run-information">
+        <div><dt>最近一次运行{run && <ExecutionStatus plain state={run.state} reason={run.reason} hasPendingOperations={run.hasPendingOperations} />}</dt><dd>{run ?
+          <Tooltip title={`执行记录#${run.id}`}><Link to={runDetailsPath(run.id)}>查看记录</Link></Tooltip>
+        : '暂无运行记录'}</dd></div>
+        <div><dt><ClockCircleOutlined aria-hidden /> 下次调度：</dt><dd>{executionTime(row.nextRun)}</dd></div>
+      </dl>
+      </div>
+      <PolicyRunStatistics id={row.idExact} refreshKey={refreshKey} />
+      </div>
+  </section>;
+}
+
+/** 配置分组完整保留策略字段，不混入当前运行状态。 */
+function Configuration({ row, filesystemName, actions }: {
+  row: PolicyRevision; filesystemName: string; actions?: ReactNode;
 }) {
   const { metadata, spec } = row.definition;
   const pair = policyPoolPair(row.definition);
   const decoded = readEditablePolicy(row.definition);
+  if (decoded) return <div className="rbh-policy-configuration">
+    {actions}
+    <PolicyConfiguration values={decoded.values} settings={decoded.settings} layout="detail" basicItems={[
+      { label: '策略名称', value: metadata.name },
+      { label: '文件系统', value: <Link to={filesystemDetailsPath(spec.target.filesystem)}>{filesystemName}</Link> },
+      { label: '源池 → 目标池', value: pair && `${pair.sourcePool} → ${pair.targetPool}` },
+      { label: '描述', value: metadata.description || EMPTY_TEXT },
+      { label: '策略 ID', value: row.idExact },
+    ]} />
+  </div>;
   return (
     <Flex vertical gap={16}>
       {actions}
-      {!historical && <PolicyRunStatistics id={row.idExact} refreshKey={refreshKey} />}
       <Card className="rbh-card" title="策略信息">
         <Descriptions column={{ xs: 1, md: 2 }} items={[
           { key: 'name', label: '策略名称', children: metadata.name },
           { key: 'id', label: '策略 ID', children: row.idExact },
-          { key: 'description', label: '描述', children: metadata.description || '—' },
+          { key: 'description', label: '描述', children: metadata.description || EMPTY_TEXT },
           { key: 'filesystem', label: '文件系统', children: <Link to={filesystemDetailsPath(spec.target.filesystem)}>{filesystemName}</Link> },
           { key: 'pools', label: '源池 → 目标池', children: pair && `${pair.sourcePool} → ${pair.targetPool}` },
           // 可编辑策略的目录范围与启动方式交给下面的「策略配置」展示，这里不重复。
-          ...(!decoded ? [
+          ...([
             { key: 'root', label: '起始目录', children: spec.target.directoryScope?.root ?? '未限定目录' },
             { key: 'excluded', label: '排除子目录', children: spec.target.directoryScope?.excludedSubtrees?.join('、') || '无' },
             { key: 'interval', label: '启动方式', children: spec.trigger.type === 'manual'
-              ? '仅手动触发' : spec.trigger.interval ?? '—' },
-          ] : []),
-          ...(!historical ? [{
-            key: 'next', label: '下次调度', children: executionTime(row.nextRun),
-          }] : []),
-          ...(!historical ? [{
-            key: 'run', label: '当前或最近运行', children: <LatestRunLink run={row.latestRun} inline />,
-          }] : []),
+              ? '仅手动触发' : spec.trigger.interval ?? EMPTY_TEXT },
+          ]),
         ]} />
       </Card>
-      {decoded && <PolicyConfiguration values={decoded.values} settings={decoded.settings} omitBasics layout="grid" />}
     </Flex>
   );
 }
@@ -103,7 +121,7 @@ type Props = {
 };
 
 /**
- * 策略详情抽屉：列表页之上的 1000 详情，单「策略概览」页签。
+ * 策略详情抽屉：运行概览与策略配置分组展示。
  *
  * 当前修订随 SSE 静默刷新（策略/运行变更都会通知到本抽屉）；历史修订是快照，不订阅事件。
  * 关闭由调用方负责路由回列表，所以这里不自行 navigate。
@@ -127,8 +145,8 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
   const navigate = useNavigate();
 
   const decoded = row ? readEditablePolicy(row.definition) : null;
-  const previous = row ? BigInt(row.revisionExact) - 1n : 0n;
   const [revisionSearch, setRevisionSearch] = useState('');
+  const [revisionOpen, setRevisionOpen] = useState(false);
   const revisionOptions = useMemo(() => historyRevisionOptions(row?.revisionExact ?? '1', revisionSearch),
     [row?.revisionExact, revisionSearch]);
   // 修订链接保留列表来源参数（如 ?filesystem=），只剔除抽屉自己的 tab。
@@ -143,34 +161,45 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
       action={<Button onClick={refresh}>重试</Button>} />
     : <div className="console-loading" role="status"><Spin /> <span>正在读取</span></div>;
 
-  const hasLinks = Boolean(historical || previous > 0n);
-  const actions = row && (hasLinks || !decoded) && (
-    <Flex vertical gap={8} className="rbh-policy-detail-actions">
-      {hasLinks && (
-        <Flex gap={12} align="center" wrap>
-          {historical && <Link to={`${policyDetailsPath(row.idExact)}${listQuery}`}>查看当前修订</Link>}
-          {previous > 0n && (
-            <Flex gap={8} align="center">
-              <span>查看历史修订</span>
-              <Select
-                size="small"
-                style={{ minWidth: 150 }}
-                aria-label="历史修订"
-                showSearch optionFilterProp="label"
-                searchValue={revisionSearch} onSearch={setRevisionSearch}
-                placeholder="选择或输入修订号"
-                onChange={(revision: string) => {
-                  setRevisionSearch('');
-                  navigate(`${policyDetailsPath(row.idExact, revision)}${listQuery}`);
-                }}
-                options={revisionOptions}
-              />
-            </Flex>
-          )}
-        </Flex>
-      )}
-      {!decoded && <Alert showIcon type="info" message="此策略超出向导的可编辑范围，仅支持查看。" />}
-    </Flex>
+  const actions = row && !decoded
+    ? <Alert showIcon type="info" message="此策略超出向导的可编辑范围，仅支持查看。" /> : null;
+  const revisionSelector = row && (
+    <span className="rbh-policy-revision-selector">
+      <span>策略 #{row.idExact} · </span>
+      <span className="rbh-policy-revision-control">
+        <svg className="rbh-policy-version-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+          <path d="M3.1 7.1 11.2 2.8a1.7 1.7 0 0 1 1.6 0l8.1 4.3a1 1 0 0 1 0 1.8l-8.1 4.3a1.7 1.7 0 0 1-1.6 0L3.1 8.9a1 1 0 0 1 0-1.8Z" />
+          <path d="m4.3 11.2-1.2.7a1 1 0 0 0 0 1.8l8.1 4.3a1.7 1.7 0 0 0 1.6 0l8.1-4.3a1 1 0 0 0 0-1.8l-1.2-.7" />
+          <path d="m4.3 16-1.2.7a1 1 0 0 0 0 1.8l8.1 4.3a1.7 1.7 0 0 0 1.6 0l8.1-4.3a1 1 0 0 0 0-1.8l-1.2-.7" />
+        </svg><Select
+        size="small"
+        variant="borderless"
+        className="rbh-policy-revision-select"
+        style={{ width: `${Math.max(row.revisionExact.length, 1) + 2.5}em`, minWidth: 0 }}
+        aria-label="历史修订"
+        popupMatchSelectWidth={Math.max(160, row.revisionExact.length * 8 + 64)}
+        open={revisionOpen}
+        onOpenChange={(open) => { if (!open) setRevisionOpen(false); }}
+        suffixIcon={null}
+        value={row.revisionExact}
+        showSearch optionFilterProp="label"
+        searchValue={revisionSearch} onSearch={setRevisionSearch}
+        onChange={(nextRevision: string) => {
+          setRevisionSearch('');
+          setRevisionOpen(false);
+          navigate(`${policyDetailsPath(row.idExact, nextRevision)}${listQuery}`);
+        }}
+        options={[{ value: row.revisionExact, label: `修订 ${row.revisionExact}` }, ...revisionOptions]}
+      />
+        <button type="button" className="rbh-policy-revision-toggle" aria-label="切换修订"
+          aria-haspopup="listbox" aria-expanded={revisionOpen}
+          onMouseDown={(event) => { event.preventDefault(); event.stopPropagation(); }}
+          onClick={(event) => { event.stopPropagation(); setRevisionOpen((open) => !open); }}>
+          切换其他修订
+        </button>
+      </span>
+      {historical && <Link style={{ marginLeft: 8 }} to={`${policyDetailsPath(row.idExact)}${listQuery}`}>查看当前修订</Link>}
+    </span>
   );
   const notices = <>
     {!historical && <PolicyMigrationAlerts id={id} alerts={migrationAlerts} policies={policies}
@@ -181,7 +210,7 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
   return (
     <RightDrawerDetail
       open
-      width={1000}
+      width={800}
       title={row?.definition.metadata.name ?? `策略 #${id}`}
       icon={<PartitionOutlined />}
       status={row && (
@@ -189,15 +218,17 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
           {row.definition.spec.enabled === false ? '已停用' : '已启用'}
         </Tag>
       )}
-      subTitle={row ? `策略 #${row.idExact} · 修订 ${row.revisionExact}` : `策略 #${id}`}
+      subTitle={revisionSelector ?? `策略 #${id}`}
       onClose={onClose}
-      activeKey="overview"
-      onTabChange={() => {}}
-      tabs={[
-        { key: 'overview', label: '策略概览', children: row
-          ? <div className="rbh-details"><Overview row={row} filesystemName={filesystemName} historical={historical}
-            actions={notices} refreshKey={refreshKey} /></div> : fallback },
-      ]}
-    />
+      drawerProps={{ className: 'rbh-drawer-detail rbh-policy-detail' }}
+    >
+      {row ? <div className="rbh-policy-detail-sections">
+        <RunOverview row={row} historical={historical} refreshKey={refreshKey} />
+        <section className="rbh-policy-configuration-group" aria-labelledby="policy-configuration-heading">
+          <h2 id="policy-configuration-heading">策略配置</h2>
+          <div className="rbh-details"><Configuration row={row} filesystemName={filesystemName} actions={notices} /></div>
+        </section>
+      </div> : fallback}
+    </RightDrawerDetail>
   );
 }

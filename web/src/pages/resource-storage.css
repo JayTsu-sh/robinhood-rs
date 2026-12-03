@@ -1,4 +1,28 @@
 /* 存储池 / OST / MDT 表格与采集状态列：样式只服务本页。 */
+.storage-capacity-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; }
+.storage-capacity-legend { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 12px; color: #64758b; font-size: 12px; font-weight: 400; }
+.storage-capacity-legend > span,
+.storage-capacity-value { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.storage-capacity-values { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.storage-capacity-marker { display: inline-block; box-sizing: border-box; flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; }
+.storage-capacity-marker-total { border: 1px solid #64758b; }
+.storage-capacity-marker-used { background: var(--rbh-color-primary); }
+.storage-capacity-marker-available { background: #bbd6f5; }
+.storage-capacity-marker-unavailable { background: #a6a6a6; }
+.storage-pool-column-legend { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 400; }
+.storage-pool-composition .rbh-capacity-summary,
+.storage-pool-composition .rbh-capacity-ratio { display: none; }
+.storage-pool-composition .rbh-capacity-track { height: 6px; }
+.storage-pool-quantities { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 8px; color: var(--rbh-text-color); font-size: 12px; line-height: 20px; }
+.storage-pool-quantities > span { white-space: nowrap; }
+.storage-pool-total { white-space: nowrap; font-size: 12px; line-height: 20px; }
+.storage-pool-table .ant-table-thead > tr > th { border-bottom: 1px solid #e5e8ed; }
+.storage-pool-table .rbh-capacity-ratio,
+.storage-ost-table .rbh-capacity-ratio { min-width: 0; font-size: 12px; line-height: 20px; }
+.rbh-drawer-detail .rbh-drawer-detail-content .resource-storage-card.ant-card > .ant-card-body {
+  padding-top: 0;
+}
+
 .storage-table-scroll {
   max-width: 100%;
   overflow-x: auto;
@@ -32,39 +56,7 @@
 }
 
 /* 采集状态 pill 与最近成功采集：无边框胶囊，状态与时间分列展示。 */
-.resource-storage .rbh-status-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  max-width: 100%;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 12px;
-  font-size: 13px;
-  line-height: 22px;
-  text-align: center;
-  white-space: nowrap;
-}
-
-.resource-storage .rbh-status-pill-success {
-  background: var(--rbh-pill-success-bg);
-  color: var(--rbh-pill-success-text);
-}
-
-.resource-storage .rbh-status-pill-error {
-  background: var(--rbh-pill-danger-bg);
-  color: var(--rbh-pill-danger-text);
-}
-
-.resource-storage .rbh-status-pill-warning {
-  background: var(--rbh-pill-warning-bg);
-  color: var(--rbh-pill-warning-text);
-}
-
-.resource-storage .rbh-status-pill-muted {
-  background: var(--rbh-pill-muted-bg);
-  color: var(--rbh-pill-muted-text);
-}
+.resource-storage .rbh-status-pill { max-width: 100%; }
 
 .resource-storage .rbh-collection-state {
   display: flex;
@@ -97,13 +89,6 @@
   white-space: nowrap;
 }
 
-.storage-ost-filter {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-}
-
 .storage-ost-heading {
   display: flex;
   flex-wrap: wrap;
@@ -114,10 +99,6 @@
 
 .storage-ost-heading h2.resource-subheading {
   margin: 0;
-}
-
-.storage-ost-filter {
-  min-width: 0;
 }
 
 /*

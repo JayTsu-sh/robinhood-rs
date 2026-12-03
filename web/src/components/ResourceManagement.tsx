@@ -179,7 +179,7 @@ export default function ResourceManagement({
     <Flex align="center" gap={8} justify="end">
       {action === 'add' && !retry && <Button disabled={!!operation} loading={operation === 'check'}
         onClick={() => submit('check')}>测试连接</Button>}
-      <Button onClick={close} disabled={!!operation}>返回</Button>
+      <Button onClick={close} disabled={!!operation}>取消</Button>
       <Button type="primary" aria-label={submitLabel}
         loading={!!operation} disabled={!!retry && !token.trim()}
         onClick={() => submit(retry ?? 'save')}>{submitLabel}</Button>
@@ -213,7 +213,7 @@ export default function ResourceManagement({
             // 登记表单可以预渲染；嵌套在详情抽屉里的重命名抽屉按需挂载，避免与中弹共用同一 form。
             forceRender: presentation === 'drawer',
             destroyOnHidden: presentation !== 'drawer',
-            keyboard: !operation,
+            keyboard: false,
             maskClosable: false,
             closable: !operation,
           }}
@@ -225,7 +225,7 @@ export default function ResourceManagement({
         </RightDrawerForm>
       ) : (
         <Modal title={actionLabel} open={action !== undefined} onCancel={close}
-          closable={!operation} maskClosable={false} keyboard={!operation} destroyOnHidden
+          closable={!operation} maskClosable={false} keyboard={false} destroyOnHidden
           footer={footer}>
           <Form form={form} layout="vertical" disabled={!!operation} onValuesChange={() => setNotice(undefined)} preserve={false}>
             {fields}

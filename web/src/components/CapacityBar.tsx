@@ -24,6 +24,8 @@ type Props = {
    * 内联数据也不展示「不可用」；不要由组件用 total-used-available 自行推算。
    */
   unavailable?: number | null;
+  /** 表格的图例已放在表头，行内只展示标记与数值。 */
+  compactSummary?: boolean;
 };
 
 const quantity = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
@@ -68,7 +70,7 @@ export function capacityTone(ratio: number | undefined) {
  * LISA 容量单元格：第一行「6px 条 + 右对齐加粗百分比」，第二行内联数据
  * `总量 · 已用 · 可用`（存储池和 OST 再追加 `不可用`）。不使用 info 图标 / Popover。
  */
-export default function CapacityBar({ sample, unit = 'bytes', label, className, unavailable }: Props) {
+export default function CapacityBar({ sample, unit = 'bytes', label, className, unavailable, compactSummary = false }: Props) {
   if (!sample) return <span className="rbh-capacity-empty">{EMPTY_TEXT}</span>;
 
   const format = unit === 'bytes' ? formatCapacityBytes : formatCapacityCount;
@@ -129,7 +131,14 @@ export default function CapacityBar({ sample, unit = 'bytes', label, className, 
         {track}
         <span className="rbh-capacity-ratio">{ratioText}</span>
       </div>
-      <div className="rbh-capacity-summary">{detailsText}</div>
+      <div className="rbh-capacity-summary">{compactSummary ? <div className="storage-capacity-values">
+        {[
+          ['total', '总量', totalText], ['used', '已用', usedText], ['available', '可用', availableText],
+          ...(hasUnavailable ? [['unavailable', '不可用', format(unavailable as number)]] : []),
+        ].map(([key, title, value]) => <span key={key} className="storage-capacity-value" aria-label={`${title} ${value}`} title={`${title} ${value}`}>
+          <i className={`storage-capacity-marker storage-capacity-marker-${key}`} aria-hidden />{value}
+        </span>)}
+      </div> : detailsText}</div>
     </div>
   );
 }

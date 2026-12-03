@@ -3,6 +3,7 @@ import type { DirectoryScopeSummary } from './policyPreview';
 import { policyWriteHeaders } from './policies';
 
 export interface LatestRun {
+  triggerSource?: 'scheduled' | 'manual';
   id: string;
   revision: string;
   state: string;
@@ -70,7 +71,16 @@ export interface CursorPage<T> {
   nextCursor: string | null;
 }
 
+export const runGroupLabels = {
+  running: '处理中的运行', paused: '已暂停', ended: '已结束的运行', exceptions: '有失败、跳过或待确认',
+};
+export type RunGroup = keyof typeof runGroupLabels;
+export function parseRunGroup(value: string | null): RunGroup | undefined {
+  return value && Object.prototype.hasOwnProperty.call(runGroupLabels, value) ? value as RunGroup : undefined;
+}
+
 export interface RunFilters {
+  group?: RunGroup;
   policyId?: string;
   policyName?: string;
   runId?: string;
@@ -88,6 +98,7 @@ export interface OperationFilters {
 
 const readOptions = { timeout: 15_000, skipErrorHandler: true };
 
+/** 所有筛选由服务端在游标分页前执行；一次加载只发送一个列表请求。 */
 export function listRuns(filters: RunFilters, beforeId: string | undefined, signal: AbortSignal) {
   return request<CursorPage<RunHistory>>('/api/runs', {
     ...readOptions, params: { ...filters, beforeId }, signal,

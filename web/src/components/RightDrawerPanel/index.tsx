@@ -1,8 +1,7 @@
 import { CloseOutlined } from '@ant-design/icons';
 import { Button, Drawer, Typography } from 'antd';
 import type { DrawerProps } from 'antd';
-import { useEffect, useId, useRef, type ReactNode } from 'react';
-import { overlaySelector, targetsCurrentHash } from '@/components/RightDrawerDetail';
+import { useId, type ReactNode } from 'react';
 import '../../styles/components.css';
 
 export type RightDrawerPanelProps = {
@@ -22,56 +21,13 @@ export type RightDrawerPanelProps = {
 };
 
 /**
- * LISA 右侧表单抽屉壳：与详情抽屉同为无遮罩右侧抽屉，但语义是「填表」而不是「看详情」——
- * 只有标题行 + 内容区，不含页签；底部操作条由表单内容自己 sticky 在抽屉下沿。
- *
- * 与 `RightDrawerForm`（ProComponents DrawerForm 封装）的分工：那个负责 LISA 常规
- * 「标题 + 字段 + 提交按钮」表单；这里给需要自定义滚动区与 footer（如策略向导）的长表单用。
- *
- * 点击抽屉外关闭的判定与 RightDrawerDetail 共用同一套浮层排除规则：
- * 嵌在抽屉里的下拉、弹窗、气泡点击不会误关抽屉；点当前地址自身的链接也不会。
+ * 创建、编辑表单的强阻塞抽屉：显示遮罩，禁止点击外部或 Esc 退出。
+ * 底部操作条由表单内容自己布局，关闭仅通过明确的关闭或取消入口触发。
  */
 export default function RightDrawerPanel({
   open, onClose, title, subTitle, status, width = 720, children, drawerProps,
 }: RightDrawerPanelProps) {
   const titleId = useId();
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-
-  useEffect(() => {
-    if (!open) return;
-    let path: EventTarget[] = [];
-    let hashBefore = '';
-    function rememberPath(event: MouseEvent) {
-      path = event.composedPath();
-      hashBefore = window.location.hash;
-      // 指向当前表单自身地址的链接不会改变 hash，放行会在历史里重复压栈。
-      if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
-        && targetsCurrentHash(path)) {
-        event.preventDefault();
-      }
-    }
-    function handleClick() {
-      const nodes = path;
-      const navigated = hashBefore !== window.location.hash;
-      path = [];
-      // 同一次点击已经触发导航（列表行、侧栏菜单等）：由那次导航接管抽屉切换。
-      if (navigated) return;
-      if (targetsCurrentHash(nodes)) return;
-      if (nodes.some((node) => node instanceof Element && node.matches(overlaySelector))) return;
-      closeRef.current();
-    }
-    // 打开抽屉的那次点击仍在派发中，推迟到下一个任务再挂监听。
-    const timer = window.setTimeout(() => {
-      document.addEventListener('click', rememberPath, true);
-      document.addEventListener('click', handleClick);
-    }, 0);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener('click', rememberPath, true);
-      document.removeEventListener('click', handleClick);
-    };
-  }, [open]);
 
   return (
     <Drawer
@@ -79,12 +35,14 @@ export default function RightDrawerPanel({
       placement="right"
       width={width}
       closable={false}
-      mask={false}
+      mask
       destroyOnHidden
       open={open}
       onClose={onClose}
       aria-labelledby={titleId}
       {...drawerProps}
+      maskClosable={false}
+      keyboard={false}
       styles={{ ...drawerProps?.styles, wrapper: { maxWidth: '92vw', ...drawerProps?.styles?.wrapper } }}
     >
       <div className="rbh-drawer-panel-body">
