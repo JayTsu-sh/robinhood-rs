@@ -65,6 +65,8 @@ export interface FilesystemResource {
   mountStatus: 'mounted' | 'abnormal';
   collectionStatus: 'pending' | 'collected' | 'partial' | 'unavailable' | 'error';
   observedAt: number | null;
+  /** Last complete successful collection, never the latest failed attempt. */
+  dataUpdatedAt?: number | null;
   mount: { source: string; readOnly: boolean } | null;
   capacity: Capacity;
   pools: PoolResource[] | null;

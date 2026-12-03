@@ -1,7 +1,7 @@
 import { FilterFilled, RedoOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useLocation, useNavigate, useSearchParams } from '@umijs/max';
-import { Alert, Button, Flex, Popover, Tag, type TablePaginationConfig } from 'antd';
+import { Alert, Button, Flex, Popover, Tag, Tooltip, type TablePaginationConfig } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ActionColumn, { type ActionColumnItem } from '@/components/Display/ActionColumn';
 import NoData from '@/components/Display/NoData';
@@ -111,8 +111,8 @@ function resourceColumns(
       title: '挂载路径',
       width: 260,
       // 长路径单行省略（tooltip 显示全文），不再占三行折行挤压表高。
-      ellipsis: true,
-      render: (_, { mountPath }) => <span className="console-mono" title={mountPath}>{mountPath}</span>,
+      ellipsis: { showTitle: false },
+      render: (_, { mountPath }) => <Tooltip title={mountPath}><span className="console-mono lustre-mount-path" style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{mountPath}</span></Tooltip>,
     },
     {
       title: '挂载状态',

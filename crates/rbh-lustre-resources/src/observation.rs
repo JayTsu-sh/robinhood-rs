@@ -38,6 +38,8 @@ pub struct ResourceView {
     #[serde(flatten)]
     snapshot: ResourceSnapshot,
     preview_available: bool,
+    /// Last complete successful collection; independent of the latest attempt.
+    data_updated_at: Option<u64>,
     #[serde(skip)]
     writable_tiering_issue: Option<&'static str>,
 }
@@ -47,11 +49,20 @@ impl ResourceView {
         let writable_tiering_issue =
             writable_tiering_issue(config, snapshot.inventory.pools.as_deref().unwrap_or_default());
         let preview_available = snapshot.inventory.mount.is_some() && writable_tiering_issue.is_none();
+        let data_updated_at = matches!(snapshot.inventory.collection_status, CollectionStatus::Collected)
+            .then_some(snapshot.observed_at)
+            .flatten();
         Self {
             writable_tiering_issue,
+            data_updated_at,
             snapshot,
             preview_available,
         }
+    }
+
+    pub(crate) fn with_data_updated_at(mut self, value: Option<u64>) -> Self {
+        self.data_updated_at = value.or(self.data_updated_at);
+        self
     }
 
     pub fn id(&self) -> &FileSystemId {
@@ -67,6 +78,7 @@ impl ResourceView {
         if matches!(inventory.mount_status, MountStatus::Abnormal) && inventory.reason.as_deref() == Some(reason) {
             return;
         }
+        self.data_updated_at = None;
         self.snapshot.observed_at = None;
         self.snapshot.inventory = FilesystemInventory::unavailable(CollectionStatus::Unavailable, reason.to_owned());
         self.preview_available = false;
@@ -95,6 +107,7 @@ impl ResourceView {
             mount.read_only = read_only;
             mount.mount_info_id = Some(mount_info_id);
         } else {
+            self.data_updated_at = None;
             self.snapshot.observed_at = None;
             *inventory = FilesystemInventory::pending();
             inventory.mount_status = MountStatus::Mounted;

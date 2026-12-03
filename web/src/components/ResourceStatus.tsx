@@ -1,3 +1,4 @@
+import { InfoCircleOutlined } from '@ant-design/icons';
 import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { Tag, Tooltip } from 'antd';
 import { useEffect, useState } from 'react';
@@ -82,12 +83,28 @@ export function MountStatus({ status }: { status: FilesystemResource['mountStatu
   return <Tag color={color}>{label}</Tag>;
 }
 
-export function CollectionStatus({ status, observedAt, now }: {
-  status: FilesystemResource['collectionStatus']; observedAt: number | null; now: number;
-}) {
-  const [color, label] = collectionLabels[status];
-  const stale = observedAt !== null && now - observedAt >= STALE_AFTER_SECONDS;
-  return <><Tag color={color}>{label}</Tag>{stale && <Tag color="warning">{staleLabel('快照')}</Tag>}</>;
+export function CollectionStatus({ resource, now }: { resource: FilesystemResource; now: number }) {
+  const { collectionStatus: status, observedAt } = resource;
+  // Old daemons expose only attempt time. It is a successful timestamp solely
+  // when the current collection is complete; never promote a failed attempt.
+  const updatedAt = resource.dataUpdatedAt === undefined
+    ? status === 'collected' ? observedAt : null : resource.dataUpdatedAt;
+  const stale = updatedAt !== null && now - updatedAt >= STALE_AFTER_SECONDS;
+  const [color, label] = status === 'collected' && stale
+    ? ['warning', '快照已过期'] : collectionLabels[status];
+  return <Tooltip trigger={['hover', 'focus']} title={<div className="resource-collection-tooltip">
+    <div>仅表示挂载状态、存储池、OST/MDT 及容量的最近完整成功采集时间。所属集群、注册配置和关联分层策略独立更新。</div>
+    <div>最近采集尝试：{formatCollectionTime(observedAt)}</div>
+    <div>最近成功采集：{formatCollectionTime(updatedAt)}</div>
+    <div>部分采集时，各项数据以自身成功采集时间为准。</div>
+    {status !== 'collected' && updatedAt !== null && <div>{stale ? '上次完整成功快照已过期。' : '上次完整成功快照仍在有效期内。'}可用项目保留上次成功数据。</div>}
+  </div>}>
+    <div className="resource-basic-collection" aria-label="资源采集" tabIndex={0}>
+      <span>资源采集：</span><Tag color={color}>{label}</Tag>
+      <span className="resource-basic-collection-time">{updatedAt === null ? '尚无成功采集记录' : `最近成功采集：${formatCollectionTime(updatedAt)}`}</span>
+      <InfoCircleOutlined aria-hidden="true" />
+    </div>
+  </Tooltip>;
 }
 
 export function Availability({ resource, compact = false }: { resource: FilesystemResource; compact?: boolean }) {

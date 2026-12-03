@@ -504,6 +504,15 @@ separate governance resources or per-run approval.
   to include the dispatching run, the latest queued run, or the latest run
   in that order of preference.
 
+### Resource collection timestamps
+
+Resource responses distinguish `observedAt` (the latest resource collection
+attempt) from `dataUpdatedAt` (the latest complete successful collection).
+Failed and partial attempts do not advance `dataUpdatedAt`; individual capacity
+and inode samples retain their own successful timestamps. The console shows
+collection failure or partial collection first, and marks a successful snapshot
+expired after five minutes using `dataUpdatedAt`, not the latest attempt time.
+
 ### Policy resources
 
 Manage reusable `Selector` resources at `/api/selectors` (submit a resource

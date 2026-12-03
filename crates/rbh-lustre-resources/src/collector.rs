@@ -113,6 +113,9 @@ impl ResourceCollection {
         {
             history.apply_mdt_names(&mut result.inventory, observed_at);
         }
+        if matches!(result.inventory.collection_status, CollectionStatus::Collected) {
+            history.record_success(result.observed_at);
+        }
         result
     }
 }
@@ -679,6 +682,33 @@ mod tests {
         ));
         drop(last_permit);
         release.send(()).unwrap();
+    }
+
+    #[test]
+    fn successful_collection_time_survives_failed_attempts_but_not_a_new_mount() {
+        let collection = |mount: Option<u64>, time, status| ResourceCollection {
+            snapshot: ResourceSnapshot {
+                id: rbh_entry_store::FileSystemId::new("lab").unwrap(),
+                mount_path: "/mnt/lab".into(),
+                observed_at: Some(time),
+                inventory: FilesystemInventory::unavailable(status, String::new()),
+            },
+            mount_id: mount.map(MountIdentity::Unique),
+            targets: None,
+        };
+        let mut history = CapacityHistory::default();
+        collection(Some(1), 100, CollectionStatus::Collected).snapshot(&mut history);
+        assert_eq!(history.data_updated_at(), Some(100));
+        let mut history: CapacityHistory = serde_json::from_value(serde_json::to_value(history).unwrap()).unwrap();
+        for (time, status) in [(120, CollectionStatus::Partial), (130, CollectionStatus::Error)] {
+            let result = collection(None, time, status).snapshot(&mut history);
+            assert_eq!(result.observed_at, Some(time));
+            assert_eq!(history.data_updated_at(), Some(100));
+        }
+        collection(Some(2), 140, CollectionStatus::Partial).snapshot(&mut history);
+        assert_eq!(history.data_updated_at(), None);
+        collection(Some(2), 150, CollectionStatus::Collected).snapshot(&mut history);
+        assert_eq!(history.data_updated_at(), Some(150));
     }
 
     #[test]
