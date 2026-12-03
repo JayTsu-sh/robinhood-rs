@@ -511,13 +511,17 @@ token; the console resets pagination and notifies the user. The token is a trans
 database-side COUNT(*) and page rows in one snapshot. Policy-filtered sessions
 use that policy's generation; unscoped lists use an aggregate generation.
 Run/revision membership changes invalidate only the affected policy and unscoped
-sessions. Operation writes affect a separate exception generation only when an
-exception is inserted/deleted, moves runs, or crosses the exception-state boundary.
+sessions. A per-run exceptional-operation count is updated under row locks in
+the operation's transaction. Only zero-to-positive or positive-to-zero count
+transitions advance the separate exception generation; additional exceptional
+files and exceptional-to-exceptional state changes do not reset pagination.
 Ordinary submitting/submitted/completed dispatch does not invalidate any list.
 Exception changes do not reset lists without the exception filter.
 Triggers update the aggregate row and affected policy rows in the same transaction;
 refreshes never transfer or hash the full history.
-Schema version 2 requires the generation table and triggers. Stop all writers
+Schema version 2 requires the generation/count tables and triggers. The upgrade
+backfills counts from existing failed/unknown/deferred operations before installing
+triggers. Stop all writers
 and apply [the version-1 upgrade](crates/rbh-entry-store/migrations/002-run-history-generation.sql)
 as the schema owner before starting the new daemon; fresh databases use schema.sql.
 Clients omitting the token receive independent live pages without this guard.

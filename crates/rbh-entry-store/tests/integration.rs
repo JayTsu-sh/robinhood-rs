@@ -153,6 +153,7 @@ async fn clear_schema(pool: &Pool<MySql>) {
     for table in [
         "rbh_schema_baseline",
         "run_history_generation",
+        "run_exception_counts",
         "retired_console_filesystem_ids",
         "rbh_schema",
         "console_lustre_cluster_members",

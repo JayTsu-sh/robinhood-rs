@@ -26,6 +26,7 @@ const REQUIRED_TABLES: &[&str] = &[
     "policy_run_controls",
     "policy_runs",
     "run_history_generation",
+    "run_exception_counts",
     "policy_worker_lock",
     "removed_entries",
     "retired_console_filesystem_ids",

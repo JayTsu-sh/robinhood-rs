@@ -995,7 +995,7 @@ async fn pagination_generation_tracks_exception_replacements_and_rollbacks() {
 #[tokio::test]
 #[ignore = "requires isolated MariaDB; run alone after the other API tests"]
 async fn history_schema_upgrade_installs_and_validates_generation_triggers() {
-    let (entries, server, policy, _) = history_fixture("schema-upgrade").await;
+    let (entries, server, policy, name) = history_fixture("schema-upgrade").await;
     let schema: String = sqlx::query_scalar("SELECT DATABASE()")
         .fetch_one(entries.pool())
         .await
@@ -1005,6 +1005,11 @@ async fn history_schema_upgrade_installs_and_validates_generation_triggers() {
         "schema upgrade fixture requires a disposable test database"
     );
     let run = insert_run(&entries, policy, 1, "running", "manual").await;
+    for oid in 1..=2 {
+        sqlx::query("INSERT INTO policy_operations (run_id, filesystem, fid, action, state, size) VALUES (?, ?, ?, 'lustre.pool_migrate', 'deferred', 1)")
+            .bind(run).bind(&name).bind(fid_codec::encode(&LuFid::new(0x200000404, oid, 0)).to_vec())
+            .execute(entries.pool()).await.unwrap();
+    }
     // Reconstruct the version-1 extension state without deleting existing data.
     // CI executes this exact test serially, with no daemon or other writers.
     for table in ["policy_runs", "policy_operations", "policy_revisions"] {
@@ -1015,6 +1020,10 @@ async fn history_schema_upgrade_installs_and_validates_generation_triggers() {
                 .unwrap();
         }
     }
+    sqlx::query("DROP TABLE run_exception_counts")
+        .execute(entries.pool())
+        .await
+        .unwrap();
     sqlx::query("DROP TABLE run_history_generation")
         .execute(entries.pool())
         .await
@@ -1039,13 +1048,45 @@ async fn history_schema_upgrade_installs_and_validates_generation_triggers() {
         .expect("upgraded schema validates required table, row and completion marker");
     let trigger_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()
-         AND EVENT_OBJECT_TABLE IN ('policy_runs','policy_operations','policy_revisions')
+         AND EVENT_OBJECT_TABLE IN ('policy_runs','policy_operations','policy_revisions','run_exception_counts')
          AND TRIGGER_NAME LIKE '%\\_history\\_%'",
     )
     .fetch_one(entries.pool())
     .await
     .unwrap();
-    assert_eq!(trigger_count, 9);
+    assert_eq!(trigger_count, 11);
+    let count: i64 = sqlx::query_scalar("SELECT exception_count FROM run_exception_counts WHERE run_id = ?")
+        .bind(run)
+        .fetch_one(entries.pool())
+        .await
+        .unwrap();
+    assert_eq!(count, 2, "version-1 exceptional operations must be backfilled");
+    let exception_url = format!("/api/runs?policyId={policy}&group=exceptions");
+    let initial: Value = server.get(&format!("{exception_url}&page=1")).await.json();
+    let exception_token = initial["paginationToken"].as_str().unwrap();
+    sqlx::query("INSERT INTO policy_operations (run_id, filesystem, fid, action, state, size) VALUES (?, ?, ?, 'lustre.pool_migrate', 'deferred', 1)")
+        .bind(run).bind(&name).bind(fid_codec::encode(&LuFid::new(0x200000404, 3, 0)).to_vec())
+        .execute(entries.pool()).await.unwrap();
+    let stable: Value = server
+        .get(&format!("{exception_url}&page=2&paginationToken={exception_token}"))
+        .await
+        .json();
+    assert_eq!(
+        stable["page"], 2,
+        "additional deferred file must not invalidate upgraded history"
+    );
+    assert_eq!(stable["paginationToken"], exception_token);
+    sqlx::query("DELETE FROM policy_operations WHERE run_id = ?")
+        .bind(run)
+        .execute(entries.pool())
+        .await
+        .unwrap();
+    let empty: Value = server
+        .get(&format!("{exception_url}&page=2&paginationToken={exception_token}"))
+        .await
+        .json();
+    assert_eq!(empty["page"], 1);
+    assert_eq!(empty["total"], "0");
     let first: Value = server.get(&format!("/api/runs?policyId={policy}&page=1")).await.json();
     assert_eq!(first["items"][0]["idExact"], run.to_string());
     let token = first["paginationToken"].as_str().unwrap();
@@ -1158,4 +1199,116 @@ async fn ordinary_dispatch_preserves_scoped_and_nonexception_pagination() {
             .json();
         assert_eq!(next["page"], if index < 2 { 2 } else { 1 }, "{filter}");
     }
+}
+
+#[tokio::test]
+#[ignore = "requires isolated MariaDB"]
+async fn exception_membership_counts_survive_repetition_concurrency_and_rollback() {
+    let (entries, server, policy, name) = history_fixture("exception-counts").await;
+    let run = insert_run(&entries, policy, 1, "finished", "manual").await;
+    async fn insert_operation(entries: &EntryStore, run: u64, name: &str, oid: u32, state: &str) -> u64 {
+        sqlx::query("INSERT INTO policy_operations (run_id, filesystem, fid, action, state, size) VALUES (?, ?, ?, 'lustre.pool_migrate', ?, 1)")
+            .bind(run).bind(name).bind(fid_codec::encode(&LuFid::new(0x200000405, oid, 0)).to_vec())
+            .bind(state).execute(entries.pool()).await.unwrap().last_insert_id()
+    }
+    async fn generation(entries: &EntryStore, policy: u64) -> u64 {
+        sqlx::query_scalar("SELECT exception_generation FROM run_history_generation WHERE policy_id = ?")
+            .bind(policy)
+            .fetch_one(entries.pool())
+            .await
+            .unwrap()
+    }
+    async fn count(entries: &EntryStore, run: u64) -> i64 {
+        let actual: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM policy_operations WHERE run_id = ? AND state IN ('failed','unknown','deferred')",
+        )
+        .bind(run)
+        .fetch_one(entries.pool())
+        .await
+        .unwrap();
+        let cached: i64 = sqlx::query_scalar("SELECT exception_count FROM run_exception_counts WHERE run_id = ?")
+            .bind(run)
+            .fetch_one(entries.pool())
+            .await
+            .unwrap();
+        assert_eq!(cached, actual, "materialized exception count differs from operations");
+        assert!(cached >= 0);
+        cached
+    }
+    let first = insert_operation(&entries, run, &name, 1, "completed").await;
+    let second = insert_operation(&entries, run, &name, 2, "completed").await;
+    let before = generation(&entries, policy).await;
+    // Different operation rows contend on one run counter. Only the first
+    // committed exceptional operation may advance the generation.
+    let pool = entries.pool();
+    let update = |id| async move {
+        sqlx::query("UPDATE policy_operations SET state = 'deferred' WHERE id = ?")
+            .bind(id)
+            .execute(pool)
+            .await
+    };
+    let (a, b) = tokio::join!(update(first), update(second));
+    a.unwrap();
+    b.unwrap();
+    assert_eq!(count(&entries, run).await, 2);
+    let present_generation = generation(&entries, policy).await;
+    assert_eq!(present_generation, before + 1);
+    let url = format!("/api/runs?policyId={policy}&group=exceptions");
+    let first_page: Value = server.get(&format!("{url}&page=1")).await.json();
+    let token = first_page["paginationToken"].as_str().unwrap();
+    let mut extra = Vec::new();
+    for oid in 3..=12 {
+        extra.push(insert_operation(&entries, run, &name, oid, "deferred").await);
+    }
+    sqlx::query("UPDATE policy_operations SET state = 'unknown' WHERE id = ?")
+        .bind(first)
+        .execute(entries.pool())
+        .await
+        .unwrap();
+    assert_eq!(count(&entries, run).await, 12);
+    assert_eq!(generation(&entries, policy).await, present_generation);
+    for id in extra {
+        sqlx::query("DELETE FROM policy_operations WHERE id = ?")
+            .bind(id)
+            .execute(entries.pool())
+            .await
+            .unwrap();
+    }
+    assert_eq!(count(&entries, run).await, 2);
+    assert_eq!(generation(&entries, policy).await, present_generation);
+    let stable: Value = server
+        .get(&format!("{url}&page=2&paginationToken={token}"))
+        .await
+        .json();
+    assert_eq!(stable["page"], 2);
+    assert_eq!(stable["paginationToken"], token);
+
+    // Both removals overlap; only the final exceptional operation leaving
+    // changes membership and the counter never goes negative.
+    let remove = |id| async move {
+        sqlx::query("DELETE FROM policy_operations WHERE id = ?")
+            .bind(id)
+            .execute(pool)
+            .await
+    };
+    let (a, b) = tokio::join!(remove(first), remove(second));
+    a.unwrap();
+    b.unwrap();
+    assert_eq!(count(&entries, run).await, 0);
+    assert_eq!(generation(&entries, policy).await, present_generation + 1);
+    let removed: Value = server
+        .get(&format!("{url}&page=2&paginationToken={token}"))
+        .await
+        .json();
+    assert_eq!(removed["page"], 1);
+    assert_eq!(removed["total"], "0");
+
+    let before_rollback = generation(&entries, policy).await;
+    let mut tx = entries.pool().begin().await.unwrap();
+    sqlx::query("INSERT INTO policy_operations (run_id, filesystem, fid, action, state, size) VALUES (?, ?, ?, 'lustre.pool_migrate', 'failed', 1)")
+        .bind(run).bind(&name).bind(fid_codec::encode(&LuFid::new(0x200000405, 30, 0)).to_vec())
+        .execute(&mut *tx).await.unwrap();
+    tx.rollback().await.unwrap();
+    assert_eq!(count(&entries, run).await, 0);
+    assert_eq!(generation(&entries, policy).await, before_rollback);
 }
