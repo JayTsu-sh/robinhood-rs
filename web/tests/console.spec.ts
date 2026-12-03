@@ -1153,6 +1153,10 @@ test('revision lookup is bounded and navigates historical snapshots while preser
   await expect(page).toHaveURL(/#\/policies\/42\/revisions\/1\?filesystem=lab-a&keyword=keep$/);
   await expect(detail.getByText('snapshot-1', { exact: true })).toBeVisible();
   expect(requested).toContain('1');
+  await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+  await expect(page.locator('.ant-select-dropdown:visible').getByText(`修订 ${current}`, { exact: true })).toBeVisible();
+  await expect(page.locator('.ant-select-dropdown:visible .ant-select-item-option-selected')).toHaveAttribute('title', '修订 1');
+  await detail.getByRole('button', { name: '切换修订', exact: true }).click();
   await detail.getByRole('link', { name: '查看当前修订' }).click();
   await expect(page).toHaveURL(/#\/policies\/42\?filesystem=lab-a&keyword=keep$/);
   await detail.getByRole('heading', { name: '策略配置', exact: true }).scrollIntoViewIfNeeded();

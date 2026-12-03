@@ -23,7 +23,7 @@
 .rbh-policy-revision-select.ant-select { font-size: inherit; }
 .rbh-policy-version-icon { width: 14px; height: 14px; flex-shrink: 0; color: rgba(0, 0, 0, 0.45); }
 .rbh-policy-revision-select.ant-select.ant-select-single .ant-select-selector { padding-inline: 0; }
-.rbh-policy-revision-toggle { display: inline-flex; align-items: center; padding: 0; border: 0; background: transparent; color: var(--rbh-color-primary); cursor: pointer; font: inherit; white-space: nowrap; }
+.rbh-policy-revision-toggle { display: inline-flex; align-items: center; padding: 0; border: 0; background: transparent; color: var(--rbh-color-primary); cursor: pointer; font: inherit; font-size: 14px; line-height: 22px; white-space: nowrap; }
 .rbh-policy-revision-toggle:focus-visible { outline: 2px solid var(--rbh-color-primary); outline-offset: 1px; }
 
 /* 策略详情：仅作用于本抽屉，运行概览与配置独立分组。 */
@@ -220,3 +220,18 @@
 .rbh-policy-latest-execution-status { font-size: 14px; line-height: 22px; }
 .rbh-policy-latest-execution-status .ant-tag { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: rgba(0, 0, 0, 0.88); font-size: 14px; line-height: 22px; }
 .rbh-policy-latest-execution-meta.ant-typography { margin-left: 14px; font-size: 12px; line-height: 20px; }
+
+.rbh-policy-configuration-design .rbh-policy-config-basics .rbh-policy-config-fields { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.rbh-policy-configuration-design .rbh-policy-config-basics .rbh-policy-config-fields > div { display: grid; grid-template-columns: 112px minmax(0, 1fr); align-items: center; }
+.rbh-policy-configuration-design .rbh-policy-config-basics .rbh-policy-config-description { border-top: 1px solid #f0f0f0; padding-top: 12px; }
+.rbh-policy-migration-direction { display: flex; align-items: center; gap: 24px; min-width: 0; }
+.rbh-policy-migration-direction > div { display: grid; gap: 2px; min-width: 0; }
+.rbh-policy-migration-direction > div > span { color: #68707a; font-size: 12px; line-height: 20px; }
+.rbh-policy-migration-direction strong { display: inline-flex; align-items: center; gap: 6px; font-size: 18px; line-height: 26px; overflow-wrap: anywhere; }
+.rbh-policy-migration-arrow { color: #8c8c8c; font-size: 24px; }
+@media (max-width: 575px) { .rbh-policy-migration-direction { gap: 12px; } }
+
+.rbh-policy-migration-direction .rbh-policy-pool-icon { flex-shrink: 0; color: #68707a; font-size: 16px; }
+
+/* 告警前仅保留页面的 16px gap，避免与统计条段后边距叠加。 */
+.rbh-policy-statistics:has(+ .rbh-policy-alert-unavailable) { margin-bottom: 0; }

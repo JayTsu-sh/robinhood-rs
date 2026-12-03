@@ -1,3 +1,4 @@
+import { DatabaseOutlined } from '@ant-design/icons';
 import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { policyFilesystemLabel } from '@/services/resourceManagement';
 import { Card, Descriptions, Empty, Flex, Typography } from 'antd';
@@ -47,7 +48,7 @@ export function PolicyConfiguration({
     [
       ['起始目录', values.scoped ? values.root : '未限定目录'],
       ['包含子目录', values.recursive === false ? '否' : '是'],
-      ['排除子目录', values.scoped ? values.excludedSubtrees.join('、') || '无' : EMPTY_TEXT],
+      ...(values.recursive === false ? [] : [['排除子目录', values.scoped ? values.excludedSubtrees.join('、') || '无' : EMPTY_TEXT]]),
       ['纳入条件', conditions(values.include, 'filter', '全部普通文件')],
       ['排除条件', conditions(values.exclude, 'filter', '无额外条件')],
     ],
@@ -87,8 +88,12 @@ export function PolicyConfiguration({
     const renderFields = (fields: Field[], section: string) => <dl className="rbh-policy-config-fields">{fields.map(({ label, value }) => {
       const fieldClass = section === 'basics' && label === '描述' ? 'rbh-policy-config-description' : undefined;
       return <div key={label} className={fieldClass}>
-        <dt>{label}</dt>
-        <dd>{value}</dd>
+        <dt>{section === 'basics' && label === '源池 → 目标池' ? '迁移方向' : label}</dt>
+        <dd>{section === 'basics' && label === '源池 → 目标池' ? <div className="rbh-policy-migration-direction">
+          <div><span>源池</span><strong><DatabaseOutlined className="rbh-policy-pool-icon" aria-hidden="true" />{sourcePool || EMPTY_TEXT}</strong></div>
+          <span className="rbh-policy-migration-arrow" aria-hidden="true">→</span>
+          <div><span>目标池</span><strong><DatabaseOutlined className="rbh-policy-pool-icon" aria-hidden="true" />{targetPool || EMPTY_TEXT}</strong></div>
+        </div> : value}</dd>
       </div>;
     })}</dl>;
     const roundLabels = ['每轮最多安排迁移的文件数', '每轮最多迁移尝试次数', '每轮安排迁移的文件总大小上限', '评估完成后最多执行多久'];
@@ -105,12 +110,12 @@ export function PolicyConfiguration({
                 <span className="rbh-policy-filter-path-label">起始目录：</span>
                 <Typography.Text className="console-mono" copyable={values.scoped ? { text: values.root } : false}>{fields[0].value}</Typography.Text>
               </div>
-              <dl className="rbh-policy-filter-directories">{fields.slice(1, 3).map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+              <dl className="rbh-policy-filter-directories">{fields.filter(({ label }) => label === '包含子目录' || label === '排除子目录').map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
             </div>
           </div>
           <div className="rbh-policy-filter-group">
             <h3>文件筛选条件</h3>
-            <dl className="rbh-policy-filter-conditions">{fields.slice(3).map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+            <dl className="rbh-policy-filter-conditions">{fields.filter(({ label }) => label === '纳入条件' || label === '排除条件').map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
           </div>
         </div>;
         else if (step.id === 'rules') content = <table className="rbh-policy-config-rules-table">
