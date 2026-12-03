@@ -292,6 +292,7 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await row.getByRole('link', { name: '查看记录', exact: true }).hover();
   await expect(page.getByRole('tooltip')).toHaveText('执行记录#501');
   await page.mouse.move(0, 0);
+  await expect(page.getByRole('tooltip').filter({ hasText: '执行记录#501' })).toBeHidden();
   await expect(row.locator('.rbh-policy-latest-execution')).toHaveCSS('row-gap', '2px');
   await expect(row.locator('.rbh-policy-latest-execution-status .ant-tag')).toHaveCSS('font-size', '14px');
   await expect(row.locator('.rbh-policy-latest-execution-meta')).toHaveCSS('font-size', '12px');
@@ -302,8 +303,8 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await expect(deleteButton).toBeDisabled();
   // Minor 11：禁用态删除按钮用 Tooltip 说明原因，避免只有 disabled 没有解释。
   await deleteButton.hover();
-  await expect(page.locator('.ant-tooltip:visible'))
-    .toContainText('等运行结束、文件结果确认后，就可以删除策略');
+  await expect(page.getByRole('tooltip').filter({ hasText: '等运行结束、文件结果确认后，就可以删除策略' }))
+    .toBeVisible();
   await page.mouse.move(0, 0);
   await expect(page.locator('.ant-tooltip:visible')).toHaveCount(0);
   await row.getByRole('button', { name: '更多操作' }).click();
