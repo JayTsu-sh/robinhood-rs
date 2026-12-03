@@ -39,6 +39,8 @@ export type ActionColumnProps = {
   showNum?: number;
   /** 自定义下拉触发元素 */
   moreNode?: ReactNode;
+  /** 当前操作列下拉菜单的局部样式类。 */
+  menuClassName?: string;
   /** 内联项间距，默认 16 */
   spaceSize?: number;
 };
@@ -53,7 +55,7 @@ export type ActionColumnProps = {
  * 保留 loading 与异步 handle 语义（返回 Promise 时按钮自 loading，且防重复点击）。
  * 内联项可用 `node` 提供现成节点，便于保留链接/按钮语义。
  */
-export default function ActionColumn({ actions, showNum = 2, moreNode, spaceSize = 16 }: ActionColumnProps) {
+export default function ActionColumn({ actions, showNum = 2, moreNode, menuClassName, spaceSize = 16 }: ActionColumnProps) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState<Record<string, boolean>>({});
 
@@ -127,6 +129,7 @@ export default function ActionColumn({ actions, showNum = 2, moreNode, spaceSize
             open={open}
             onOpenChange={setOpen}
             menu={{
+              className: menuClassName,
               items: menuItems,
               onClick: ({ key }) => {
                 const target = dropdownActions.find((item) => item.key === key);

@@ -31,11 +31,11 @@ test('policy-specific card refresh returns to page one and reloads page one', as
     }] } });
   });
   await page.goto('/card-fixture');
-  await expect(page.getByRole('link', { name: '#301', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: '301', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '下一页' }).click();
-  await expect(page.getByRole('link', { name: '#201', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: '201', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '刷新列表', exact: true }).click();
-  await expect(page.getByRole('link', { name: '#301', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: '301', exact: true })).toBeVisible();
   await expect(page.locator('.ant-pagination-item-active')).toHaveText('1');
   expect(reads.at(-1)?.get('page')).toBe('1');
   const before = reads.length;
@@ -62,7 +62,7 @@ test('failed refresh warns while retaining rows and totals, then retry replaces 
     }] } });
   });
   await page.goto('/card-fixture');
-  const row = page.getByRole('row').filter({ hasText: '#301' });
+  const row = page.getByRole('row').filter({ has: page.getByRole('cell', { name: '301', exact: true }) });
   await expect(row).toContainText('处理中');
   await expect(row).toContainText('规则 5 个');
   await expect(page.getByText('第 1-10 条/总共 21 条', { exact: true })).toBeVisible();

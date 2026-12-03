@@ -2,7 +2,7 @@ import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { RedoOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useNavigate, useSearchParams } from '@umijs/max';
-import { Button, Card, Flex, Input, Typography } from 'antd';
+import { Button, Card, Flex, Input, Tooltip, Typography } from 'antd';
 import { useCallback, useMemo, useState } from 'react';
 import RunPageResults from '@/components/RunPageResults';
 import NoData from '@/components/Display/NoData';
@@ -20,13 +20,17 @@ type ColumnFilters = {
 };
 
 const columns = (detailQuery: string, active: ColumnFilters): ProColumns<RunHistory>[] => [
-  { title: 'ID', width: 48, render: (_, row) => (
-    <Link to={`${runDetailsPath(row.idExact)}${detailQuery ? `?${detailQuery}` : ''}`}>#{row.idExact}</Link>
+  { title: 'ID', width: 48, onCell: () => ({ onClick: (event) => event.stopPropagation() }),
+    render: (_, row) => row.idExact },
+  { title: '修订版策略', width: 260, render: (_, row) => (
+    <Tooltip title="点击查看修订版策略详情">
+      <Link to={policyDetailsPath(row.policyIdExact, row.revisionExact)}>
+        {row.policyName ?? `策略 #${row.policyIdExact}`} · 修订 {row.revisionExact}
+      </Link>
+    </Tooltip>
   ) },
-  { title: '策略·版本', width: 260, render: (_, row) => (
-    <Link to={policyDetailsPath(row.policyIdExact, row.revisionExact)}>
-      {row.policyName ?? `策略 #${row.policyIdExact}`} · 修订 {row.revisionExact}
-    </Link>
+  { title: '操作', key: 'actions', width: 90, render: (_, row) => (
+    <Link to={`${runDetailsPath(row.idExact)}${detailQuery ? `?${detailQuery}` : ''}`}>详情</Link>
   ) },
   {
     title: '触发 / 模式', key: 'activationMode', width: 140,
