@@ -196,7 +196,14 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
         onChange={(_, tableFilters) => {
           const nextState = tableFilters.state?.[0] == null ? undefined : String(tableFilters.state[0]);
           const nextMode = tableFilters.activationMode?.[0] == null ? undefined : String(tableFilters.activationMode[0]);
-          if (nextState !== filter.state) apply({ ...filter, state: nextState });
+          if (nextState !== filter.state) {
+            const incompatibleGroup = nextState && (
+              (filter.group === 'paused' && nextState !== 'paused')
+              || (filter.group === 'running' && nextState !== 'running')
+              || (filter.group === 'ended' && ['queued', 'running', 'paused'].includes(nextState))
+            );
+            apply({ ...filter, state: nextState, group: incompatibleGroup ? undefined : filter.group });
+          }
           else if (nextMode !== filter.activationMode) apply({ ...filter, activationMode: nextMode });
         }}
         onRow={variant === 'plain' ? (row) => ({

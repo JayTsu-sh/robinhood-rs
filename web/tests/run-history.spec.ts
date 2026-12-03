@@ -764,3 +764,29 @@ test('policy-scoped run search preserves the fixed ID and uses one request for a
   await page.getByRole('button', { name: '重置筛选', exact: true }).click();
   await expect(page).toHaveURL(/#\/runs\?policyId=42$/);
 });
+
+test('run group and state column filters clear incompatible conditions in both orders', async ({ page }) => {
+  await page.route('**/api/runs/summary', route => route.fulfill({ json: { total: 2, running: 1, queued: 0, paused: 1, ended: 0, exceptionRuns: 0 } }));
+  await page.route(/\/api\/runs(?:\?|$)/, route => {
+    const params = new URL(route.request().url()).searchParams;
+    const rows = [{ ...run, idExact: '2', state: 'running' }, { ...run, idExact: '1', state: 'paused' }]
+      .filter(row => (!params.get('state') || row.state === params.get('state'))
+        && (!params.get('group') || row.state === params.get('group')));
+    return route.fulfill({ json: { items: rows, nextCursor: null } });
+  });
+  await page.goto('/console/#/runs?runGroup=paused');
+  await expect(page.getByRole('link', { name: '#1', exact: true })).toBeVisible();
+  await page.getByRole('columnheader', { name: '运行状态' }).locator('.ant-table-filter-trigger').click();
+  const dropdown = page.locator('.ant-table-filter-dropdown:visible');
+  await dropdown.getByText('处理中', { exact: true }).click();
+  await dropdown.getByRole('button', { name: '确定', exact: true }).click();
+  await expect(page).toHaveURL(/runState=running/);
+  await expect(page).not.toHaveURL(/runGroup=/);
+  await expect(page.getByRole('link', { name: '#2', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: '#1', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: '筛选已暂停', exact: true }).click();
+  await expect(page).toHaveURL(/runGroup=paused/);
+  await expect(page).not.toHaveURL(/runState=/);
+  await expect(page.getByRole('link', { name: '#1', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: '#2', exact: true })).toHaveCount(0);
+});
