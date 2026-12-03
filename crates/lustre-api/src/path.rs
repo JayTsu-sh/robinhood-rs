@@ -105,6 +105,24 @@ impl LustreApi {
         }
     }
 
+    /// Read the FID of an open Lustre file or directory.
+    pub fn file_to_fid(&self, file: &std::fs::File) -> Result<LuFid> {
+        let mut fid = LuFid::ZERO.into_raw();
+        // SAFETY: file is live and fid is a writable output of the required type.
+        let rc = unsafe { sys::llapi_fd2fid(file.as_raw_fd(), &mut fid) };
+        check_rc(rc, "llapi_fd2fid")?;
+        Ok(LuFid::from_raw(fid))
+    }
+
+    /// Read the FID of an object pinned with `O_PATH`, including a symlink.
+    pub fn path_descriptor_fid(&self, file: &std::fs::File) -> Result<LuFid> {
+        match self.file_to_fid(file) {
+            // Lustre 2.12 implements fd2fid with an ioctl that rejects O_PATH.
+            Err(crate::LustreApiError::Ffi { errno: libc::EBADF, .. }) => file_handle_fid(file),
+            result => result,
+        }
+    }
+
     /// Resolve an existing path to its FID.
     ///
     /// The path must exist on a Lustre mount; otherwise `llapi_path2fid`
@@ -123,4 +141,42 @@ impl LustreApi {
         check_rc(rc, "llapi_path2fid")?;
         Ok(LuFid::from_raw(raw))
     }
+}
+
+fn file_handle_fid(file: &std::fs::File) -> Result<LuFid> {
+    // The Linux file_handle header is followed by 128 caller-supplied bytes.
+    #[repr(C)]
+    struct FileHandle {
+        bytes: libc::c_uint,
+        kind: libc::c_int,
+        payload: [u8; 128],
+    }
+    const FILEID_LUSTRE: libc::c_int = 0x97;
+    let mut handle = FileHandle {
+        bytes: 128,
+        kind: 0,
+        payload: [0; 128],
+    };
+    let mut mount_id = 0;
+    // SAFETY: the file is live and the output buffer includes the full payload
+    // declared in its header. AT_EMPTY_PATH asks for the descriptor itself.
+    let rc = unsafe {
+        libc::name_to_handle_at(
+            file.as_raw_fd(),
+            c"".as_ptr(),
+            std::ptr::from_mut(&mut handle).cast(),
+            &mut mount_id,
+            libc::AT_EMPTY_PATH,
+        )
+    };
+    if rc < 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    // The Lustre export handle starts with the native-endian child lu_fid.
+    if handle.kind != FILEID_LUSTRE || handle.bytes < 16 {
+        return Err(std::io::Error::from_raw_os_error(libc::ENOTTY).into());
+    }
+    // SAFETY: the first 16 payload bytes contain the initialized packed lu_fid.
+    let fid = unsafe { handle.payload.as_ptr().cast::<sys::lu_fid>().read_unaligned() };
+    Ok(LuFid::from_raw(fid))
 }

@@ -9,7 +9,7 @@ use std::{
         fd::{AsRawFd, FromRawFd},
         unix::{
             ffi::OsStrExt,
-            fs::{FileExt, MetadataExt, OpenOptionsExt},
+            fs::{MetadataExt, OpenOptionsExt},
         },
     },
     path::Path,
@@ -26,6 +26,10 @@ use crate::{
     pools::PoolMount,
     stripe::{OstLayout, StripeInfo, layout_read_time, open_by_fid, simple_layout},
 };
+
+mod copy;
+
+use copy::copy_sparse;
 
 pub use crate::pools::valid_pool_name;
 
@@ -554,60 +558,6 @@ fn set_times(file: &File, metadata: &Metadata) -> io::Result<()> {
         Ok(())
     } else {
         Err(io::Error::last_os_error())
-    }
-}
-
-fn copy_sparse(
-    src: &File, dst: &File, size: u64, deadline: Instant, max_bytes: Option<u64>,
-) -> Result<(), MigrationError> {
-    let mut buffer = vec![0; 1024 * 1024];
-    let bytes_per_second = max_bytes.map(|limit| limit as f64);
-    let started_at = Instant::now();
-    let mut copied = 0u64;
-    let mut cursor = 0;
-    while cursor < size {
-        check_deadline(deadline)?;
-        let Some(mut data) = seek(src, cursor, libc::SEEK_DATA)? else {
-            break;
-        };
-        let hole = seek(src, data, libc::SEEK_HOLE)?.unwrap_or(size).min(size);
-        if data < cursor || hole <= data {
-            return Err(MigrationError::Deferred("invalid_sparse_extent"));
-        }
-        while data < hole {
-            check_deadline(deadline)?;
-            let len = (hole - data).min(buffer.len() as u64) as usize;
-            copied += len as u64;
-            if let Some(rate) = bytes_per_second {
-                let paced = std::time::Duration::from_secs_f64(copied as f64 / rate);
-                if paced >= deadline.saturating_duration_since(started_at) {
-                    return Err(MigrationError::Deferred("migration_deadline_elapsed"));
-                }
-                std::thread::sleep(paced.saturating_sub(started_at.elapsed()));
-                check_deadline(deadline)?;
-            }
-            src.read_exact_at(&mut buffer[..len], data)?;
-            dst.write_all_at(&buffer[..len], data)?;
-            data += len as u64;
-        }
-        cursor = hole;
-    }
-    dst.set_len(size)?;
-    Ok(())
-}
-
-fn seek(file: &File, offset: u64, whence: i32) -> io::Result<Option<u64>> {
-    let offset = i64::try_from(offset).map_err(io::Error::other)?;
-    // SAFETY: file is open. whence is a SEEK_DATA or SEEK_HOLE constant.
-    let result = unsafe { libc::lseek(file.as_raw_fd(), offset, whence) };
-    if result >= 0 {
-        return Ok(Some(result as u64));
-    }
-    let error = io::Error::last_os_error();
-    if error.raw_os_error() == Some(libc::ENXIO) {
-        Ok(None)
-    } else {
-        Err(error)
     }
 }
 
