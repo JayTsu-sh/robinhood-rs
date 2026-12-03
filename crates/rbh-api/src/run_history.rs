@@ -53,6 +53,7 @@ struct RunQuery {
     activation_mode: Option<RunActivationMode>,
     before_id: Option<u64>,
     page: Option<u32>,
+    pagination_token: Option<String>,
     limit: Option<u16>,
 }
 
@@ -143,6 +144,7 @@ async fn list_runs(
         before_id: query.before_id,
         limit: page_limit(query.limit)?,
         page: query.page,
+        pagination_token: query.pagination_token,
     };
     Ok(Json(state.policy_store.search_policy_runs(filter).await?))
 }

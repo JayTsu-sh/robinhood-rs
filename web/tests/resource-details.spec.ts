@@ -1296,6 +1296,9 @@ test('resource collection summary separates successful data time from attempts a
   await page.reload();
   await expect(summary.locator('.ant-tag')).toHaveText('部分采集');
   await expect(summary).toContainText(collectionTime(now - 360));
+  await summary.hover();
+  await expect(page.getByRole('tooltip')).toContainText('MDT inode 仅显示本次采集，失败或缺失时不保留历史样本');
+  await page.mouse.move(0, 0);
   status = 'error'; updatedAt = null;
   await page.reload();
   await expect(summary.locator('.ant-tag')).toHaveText('采集失败');

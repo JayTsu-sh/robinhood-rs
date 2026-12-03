@@ -504,12 +504,22 @@ separate governance resources or per-run approval.
   to include the dispatching run, the latest queued run, or the latest run
   in that order of preference.
 
+Numbered run pages return `paginationToken` and the effective `page`. Send the
+token on subsequent page requests. If filtered membership changes (including
+inserts or state/exception transitions), the server returns page 1 with a new
+token; the console resets pagination and notifies the user. The fingerprint and
+total require a bounded-memory scan of matching IDs within the page transaction.
+Clients omitting the token receive independent live pages without this guard.
+
 ### Resource collection timestamps
 
 Resource responses distinguish `observedAt` (the latest resource collection
 attempt) from `dataUpdatedAt` (the latest complete successful collection).
-Failed and partial attempts do not advance `dataUpdatedAt`; individual capacity
-and inode samples retain their own successful timestamps. The console shows
+Failed and partial attempts do not advance `dataUpdatedAt`. Filesystem, pool
+and OST capacity samples can retain previous successful samples when their
+mount and membership identities match. MDT inode samples describe only the
+current attempt: a failed or missing MDT measurement has no sample or successful
+timestamp, even when the resource retains an earlier `dataUpdatedAt`. The console shows
 collection failure or partial collection first, and marks a successful snapshot
 expired after five minutes using `dataUpdatedAt`, not the latest attempt time.
 

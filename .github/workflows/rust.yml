@@ -96,3 +96,5 @@ jobs:
             run_history_tests::policy_inventory_prefers_active_runs_and_falls_back_to_latest -- --ignored --exact
           cargo test --locked -p rbh-api --lib \
             run_history_tests::numbered_run_pages_count_the_same_filtered_snapshot -- --ignored --exact
+          cargo test --locked -p rbh-api --lib \
+            run_history_tests::numbered_pages_reset_when_inserts_or_filter_membership_change -- --ignored --exact

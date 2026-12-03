@@ -819,3 +819,74 @@ async fn numbered_run_pages_count_the_same_filtered_snapshot() {
         server.get(&format!("{base}&{query}")).await.assert_status_bad_request();
     }
 }
+
+#[tokio::test]
+#[ignore = "requires isolated MariaDB"]
+async fn numbered_pages_reset_when_inserts_or_filter_membership_change() {
+    let (entries, server, policy, _) = history_fixture("pagination-drift").await;
+    let mut ids = Vec::new();
+    for _ in 0..21 {
+        ids.push(insert_run(&entries, policy, 1, "running", "manual").await);
+    }
+    let base = format!("/api/runs?policyId={policy}&limit=10&state=running");
+    let first: Value = server.get(&format!("{base}&page=1")).await.json();
+    let token = first["paginationToken"].as_str().unwrap();
+    let next: Value = server
+        .get(&format!("{base}&page=2&paginationToken={token}"))
+        .await
+        .json();
+    assert_eq!(next["page"], 2);
+    assert_eq!(next["items"][0]["idExact"], ids[10].to_string());
+
+    let inserted = insert_run(&entries, policy, 1, "running", "manual").await;
+    let reset: Value = server
+        .get(&format!("{base}&page=2&paginationToken={token}"))
+        .await
+        .json();
+    assert_eq!(reset["page"], 1);
+    assert_eq!(reset["total"], "22");
+    assert_eq!(reset["items"][0]["idExact"], inserted.to_string());
+    assert_ne!(reset["paginationToken"], first["paginationToken"]);
+
+    // Remove an existing member: high-water ID stays the same.
+    let token = reset["paginationToken"].as_str().unwrap();
+    sqlx::query("UPDATE policy_runs SET state = 'finished' WHERE id = ?")
+        .bind(ids[20])
+        .execute(entries.pool())
+        .await
+        .unwrap();
+    let reset: Value = server
+        .get(&format!("{base}&page=3&paginationToken={token}"))
+        .await
+        .json();
+    assert_eq!(reset["page"], 1);
+    assert_eq!(reset["total"], "21");
+
+    // Replace a member without changing count or high-water ID.
+    let token = reset["paginationToken"].as_str().unwrap();
+    let mut tx = entries.pool().begin().await.unwrap();
+    sqlx::query("UPDATE policy_runs SET state = 'running' WHERE id = ?")
+        .bind(ids[20])
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE policy_runs SET state = 'finished' WHERE id = ?")
+        .bind(ids[0])
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let reset_again: Value = server
+        .get(&format!("{base}&page=2&paginationToken={token}"))
+        .await
+        .json();
+    assert_eq!(reset_again["page"], 1);
+    assert_eq!(reset_again["total"], "21");
+    assert_ne!(reset_again["paginationToken"], reset["paginationToken"]);
+    let token = reset_again["paginationToken"].as_str().unwrap();
+    let stable: Value = server
+        .get(&format!("{base}&page=2&paginationToken={token}"))
+        .await
+        .json();
+    assert_eq!(stable["page"], 2);
+}

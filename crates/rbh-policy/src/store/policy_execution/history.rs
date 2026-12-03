@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use lustre_api::LuFid;
 use rbh_entry_store::fid_codec;
 use serde::{Deserialize, Serialize, de::IntoDeserializer};
+use sha2::{Digest, Sha256};
 use sqlx::{MySql, MySqlPool, QueryBuilder, Transaction};
 
 use super::{OPERATION_FIELDS, PolicyOperation, PolicyRun, PolicyStore, RUN_FIELDS};
@@ -50,6 +51,10 @@ pub struct HistoryPage<T> {
     pub next_cursor: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pagination_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<u32>,
 }
 
 impl<T> HistoryPage<T> {
@@ -64,6 +69,8 @@ impl<T> HistoryPage<T> {
             items,
             next_cursor,
             total: None,
+            pagination_token: None,
+            page: None,
         }
     }
 }
@@ -144,6 +151,7 @@ pub struct RunSearch {
     pub before_id: Option<u64>,
     pub limit: u16,
     pub page: Option<u32>,
+    pub pagination_token: Option<String>,
 }
 
 fn run_query<'a>(select: &str, filter: &'a RunSearch) -> QueryBuilder<'a, MySql> {
@@ -376,6 +384,26 @@ impl PolicyStore {
 
     #[tracing::instrument(skip(self))]
     pub async fn search_policy_runs(&self, filter: RunSearch) -> Result<HistoryPage<RunHistory>, PolicyError> {
+        let mut tx = read_snapshot(&self.pool).await?;
+        // Fingerprint membership, not just the high-water ID or count: state and
+        // exception filters can remove or replace rows without changing either.
+        let membership = if filter.page.is_some() {
+            Some(run_membership(&mut tx, &filter).await?)
+        } else {
+            None
+        };
+        let effective_page = filter.page.map(|page| {
+            if membership.as_ref().is_some_and(|(_, token)| {
+                filter
+                    .pagination_token
+                    .as_ref()
+                    .is_some_and(|previous| previous != token)
+            }) {
+                1
+            } else {
+                page
+            }
+        });
         let mut query = run_query(
             &format!(
                 "SELECT {RUN_FIELDS}, {POLICY_NAME} AS policy_name, {RUN_HISTORY_FIELDS}, {ACTIVATION_MODE} AS activation_mode"
@@ -388,26 +416,18 @@ impl PolicyStore {
         query
             .push(" ORDER BY r.id DESC LIMIT ")
             .push_bind(u32::from(filter.limit) + 1);
-        if let Some(page) = filter.page {
+        if let Some(page) = effective_page {
             query
                 .push(" OFFSET ")
                 .push_bind(u64::from(page - 1) * u64::from(filter.limit));
         }
-        let mut tx = read_snapshot(&self.pool).await?;
-        let total = if filter.page.is_some() {
-            Some(
-                run_query("SELECT COUNT(*)", &filter)
-                    .build_query_scalar::<i64>()
-                    .fetch_one(&mut *tx)
-                    .await?
-                    .to_string(),
-            )
-        } else {
-            None
-        };
         let rows = query.build_query_as().fetch_all(&mut *tx).await?;
         let mut page = HistoryPage::from_lookahead(rows, filter.limit, |row: &RunHistory| row.run.id);
-        page.total = total;
+        if let Some((total, token)) = membership {
+            page.total = Some(total.to_string());
+            page.pagination_token = Some(token);
+            page.page = effective_page;
+        }
         populate_run_results(&mut tx, &mut page.items).await?;
         tx.commit().await?;
         Ok(page)
@@ -455,6 +475,32 @@ async fn run_exists(run: u64, pool: &sqlx::MySqlPool) -> Result<bool, PolicyErro
             .fetch_one(pool)
             .await?,
     )
+}
+
+// Bounded-memory keyset scan. Like COUNT, this visits the filtered result set,
+// while also detecting replacements with unchanged counts. All batches and the
+// eventual page share one consistent snapshot; no cross-request DB locks.
+async fn run_membership(tx: &mut Transaction<'_, MySql>, filter: &RunSearch) -> Result<(u64, String), PolicyError> {
+    let mut digest = Sha256::new();
+    let mut total = 0;
+    let mut before = None;
+    loop {
+        let mut query = run_query("SELECT r.id", filter);
+        if let Some(id) = before {
+            query.push(" AND r.id < ").push_bind(id);
+        }
+        query.push(" ORDER BY r.id DESC LIMIT 1024");
+        let ids: Vec<u64> = query.build_query_scalar().fetch_all(&mut **tx).await?;
+        for id in &ids {
+            digest.update(id.to_be_bytes());
+            total += 1;
+        }
+        if ids.len() < 1024 {
+            break;
+        }
+        before = ids.last().copied();
+    }
+    Ok((total, format!("{:x}", digest.finalize())))
 }
 
 async fn read_snapshot(pool: &MySqlPool) -> Result<Transaction<'static, MySql>, PolicyError> {

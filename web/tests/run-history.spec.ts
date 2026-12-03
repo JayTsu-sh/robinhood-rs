@@ -880,3 +880,51 @@ test('numbered history rejects unknown multi-page totals without scanning histor
   await settle();
   expect(reads).toBe(1);
 });
+
+test('failed numbered page navigation does not claim an accurate range or total', async ({ page }) => {
+  await page.route('**/api/runs/summary', route => route.fulfill({ json: { total: 21 } }));
+  let fail = true;
+  await page.route(/\/api\/runs(?:\?|$)/, route => {
+    const current = Number(new URL(route.request().url()).searchParams.get('page'));
+    if (current === 3 && fail) return route.fulfill({ status: 503, json: { error: 'page unavailable' } });
+    return route.fulfill({ json: { total: '21', nextCursor: null,
+      items: [{ ...run, idExact: current === 3 ? '1' : '21' }] } });
+  });
+  await page.goto('/console/#/runs');
+  await expect(page.getByText('第 1-10 条/总共 21 条', { exact: true })).toBeVisible();
+  await page.locator('.ant-pagination-item-3').click();
+  const alert = page.getByRole('alert').filter({ hasText: '读取失败' });
+  await expect(alert).toContainText('page unavailable');
+  await expect(page.getByText('当前页未读取成功，总数待确认', { exact: true })).toBeVisible();
+  await expect(page.getByText('第 21-21 条/总共 21 条', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: '#21', exact: true })).toHaveCount(0);
+  fail = false;
+  await alert.getByRole('button', { name: /^重\s*试$/ }).click();
+  await expect(page.getByText('第 21-21 条/总共 21 条', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: '#1', exact: true })).toBeVisible();
+});
+
+test('changed pagination membership resets navigation instead of showing shifted rows', async ({ page }) => {
+  await page.route('**/api/runs/summary', route => route.fulfill({ json: { total: 21 } }));
+  const tokens: (string | null)[] = [];
+  let changed = false;
+  await page.route(/\/api\/runs(?:\?|$)/, route => {
+    const params = new URL(route.request().url()).searchParams;
+    tokens.push(params.get('paginationToken'));
+    const requested = Number(params.get('page'));
+    const reset = changed && params.get('paginationToken') === 'before';
+    const current = reset ? 1 : requested;
+    return route.fulfill({ json: { total: changed ? '22' : '21', nextCursor: null,
+      paginationToken: changed ? 'after' : 'before', page: current,
+      items: [{ ...run, idExact: changed ? '22' : '21' }] } });
+  });
+  await page.goto('/console/#/runs');
+  await expect(page.getByRole('link', { name: '#21', exact: true })).toBeVisible();
+  changed = true;
+  await page.locator('.ant-pagination-item-2').click();
+  await expect(page.getByRole('alert')).toContainText('执行记录已变化，已返回第一页');
+  await expect(page.locator('.ant-pagination-item-active')).toHaveText('1');
+  await expect(page.getByRole('link', { name: '#22', exact: true })).toBeVisible();
+  await expect(page.getByText('第 1-10 条/总共 22 条', { exact: true })).toBeVisible();
+  expect(tokens).toEqual([null, 'before', 'after']);
+});

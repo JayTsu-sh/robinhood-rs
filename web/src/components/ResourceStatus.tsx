@@ -96,8 +96,8 @@ export function CollectionStatus({ resource, now }: { resource: FilesystemResour
     <div>仅表示挂载状态、存储池、OST/MDT 及容量的最近完整成功采集时间。所属集群、注册配置和关联分层策略独立更新。</div>
     <div>最近采集尝试：{formatCollectionTime(observedAt)}</div>
     <div>最近成功采集：{formatCollectionTime(updatedAt)}</div>
-    <div>部分采集时，各项数据以自身成功采集时间为准。</div>
-    {status !== 'collected' && updatedAt !== null && <div>{stale ? '上次完整成功快照已过期。' : '上次完整成功快照仍在有效期内。'}可用项目保留上次成功数据。</div>}
+    <div>文件系统、存储池和 OST 容量可在身份匹配时保留上次成功数据；MDT inode 仅显示本次采集，失败或缺失时不保留历史样本。</div>
+    {status !== 'collected' && updatedAt !== null && <div>{stale ? '上次完整成功快照已过期。' : '上次完整成功快照仍在有效期内。'}保留的容量样本以各自成功采集时间为准。</div>}
   </div>}>
     <div className="resource-basic-collection" aria-label="资源采集" tabIndex={0}>
       <span>资源采集：</span><Tag color={color}>{label}</Tag>

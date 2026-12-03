@@ -109,11 +109,11 @@ export function getRun(id: string, signal: AbortSignal) {
   return request<RunDetail>(`/api/runs/${encodeURIComponent(id)}`, { ...readOptions, signal });
 }
 
-export interface RunPage<T> { items: T[]; total: number }
+export interface RunPage<T> { items: T[]; total: number; paginationToken?: string; page?: number }
 
-export async function listRunPage(filters: RunFilters, page: number, signal: AbortSignal): Promise<RunPage<RunHistory>> {
-  const result = await request<CursorPage<RunHistory> & { total?: string }>('/api/runs', {
-    ...readOptions, params: { ...filters, page, limit: 10 }, signal,
+export async function listRunPage(filters: RunFilters, page: number, signal: AbortSignal, paginationToken?: string): Promise<RunPage<RunHistory>> {
+  const result = await request<CursorPage<RunHistory> & { total?: string; paginationToken?: string; page?: number }>('/api/runs', {
+    ...readOptions, params: { ...filters, page, limit: 10, paginationToken }, signal,
   });
   if (result.total === undefined) {
     // An older cursor response can prove an exact total only when the entire
@@ -125,7 +125,7 @@ export async function listRunPage(filters: RunFilters, page: number, signal: Abo
   }
   const total = Number(result.total);
   if (!Number.isSafeInteger(total) || total < 0) throw new Error('执行记录总数无效');
-  return { items: result.items, total };
+  return { items: result.items, total, paginationToken: result.paginationToken, page: result.page };
 }
 
 export interface RunStatistics {

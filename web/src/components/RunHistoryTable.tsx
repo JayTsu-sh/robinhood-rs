@@ -155,7 +155,7 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
     group, policyId: policy ?? undefined, policyName: policyName ?? undefined,
     runId: runId ?? undefined, state: state ?? undefined, activationMode: activationMode ?? undefined,
   }), [policy, policyName, runId, state, activationMode, group]);
-  const load = useCallback((page: number, signal: AbortSignal) => listRunPage(filter, page, signal), [filter]);
+  const load = useCallback((page: number, signal: AbortSignal, paginationToken?: string) => listRunPage(filter, page, signal, paginationToken), [filter]);
   const filterKey = JSON.stringify(filter);
   // 运行详情的链接带上当前列表筛选，关闭抽屉回到 /runs 后列表保持同一筛选（如 policyId）。
   const detailQuery = useMemo(() => {

@@ -746,14 +746,40 @@ mod tests {
             }
         };
         let mut history = CapacityHistory::default();
-        collection(1, 100, &["lab-MDT0000", "lab-MDT0001"], None).snapshot(&mut history);
+        let first = collection(1, 100, &["lab-MDT0000", "lab-MDT0001"], None).snapshot(&mut history);
+        assert_eq!(
+            first.inventory.mdts.unwrap()[1]
+                .inodes
+                .sample
+                .as_ref()
+                .unwrap()
+                .observed_at,
+            100
+        );
         let snapshot = collection(1, 120, &["lab-MDT0000"], Some("query failed")).snapshot(&mut history);
         let mdts = snapshot.inventory.mdts.unwrap();
         assert_eq!(mdts.len(), 2);
-        assert!(mdts[0].inodes.sample.is_some());
+        assert_eq!(mdts[0].inodes.sample.as_ref().unwrap().observed_at, 120);
+        assert_eq!(mdts[1].inodes.attempted_at, 120);
         assert_eq!(mdts[1].name, "lab-MDT0001");
         assert!(mdts[1].inodes.sample.is_none());
 
+        // Complete query failure retains target names, never inode samples.
+        let failed = collection(1, 125, &[], Some("query failed")).snapshot(&mut history);
+        for target in failed.inventory.mdts.unwrap() {
+            assert!(target.inodes.sample.is_none());
+            assert_eq!(target.inodes.attempted_at, 125);
+        }
+        // A discovered MDT whose inode read fails follows the same contract.
+        let failed = mdt_observation(
+            MdtUsage {
+                name: "lab-MDT0000".into(),
+                inodes: Err(std::io::Error::other("inode read failed").into()),
+            },
+            126,
+        );
+        assert!(failed.inodes.sample.is_none());
+        assert!(matches!(failed.inodes.status, CapacityStatus::Error));
         let snapshot = collection(2, 130, &["lab-MDT0000"], Some("query failed")).snapshot(&mut history);
         assert_eq!(snapshot.inventory.mdts.unwrap().len(), 1);
     }
