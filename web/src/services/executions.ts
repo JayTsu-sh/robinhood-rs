@@ -3,6 +3,7 @@ import type { DirectoryScopeSummary } from './policyPreview';
 import { policyWriteHeaders } from './policies';
 
 export interface LatestRun {
+  triggerSource?: 'scheduled' | 'manual';
   id: string;
   revision: string;
   state: string;
@@ -97,30 +98,11 @@ export interface OperationFilters {
 
 const readOptions = { timeout: 15_000, skipErrorHandler: true };
 
-/** 逐页跳过无匹配的数据，避免只过滤当前游标页而漏查。 */
-export async function listRuns(filters: RunFilters, beforeId: string | undefined, signal: AbortSignal) {
-  const { group, policyName, ...serverFilters } = filters;
-  const query = policyName?.trim().toLocaleLowerCase();
-  const revision = query?.match(/^(?:修订\s*|v)?(\d+)$/)?.[1];
-  let cursor = beforeId;
-  const visited = new Set<string>();
-  while (true) {
-    const page = await request<CursorPage<RunHistory>>('/api/runs', {
-      ...readOptions, params: { ...serverFilters, policyName: revision ? undefined : policyName, beforeId: cursor }, signal,
-    });
-    const items = page.items.filter((row) => {
-      if (revision && !(row.policyName?.toLocaleLowerCase().includes(query!) || row.revisionExact === revision)) return false;
-      if (group === 'running' && row.state !== 'running') return false;
-      if (group === 'paused' && row.state !== 'paused') return false;
-      if (group === 'ended' && ['queued', 'running', 'paused'].includes(row.state)) return false;
-      if (group === 'exceptions' && !['failed', 'unknown', 'deferred'].some(state => (row.operationResults?.byState[state] ?? 0) > 0)) return false;
-      return true;
-    });
-    if (items.length || page.nextCursor === null) return { ...page, items };
-    if (visited.has(page.nextCursor) || page.nextCursor === cursor) throw new Error('执行记录分页游标未前进，请刷新后重试');
-    visited.add(page.nextCursor);
-    cursor = page.nextCursor;
-  }
+/** 所有筛选由服务端在游标分页前执行；一次加载只发送一个列表请求。 */
+export function listRuns(filters: RunFilters, beforeId: string | undefined, signal: AbortSignal) {
+  return request<CursorPage<RunHistory>>('/api/runs', {
+    ...readOptions, params: { ...filters, beforeId }, signal,
+  });
 }
 
 export function getRun(id: string, signal: AbortSignal) {

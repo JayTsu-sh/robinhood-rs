@@ -144,7 +144,7 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
   const navigate = useNavigate();
   const [sequence, setSequence] = useState(0);
   const policy = policyId ?? params.get('policyId');
-  const policyName = policyId === undefined ? params.get('policyName') : null;
+  const policyName = params.get('policyName');
   const runId = params.get('runId');
   const group = parseRunGroup(params.get('runGroup'));
   const state = params.get('runState');
@@ -174,7 +174,7 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
 
   function apply(values: RunFilters) {
     setParams(executionFilters(params, {
-      policyId: policyId === undefined ? values.policyId : undefined,
+      policyId: policyId ?? values.policyId,
       runGroup: values.group, policyName: values.policyName, runId: values.runId, runState: values.state, activationMode: values.activationMode,
     }));
     setSequence((value) => value + 1);

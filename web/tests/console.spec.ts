@@ -171,7 +171,7 @@ test('policies show saved values and distinguish empty, filtered, and failed req
           revision,
           idExact: '42',
           revisionExact: String(revision),
-          latestRun: { id: String(runId), revision: '6', state: active ? 'running' : 'finished', startedAt: '2026-11-28T06:15:00Z' },
+          latestRun: { triggerSource: 'manual', id: String(runId), revision: '6', state: active ? 'running' : 'finished', startedAt: '2026-11-28T06:15:00Z' },
           definition: {
             metadata: { name: '按访问时间降温' },
             spec: {
@@ -464,6 +464,8 @@ test('policies show saved values and distinguish empty, filtered, and failed req
 });
 
 test('policy queries return to the first page and the toolbar wraps without overflow at 390px', async ({ page }) => {
+  let runDetailRequests = 0;
+  page.on('request', (request) => { if (/\/api\/runs\/[0-9]+(?:\?|$)/.test(request.url())) runDetailRequests++; });
   await page.route('**/api/filesystems', (route) => route.fulfill({ json: [] }));
   await page.route('**/api/filesystems/management', (route) => route.fulfill({ json: {
     canCreateMount: false, resources: [], availableMounts: [],
@@ -508,6 +510,7 @@ test('policy queries return to the first page and the toolbar wraps without over
   const tools = page.locator('.rbh-policies-tools');
   expect(await tools.evaluate((el) => getComputedStyle(el).flexWrap)).toBe('wrap');
   expect(await tools.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  expect(runDetailRequests).toBe(0);
 });
 
 test('the enabled status column filters policies and ignores legacy local drafts', async ({ page }) => {

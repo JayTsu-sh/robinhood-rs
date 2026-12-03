@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from '@umijs/max';
 import { Alert, Badge, Button, Flex, Grid, Input, Select, Tag, Tooltip, Typography, type TablePaginationConfig } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import NoData from '@/components/Display/NoData';
-import { ExecutionStatus, executionTime, executionTrigger, LatestRunLink, runStateOptions } from '@/components/ExecutionStatus';
+import { ExecutionStatus, executionTime, LatestRunLink, runStateOptions } from '@/components/ExecutionStatus';
 import { EMPTY_TEXT } from '@/components/utils/symbols';
 import InventoryPage from '@/components/InventoryPage';
 import StatisticFilterTag, { ToolbarFilterTags } from '@/components/StatisticFilterTag';
@@ -13,7 +13,7 @@ import PolicyWizardDrawer from '@/pages/PolicyWizard';
 import PolicyExecutionActions from '@/components/PolicyExecutionActions';
 import { StatisticInline, statisticIcon, type StatisticItem } from '@/components/Statistic';
 import { migrationRisks } from '@/domain/migrationAlerts';
-import { getRun, getRunStatistics, runDetailsPath, runHistoryPath, type LatestRun } from '@/services/executions';
+import { getRunStatistics, runDetailsPath, runHistoryPath, type LatestRun } from '@/services/executions';
 import { listMigrationAlerts, policyDetailsPath, policyEditPath, type MigrationAlert } from '@/services/policies';
 import { filesystemDetailsPath, listTieringPolicies, type TieringPolicy } from '@/services/tiering';
 import { listResourceManagement, policyFilesystemLabel, policyFilesystemNames } from '@/services/resourceManagement';
@@ -39,10 +39,6 @@ function PolicyLink({ id, name }: { id: string; name: string }) {
 type StatusFilter = 'all' | 'enabled' | 'disabled';
 
 function LatestExecution({ run }: { run: LatestRun }) {
-  // 列表摘要不含触发来源，仅为当前页可见的最新记录读取详情。
-  const load = useCallback((signal: AbortSignal) => getRun(run.id, signal), [run.id]);
-  const { state } = useInventory(load);
-  const detail = state.status === 'ready' ? state.data : undefined;
   return <Flex className="rbh-policy-latest-execution" vertical gap={2}>
     <Flex className="rbh-policy-latest-execution-status" align="center" gap={8} wrap>
       <Badge color="#4096ff" />
@@ -50,7 +46,7 @@ function LatestExecution({ run }: { run: LatestRun }) {
       <Tooltip title={`执行记录#${run.id}`}><Link to={runDetailsPath(run.id)}>查看记录</Link></Tooltip>
     </Flex>
     <Typography.Text className="rbh-policy-latest-execution-meta" type="secondary">
-      {detail ? executionTrigger(detail) : EMPTY_TEXT}
+      {run.triggerSource === 'manual' ? '手动触发' : run.triggerSource === 'scheduled' ? '自动触发' : EMPTY_TEXT}
       {' · '}{executionTime(run.startedAt)}
     </Typography.Text>
   </Flex>;

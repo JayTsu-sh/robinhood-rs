@@ -461,8 +461,14 @@ separate governance resources or per-run approval.
 ### Policy execution history
 
 - `GET /api/runs` lists runs newest first. Filters include `policyId`,
-  `policyName` (a substring of the name saved with the run), `runId`, and
-  `state`.
+  `policyName`, `group`, `runId`, `state`, and `activationMode`. All predicates
+  apply before cursor pagination. `policyName` searches the immutable run policy
+  name case-insensitively; bare numbers match a name substring or exact revision,
+  while `vN` and `修订 N` match only revision N. `group` accepts `running`,
+  `paused`, `ended` (excluding queued/running/paused), or `exceptions` (runs with
+  failed/unknown/deferred operations). A list request returns one bounded page,
+  including when no matches exist. Policy summaries requested with
+  `includeLatestRun=true` include `latestRun.triggerSource`.
 - `GET /api/runs/{id}` includes the run's pinned revision and
   `hasPendingOperations`. A `finished` run may still have operations in
   `submitting`, `submitted`, or `unknown`.

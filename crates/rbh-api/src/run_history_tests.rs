@@ -407,6 +407,72 @@ async fn run_history_filters_before_paging_and_reads_pinned_revisions() {
 
 #[tokio::test]
 #[ignore = "requires isolated MariaDB"]
+async fn run_search_predicates_precede_cursor_pagination() {
+    let (entries, server, policy, name) = history_fixture("search-contract").await;
+    sqlx::query("UPDATE policy_revisions SET definition = JSON_SET(definition, '$.metadata.name', IF(revision = 1, 'Release-7-v2', 'Ordinary')) WHERE policy_id = ?")
+        .bind(policy).execute(entries.pool()).await.unwrap();
+    let old = insert_run(&entries, policy, 1, "finished", "manual").await;
+    let paused = insert_run(&entries, policy, 2, "paused", "scheduled").await;
+    insert_run(&entries, policy, 2, "finished", "scheduled").await;
+    // Thousands of newer non-matches must not consume the page or force client scanning.
+    for _ in 0..11 {
+        sqlx::query("INSERT INTO policy_runs (policy_id, revision, state, trigger_source) SELECT policy_id, revision, state, trigger_source FROM policy_runs WHERE policy_id = ? AND revision = 2 AND state = 'finished'")
+            .bind(policy).execute(entries.pool()).await.unwrap();
+    }
+    sqlx::query("INSERT INTO policy_operations (run_id, filesystem, fid, action, state, size) VALUES (?, ?, ?, 'lustre.hsm.archive', 'failed', 1)")
+        .bind(old).bind(&name).bind(fid_codec::encode(&LuFid::new(0x200000401, 1, 0)).to_vec())
+        .execute(entries.pool()).await.unwrap();
+    for (query, expected) in [
+        ("policyName=release", Some(old)),
+        ("policyName=7", Some(old)),
+        ("policyName=0001", Some(old)),
+        ("policyName=v1", Some(old)),
+        ("policyName=%E4%BF%AE%E8%AE%A2%201", Some(old)),
+        ("policyName=v7", None),
+        ("policyName=v2&group=exceptions", None),
+        ("policyName=missing", None),
+        ("group=running", None),
+        ("group=paused", Some(paused)),
+        ("group=exceptions", Some(old)),
+        ("group=ended&policyName=v1", Some(old)),
+    ] {
+        let response = server
+            .get(&format!("/api/runs?policyId={policy}&limit=1&{query}"))
+            .await;
+        response.assert_status_ok();
+        let page = response.json::<Value>();
+        let ids: Vec<_> = page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_u64().unwrap())
+            .collect();
+        assert_eq!(ids, expected.into_iter().collect::<Vec<_>>(), "{query}: {page}");
+        assert!(page["nextCursor"].is_null(), "{query}: {page}");
+    }
+    let first = server
+        .get(&format!("/api/runs?policyId={policy}&limit=1&group=ended"))
+        .await
+        .json::<Value>();
+    assert!(first["nextCursor"].is_string());
+    let cursor = first["nextCursor"].as_str().unwrap();
+    let next = server
+        .get(&format!(
+            "/api/runs?policyId={policy}&limit=1&group=ended&beforeId={cursor}"
+        ))
+        .await
+        .json::<Value>();
+    assert!(next["items"][0]["id"].as_u64().unwrap() < first["items"][0]["id"].as_u64().unwrap());
+    for query in ["group=invalid", "policyName=v18446744073709551616"] {
+        server
+            .get(&format!("/api/runs?{query}"))
+            .await
+            .assert_status_bad_request();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires isolated MariaDB"]
 async fn policy_inventory_prefers_active_runs_and_falls_back_to_latest() {
     let (entries, server, policy, _) = history_fixture("latest").await;
     let detail = format!("/api/policies/{policy}?includeLatestRun=true");
@@ -416,7 +482,7 @@ async fn policy_inventory_prefers_active_runs_and_falls_back_to_latest() {
 
     let active = insert_run(&entries, policy, 1, "running", "scheduled").await;
     let queued = insert_run(&entries, policy, 2, "queued", "scheduled").await;
-    let latest = insert_run(&entries, policy, 2, "deferred", "scheduled").await;
+    let latest = insert_run(&entries, policy, 2, "deferred", "manual").await;
     let response = server.get(&detail).await;
     response.assert_status_ok();
     assert_eq!(response.json::<Value>()["latestRun"]["id"], active.to_string());
@@ -428,6 +494,7 @@ async fn policy_inventory_prefers_active_runs_and_falls_back_to_latest() {
     let row = policies.iter().find(|row| row["id"] == policy).unwrap();
     assert_eq!(row["latestRun"]["state"], "running");
     assert_eq!(row["latestRun"]["revision"], "1");
+    assert_eq!(row["latestRun"]["triggerSource"], "scheduled");
 
     for (id, expected) in [(active, queued), (queued, latest)] {
         sqlx::query("UPDATE policy_runs SET state = 'finished' WHERE id = ?")
@@ -438,6 +505,10 @@ async fn policy_inventory_prefers_active_runs_and_falls_back_to_latest() {
         let response = server.get(&detail).await;
         response.assert_status_ok();
         assert_eq!(response.json::<Value>()["latestRun"]["id"], expected.to_string());
+        assert_eq!(
+            response.json::<Value>()["latestRun"]["triggerSource"],
+            if expected == latest { "manual" } else { "scheduled" }
+        );
     }
 
     let response = server.get(&format!("/api/policies/{policy}")).await;

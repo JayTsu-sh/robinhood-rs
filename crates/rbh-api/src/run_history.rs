@@ -15,7 +15,7 @@ use futures_util::stream;
 use lustre_api::LuFid;
 use rbh_policy::store::{
     HistoryOperation, HistoryPage, OperationFilter, OperationSearch, OperationState, OperationSummary,
-    RunActivationMode, RunControl, RunHistory, RunReportSnapshot, RunSearch, RunState,
+    RunActivationMode, RunControl, RunGroup, RunHistory, RunNameSearch, RunReportSnapshot, RunSearch, RunState,
 };
 use serde::{Deserialize, Serialize};
 use tokio::{
@@ -47,6 +47,7 @@ pub(crate) fn routes() -> Router<AppState> {
 struct RunQuery {
     policy_id: Option<u64>,
     policy_name: Option<String>,
+    group: Option<RunGroup>,
     run_id: Option<u64>,
     state: Option<RunState>,
     activation_mode: Option<RunActivationMode>,
@@ -98,13 +99,38 @@ fn trimmed(value: Option<String>) -> Option<String> {
     value.map(|text| text.trim().to_owned()).filter(|text| !text.is_empty())
 }
 
+// Text searches names; bare numbers search names or exact revisions; vN/修订 N are revision-only.
+fn run_name_search(value: Option<String>) -> Result<Option<RunNameSearch>, ApiError> {
+    let Some(text) = trimmed(value) else { return Ok(None) };
+    let explicit = text
+        .strip_prefix('v')
+        .or_else(|| text.strip_prefix('V'))
+        .or_else(|| text.strip_prefix("修订"))
+        .map(str::trim);
+    if let Some(number) = explicit.filter(|v| !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit())) {
+        let revision = number
+            .parse::<u64>()
+            .map_err(|_| ApiError::BadRequest("revision exceeds u64 range".into()))?;
+        return Ok(Some(RunNameSearch::Revision(revision)));
+    }
+    if let Some(revision) = text
+        .parse::<u64>()
+        .ok()
+        .filter(|_| text.bytes().all(|c| c.is_ascii_digit()))
+    {
+        return Ok(Some(RunNameSearch::NameOrRevision(text, revision)));
+    }
+    Ok(Some(RunNameSearch::Name(text)))
+}
+
 #[tracing::instrument(skip(state))]
 async fn list_runs(
     State(state): State<AppState>, Query(query): Query<RunQuery>,
 ) -> Result<Json<HistoryPage<RunHistory>>, ApiError> {
     let filter = RunSearch {
         policy_id: query.policy_id,
-        policy_name: trimmed(query.policy_name),
+        policy_name: run_name_search(query.policy_name)?,
+        group: query.group,
         run_id: query.run_id,
         state: query.state,
         activation_mode: query.activation_mode,

@@ -32,7 +32,7 @@ const ACTIVATION_MODE: &str =
     "IF(JSON_VALUE(rev.definition, '$.spec.execution.activation.mode') = 'enforced', 'enforced', 'preview')";
 const POLICY_WITH_LATEST_RUN: &str =
     "p.next_run, CAST(latest.id AS CHAR) AS latest_id, CAST(latest.revision AS CHAR) AS latest_revision,
-        latest.state AS latest_state, latest.started_at AS latest_started_at, latest.reason AS latest_reason,
+        latest.state AS latest_state, latest.trigger_source AS latest_trigger_source, latest.started_at AS latest_started_at, latest.reason AS latest_reason,
         EXISTS (SELECT 1 FROM policy_operations o WHERE o.run_id = latest.id AND o.pending_fid IS NOT NULL)
             AS latest_has_pending_operations
      FROM policies p JOIN policy_revisions r ON r.policy_id = p.id AND r.revision = p.revision
@@ -111,10 +111,27 @@ pub enum RunActivationMode {
     Preview,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunGroup {
+    Running,
+    Paused,
+    Ended,
+    Exceptions,
+}
+
+#[derive(Debug)]
+pub enum RunNameSearch {
+    Name(String),
+    NameOrRevision(String, u64),
+    Revision(u64),
+}
+
 #[derive(Debug)]
 pub struct RunSearch {
     pub policy_id: Option<u64>,
-    pub policy_name: Option<String>,
+    pub policy_name: Option<RunNameSearch>,
+    pub group: Option<RunGroup>,
     pub run_id: Option<u64>,
     pub state: Option<RunState>,
     pub activation_mode: Option<RunActivationMode>,
@@ -218,6 +235,7 @@ fn operation_rows(run: u64, filter: &OperationFilter, after_id: Option<u64>, lim
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LatestRun {
+    pub trigger_source: String,
     pub id: String,
     pub revision: String,
     pub state: String,
@@ -234,6 +252,7 @@ struct PolicyWithLatestRun {
     latest_id: Option<String>,
     latest_revision: Option<String>,
     latest_state: Option<String>,
+    latest_trigger_source: Option<String>,
     latest_started_at: Option<DateTime<Utc>>,
     latest_reason: Option<String>,
     latest_has_pending_operations: bool,
@@ -242,8 +261,14 @@ struct PolicyWithLatestRun {
 impl PolicyWithLatestRun {
     fn into_policy(mut self) -> PolicyRevision {
         self.policy.next_run = self.next_run;
-        if let (Some(id), Some(revision), Some(state)) = (self.latest_id, self.latest_revision, self.latest_state) {
+        if let (Some(id), Some(revision), Some(state), Some(trigger_source)) = (
+            self.latest_id,
+            self.latest_revision,
+            self.latest_state,
+            self.latest_trigger_source,
+        ) {
             self.policy.latest_run = Some(LatestRun {
+                trigger_source,
                 id,
                 revision,
                 state,
@@ -289,15 +314,30 @@ impl PolicyStore {
         let mut query = QueryBuilder::<MySql>::new(format!(
             "SELECT {RUN_FIELDS}, {POLICY_NAME} AS policy_name, {RUN_HISTORY_FIELDS}, {ACTIVATION_MODE} AS activation_mode {PINNED_RUN}"
         ));
-        if let Some(policy_name) = filter.policy_name {
-            // Match each immutable revision once even if it owns many runs.
-            query
-                .push(
-                    " JOIN (SELECT DISTINCT policy_id AS matched_policy, revision AS matched_revision
-                    FROM policy_revisions WHERE LOCATE(",
-                )
-                .push_bind(policy_name)
-                .push(format!(", {POLICY_NAME}) > 0"));
+        if let Some(search) = filter.policy_name {
+            // Select matching immutable revisions before applying the run cursor and limit.
+            query.push(
+                " JOIN (SELECT policy_id AS matched_policy, revision AS matched_revision FROM policy_revisions WHERE (",
+            );
+            match search {
+                RunNameSearch::Name(name) => {
+                    query
+                        .push("LOCATE(LOWER(")
+                        .push_bind(name)
+                        .push(format!("), LOWER({POLICY_NAME})) > 0"));
+                }
+                RunNameSearch::NameOrRevision(name, revision) => {
+                    query
+                        .push("LOCATE(LOWER(")
+                        .push_bind(name)
+                        .push(format!("), LOWER({POLICY_NAME})) > 0 OR revision = "))
+                        .push_bind(revision);
+                }
+                RunNameSearch::Revision(revision) => {
+                    query.push("revision = ").push_bind(revision);
+                }
+            }
+            query.push(")");
             if let Some(policy_id) = filter.policy_id {
                 query.push(" AND policy_id = ").push_bind(policy_id);
             }
@@ -318,6 +358,14 @@ impl PolicyStore {
             query.push(format!(" AND {ACTIVATION_MODE} = ")).push_bind(match mode {
                 RunActivationMode::Enforced => "enforced",
                 RunActivationMode::Preview => "preview",
+            });
+        }
+        if let Some(group) = filter.group {
+            query.push(match group {
+                RunGroup::Running => " AND r.state = 'running'",
+                RunGroup::Paused => " AND r.state = 'paused'",
+                RunGroup::Ended => " AND r.state NOT IN ('queued','running','paused')",
+                RunGroup::Exceptions => " AND EXISTS (SELECT 1 FROM policy_operations o WHERE o.run_id = r.id AND o.state IN ('failed','unknown','deferred'))",
             });
         }
         if let Some(before_id) = filter.before_id {

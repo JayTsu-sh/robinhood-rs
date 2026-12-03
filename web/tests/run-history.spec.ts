@@ -685,9 +685,18 @@ test('run statistics and unified search filter across cursor pages with removabl
     const params = new URL(route.request().url()).searchParams;
     const cursor = params.get('beforeId');
     reads.push(cursor ?? 'first');
-    const index = cursor ? records.findIndex(row => row.idExact === cursor) + 1 : 0;
-    const rows = records.slice(index, index + 1).filter(row => !params.get('policyName') || row.policyName.includes(params.get('policyName')!));
-    return route.fulfill({ json: { items: rows, nextCursor: index < 3 ? records[index].idExact : null } });
+    const search = params.get('policyName')?.toLowerCase();
+    const filtered = records.filter(row => {
+      const group = params.get('group');
+      if (group === 'running' && row.state !== 'running') return false;
+      if (group === 'paused' && row.state !== 'paused') return false;
+      if (group === 'ended' && ['queued', 'running', 'paused'].includes(row.state)) return false;
+      if (group === 'exceptions' && !('operationResults' in row && row.operationResults.byState.failed)) return false;
+      if (search && !row.policyName.toLowerCase().includes(search) && row.revisionExact !== search) return false;
+      return true;
+    });
+    const index = cursor ? filtered.findIndex(row => row.idExact === cursor) + 1 : 0;
+    return route.fulfill({ json: { items: filtered.slice(index, index + 1), nextCursor: index < filtered.length - 1 ? filtered[index].idExact : null } });
   });
   await page.goto('/console/#/runs');
   for (const [title, icon] of [
@@ -726,5 +735,32 @@ test('run statistics and unified search filter across cursor pages with removabl
   await page.reload();
   await expect(page.getByLabel('策略名称或修订版本')).toHaveValue('7');
   await expect(page.getByRole('row').filter({ hasText: '热数据迁移' })).toBeVisible();
-  expect(reads).toContain('3');
+  expect(reads.every(cursor => cursor === 'first')).toBe(true);
+});
+
+
+test('policy-scoped run search preserves the fixed ID and uses one request for an empty page', async ({ page }) => {
+  await page.route('**/api/runs/summary', route => route.fulfill({ json: { total: 0 } }));
+  const queries: URLSearchParams[] = [];
+  await page.route(/\/api\/runs(?:\?|$)/, route => {
+    const params = new URL(route.request().url()).searchParams;
+    queries.push(params);
+    return route.fulfill({ json: { items: params.get('policyName') === 'v7' ? [{ ...run, idExact: '7', revisionExact: '7' }] : [], nextCursor: null } });
+  });
+  await page.goto('/console/#/runs?policyId=42');
+  await expect(page.getByText('暂无执行记录', { exact: true })).toBeVisible();
+  await page.getByLabel('策略名称或修订版本').fill('v7');
+  await page.getByRole('button', { name: '查询', exact: true }).click();
+  await expect(page.getByRole('link', { name: '#7', exact: true })).toBeVisible();
+  expect(queries.at(-1)?.get('policyId')).toBe('42');
+  expect(queries.at(-1)?.get('policyName')).toBe('v7');
+  await expect(page).toHaveURL(/policyId=42.*policyName=v7/);
+  const before = queries.length;
+  await page.getByLabel('策略名称或修订版本').fill('missing');
+  await page.getByRole('button', { name: '查询', exact: true }).click();
+  await expect(page.getByText('没有符合筛选条件的运行', { exact: true })).toBeVisible();
+  expect(queries.length - before).toBe(1);
+  expect(queries.at(-1)?.get('policyId')).toBe('42');
+  await page.getByRole('button', { name: '重置筛选', exact: true }).click();
+  await expect(page).toHaveURL(/#\/runs\?policyId=42$/);
 });
