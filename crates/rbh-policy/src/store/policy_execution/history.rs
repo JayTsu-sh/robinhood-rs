@@ -385,8 +385,8 @@ impl PolicyStore {
     pub async fn search_policy_runs(&self, filter: RunSearch) -> Result<HistoryPage<RunHistory>, PolicyError> {
         let mut tx = read_snapshot(&self.pool).await?;
         // Trigger-maintained generation and COUNT share the page snapshot.
-        // Conservatively invalidate other policies too, covering mutable state
-        // and exception membership without transferring the full ID set.
+        // Scope generations by policy, and include operation membership changes
+        // only for exception lists. Ordinary dispatch must not reset pagination.
         let membership = if filter.page.is_some() {
             Some(run_membership(&mut tx, &filter).await?)
         } else {
@@ -478,14 +478,22 @@ async fn run_exists(run: u64, pool: &sqlx::MySqlPool) -> Result<bool, PolicyErro
 }
 
 async fn run_membership(tx: &mut Transaction<'_, MySql>, filter: &RunSearch) -> Result<(u64, String), PolicyError> {
-    let generation: u64 = sqlx::query_scalar("SELECT generation FROM run_history_generation WHERE id = 1")
-        .fetch_one(&mut **tx)
-        .await?;
+    let (generation, exceptions): (u64, u64) =
+        sqlx::query_as("SELECT generation, exception_generation FROM run_history_generation WHERE policy_id = ?")
+            .bind(filter.policy_id.unwrap_or(0))
+            .fetch_optional(&mut **tx)
+            .await?
+            .unwrap_or((0, 0));
+    let token = if matches!(filter.group.as_ref(), Some(RunGroup::Exceptions)) {
+        format!("{generation}:{exceptions}")
+    } else {
+        generation.to_string()
+    };
     let total = run_query("SELECT COUNT(*)", filter)
         .build_query_scalar::<i64>()
         .fetch_one(&mut **tx)
         .await?;
-    Ok((total as u64, generation.to_string()))
+    Ok((total as u64, token))
 }
 
 async fn read_snapshot(pool: &MySqlPool) -> Result<Transaction<'static, MySql>, PolicyError> {

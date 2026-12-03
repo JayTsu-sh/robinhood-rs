@@ -1061,3 +1061,101 @@ async fn history_schema_upgrade_installs_and_validates_generation_triggers() {
     assert_eq!(reset["page"], 1);
     assert_ne!(reset["paginationToken"], token);
 }
+
+#[tokio::test]
+#[ignore = "requires isolated MariaDB"]
+async fn ordinary_dispatch_preserves_scoped_and_nonexception_pagination() {
+    let (entries, server, policy_a, name_a) = history_fixture("dispatch-policy-a").await;
+    let (_, _, policy_b, name_b) = history_fixture("dispatch-policy-b").await;
+    async fn operation(entries: &EntryStore, run: u64, filesystem: &str, oid: u32, state: &str) -> u64 {
+        sqlx::query("INSERT INTO policy_operations (run_id, filesystem, fid, action, state, size) VALUES (?, ?, ?, 'lustre.pool_migrate', ?, 1)")
+            .bind(run).bind(filesystem).bind(fid_codec::encode(&LuFid::new(0x200000403, oid, 0)).to_vec())
+            .bind(state).execute(entries.pool()).await.unwrap().last_insert_id()
+    }
+    for i in 0..21 {
+        let run_a = insert_run(&entries, policy_a, 1, "finished", "manual").await;
+        if i < 11 {
+            operation(&entries, run_a, &name_a, i, "failed").await;
+        }
+        insert_run(&entries, policy_b, 1, "finished", "manual").await;
+    }
+    let run_b = insert_run(&entries, policy_b, 1, "running", "manual").await;
+    let filters = [
+        format!("policyId={policy_a}"),
+        format!("policyId={policy_a}&group=exceptions"),
+        format!("policyId={policy_b}"),
+        format!("policyId={policy_b}&group=exceptions"),
+        String::new(),
+        "group=exceptions".to_owned(),
+    ];
+    let mut tokens = Vec::new();
+    for filter in &filters {
+        let first: Value = server.get(&format!("/api/runs?page=1&limit=10&{filter}")).await.json();
+        tokens.push(first["paginationToken"].as_str().unwrap().to_owned());
+    }
+    // Repeated reserve/submit/complete/delete cycles neither change run membership
+    // nor exception membership. They must leave every session token intact.
+    for oid in 100..120 {
+        let id = operation(&entries, run_b, &name_b, oid, "submitting").await;
+        for state in ["submitted", "completed"] {
+            sqlx::query("UPDATE policy_operations SET state = ? WHERE id = ?")
+                .bind(state)
+                .bind(id)
+                .execute(entries.pool())
+                .await
+                .unwrap();
+        }
+        sqlx::query("DELETE FROM policy_operations WHERE id = ?")
+            .bind(id)
+            .execute(entries.pool())
+            .await
+            .unwrap();
+    }
+    for (filter, token) in filters.iter().zip(&tokens) {
+        let next: Value = server
+            .get(&format!("/api/runs?page=2&limit=10&{filter}&paginationToken={token}"))
+            .await
+            .json();
+        assert_eq!(next["page"], 2, "ordinary dispatch reset {filter}");
+        assert_eq!(next["paginationToken"], token.as_str());
+    }
+    let failed = operation(&entries, run_b, &name_b, 200, "failed").await;
+    // A real exception in B invalidates only B's exception list and the
+    // aggregate exception list; A's and ordinary lists remain navigable.
+    for (index, (filter, token)) in filters.iter().zip(&tokens).enumerate() {
+        let next: Value = server
+            .get(&format!("/api/runs?page=2&limit=10&{filter}&paginationToken={token}"))
+            .await
+            .json();
+        assert_eq!(next["page"], if index == 3 || index == 5 { 1 } else { 2 }, "{filter}");
+    }
+    let exception_url = format!("/api/runs?page=1&policyId={policy_b}&group=exceptions");
+    let before_delete: Value = server.get(&exception_url).await.json();
+    sqlx::query("DELETE FROM policy_operations WHERE id = ?")
+        .bind(failed)
+        .execute(entries.pool())
+        .await
+        .unwrap();
+    let token = before_delete["paginationToken"].as_str().unwrap();
+    let reset: Value = server
+        .get(&format!("{exception_url}&paginationToken={token}"))
+        .await
+        .json();
+    assert_ne!(reset["paginationToken"], token);
+    assert_eq!(reset["total"], "0");
+
+    // Run-state changes still invalidate B and aggregate membership while
+    // unrelated A sessions keep their original tokens.
+    sqlx::query("UPDATE policy_runs SET state = 'paused' WHERE id = ?")
+        .bind(run_b)
+        .execute(entries.pool())
+        .await
+        .unwrap();
+    for (index, (filter, token)) in filters.iter().zip(&tokens).enumerate() {
+        let next: Value = server
+            .get(&format!("/api/runs?page=2&limit=10&{filter}&paginationToken={token}"))
+            .await
+            .json();
+        assert_eq!(next["page"], if index < 2 { 2 } else { 1 }, "{filter}");
+    }
+}

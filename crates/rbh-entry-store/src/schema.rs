@@ -72,7 +72,7 @@ pub(crate) async fn validate(pool: &Pool<MySql>) -> Result<()> {
     }
 
     let generation_exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM run_history_generation WHERE id = 1)")
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM run_history_generation WHERE policy_id = 0)")
             .fetch_one(pool)
             .await?;
     if !generation_exists {

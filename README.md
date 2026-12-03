@@ -508,10 +508,15 @@ Numbered run pages return `paginationToken` and the effective `page`. Send the
 token on subsequent page requests. If filtered membership changes (including
 inserts or state/exception transitions), the server returns page 1 with a new
 token; the console resets pagination and notifies the user. The token is a transactionally maintained database generation, read alongside
-database-side COUNT(*) and page rows in one snapshot. Relevant run, operation
-and revision writes conservatively invalidate all numbered sessions, including
-sessions for other policies; refreshes never transfer or hash the full history.
-Generation triggers serialize relevant writes briefly on one counter row.
+database-side COUNT(*) and page rows in one snapshot. Policy-filtered sessions
+use that policy's generation; unscoped lists use an aggregate generation.
+Run/revision membership changes invalidate only the affected policy and unscoped
+sessions. Operation writes affect a separate exception generation only when an
+exception is inserted/deleted, moves runs, or crosses the exception-state boundary.
+Ordinary submitting/submitted/completed dispatch does not invalidate any list.
+Exception changes do not reset lists without the exception filter.
+Triggers update the aggregate row and affected policy rows in the same transaction;
+refreshes never transfer or hash the full history.
 Schema version 2 requires the generation table and triggers. Stop all writers
 and apply [the version-1 upgrade](crates/rbh-entry-store/migrations/002-run-history-generation.sql)
 as the schema owner before starting the new daemon; fresh databases use schema.sql.
