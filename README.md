@@ -7,6 +7,9 @@ and monitor online tiering between OST pools on the same Lustre filesystem.
 Native Lustre HSM actions are available through the policy API. The cross-storage
 HSM card in the console is marked **暂未开放**.
 
+- [用户手册](docs/USER-MANUAL.md)
+- [系统设计](docs/DESIGN.md)
+
 ## Deploy a container that mounts Lustre
 
 Use this deployment to connect real Lustre clusters, manage their mounts, and
