@@ -469,6 +469,9 @@ separate governance resources or per-run approval.
   failed/unknown/deferred operations). A list request returns one bounded page,
   including when no matches exist. Policy summaries requested with
   `includeLatestRun=true` include `latestRun.triggerSource`.
+  Add `page=1` (or another positive page number) for numbered pagination with
+  an exact decimal-string `total` for the same filters and read snapshot.
+  Numbered pages cannot be combined with `beforeId`.
 - `GET /api/runs/{id}` includes the run's pinned revision and
   `hasPendingOperations`. A `finished` run may still have operations in
   `submitting`, `submitted`, or `unknown`.

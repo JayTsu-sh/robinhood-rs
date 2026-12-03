@@ -52,6 +52,7 @@ struct RunQuery {
     state: Option<RunState>,
     activation_mode: Option<RunActivationMode>,
     before_id: Option<u64>,
+    page: Option<u32>,
     limit: Option<u16>,
 }
 
@@ -127,6 +128,11 @@ fn run_name_search(value: Option<String>) -> Result<Option<RunNameSearch>, ApiEr
 async fn list_runs(
     State(state): State<AppState>, Query(query): Query<RunQuery>,
 ) -> Result<Json<HistoryPage<RunHistory>>, ApiError> {
+    if query.page == Some(0) || (query.page.is_some() && query.before_id.is_some()) {
+        return Err(ApiError::BadRequest(
+            "page must be positive and cannot be combined with beforeId".into(),
+        ));
+    }
     let filter = RunSearch {
         policy_id: query.policy_id,
         policy_name: run_name_search(query.policy_name)?,
@@ -136,6 +142,7 @@ async fn list_runs(
         activation_mode: query.activation_mode,
         before_id: query.before_id,
         limit: page_limit(query.limit)?,
+        page: query.page,
     };
     Ok(Json(state.policy_store.search_policy_runs(filter).await?))
 }

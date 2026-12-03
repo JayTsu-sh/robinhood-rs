@@ -1052,7 +1052,7 @@ test('policy overview statistics coalesce repeated SSE notifications without sta
   await page.screenshot({ path: testInfo.outputPath('policy-overview.png'), animations: 'disabled' });
 });
 
-test('runs page coalesces delayed SSE refreshes without resetting its cursor stack', async ({ page }) => {
+test('runs page coalesces delayed SSE refreshes without resetting its page number', async ({ page }) => {
   const send = await controlPolicyEvents(page);
   let count = 1;
   const reads: (string | null)[] = [];
@@ -1064,14 +1064,14 @@ test('runs page coalesces delayed SSE refreshes without resetting its cursor sta
       exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0' } });
   });
   await page.route(/\/api\/runs(?:\?|$)/, async (route) => {
-    const cursor = new URL(route.request().url()).searchParams.get('beforeId');
+    const cursor = new URL(route.request().url()).searchParams.get('page');
     reads.push(cursor);
     await new Promise((resolve) => setTimeout(resolve, 250));
-    await route.fulfill({ json: { items: [{ idExact: cursor ? '201' : '301', policyIdExact: '42',
+    await route.fulfill({ json: { items: [{ idExact: cursor === '2' ? '201' : '301', policyIdExact: '42',
       revisionExact: '1', policyName: 'live-history', state: 'previewed', candidateCount: count,
       estimatedBytesExact: '0', triggerSource: 'scheduled', activationMode: 'preview',
       createdAt: '2026-12-01T08:00:00Z', startedAt: null, finishedAt: null }],
-      nextCursor: cursor ? null : '301' } });
+      total: '11', nextCursor: null } });
   });
   await page.goto('/console/#/runs?policyId=42');
   await expect(page.getByRole('link', { name: '#301', exact: true })).toBeVisible();
@@ -1085,7 +1085,7 @@ test('runs page coalesces delayed SSE refreshes without resetting its cursor sta
   await expect(page.locator('.ant-statistic-content-value').nth(2)).toHaveText('9');
   expect(summaries).toBeGreaterThan(summariesBeforeUnrelated);
   expect(reads).toHaveLength(readsBeforeUnrelated);
-  await expect(page.getByText('第 2 页')).toBeVisible();
+  await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '2' })).toBeVisible();
   const initialReads = reads.length;
   const initialSummaries = summaries;
   for (let i = 2; i <= 8; i++) {
@@ -1097,8 +1097,8 @@ test('runs page coalesces delayed SSE refreshes without resetting its cursor sta
   }
   await expect(page.getByRole('row').filter({ hasText: '#201' })).toContainText('规则 8 个');
   await expect(page.locator('.ant-statistic-content-value').nth(2)).toHaveText('8');
-  await expect(page.getByText('第 2 页')).toBeVisible();
-  expect(reads.slice(initialReads).every((cursor) => cursor === '301')).toBe(true);
+  await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '2' })).toBeVisible();
+  expect(reads.slice(initialReads).every((cursor) => cursor === '2')).toBe(true);
   expect(reads.length - initialReads).toBeGreaterThan(0);
   expect(reads.length - initialReads).toBeLessThanOrEqual(5);
   expect(summaries - initialSummaries).toBeLessThanOrEqual(5);
@@ -1107,10 +1107,10 @@ test('runs page coalesces delayed SSE refreshes without resetting its cursor sta
   await send('resync');
   await expect(page.getByRole('row').filter({ hasText: '#201' })).toContainText('规则 10 个');
   await expect(page.locator('.ant-statistic-content-value').nth(2)).toHaveText('10');
-  await expect(page.getByText('第 2 页')).toBeVisible();
+  await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '2' })).toBeVisible();
   await page.getByRole('button', { name: '上一页' }).click();
   await expect(page.getByRole('link', { name: '#301', exact: true })).toBeVisible();
-  await expect(page.getByText('第 1 页')).toBeVisible();
+  await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '1' })).toBeVisible();
 });
 
 test('revision lookup is bounded and navigates historical snapshots while preserving list filters', async ({ page }) => {
@@ -1160,7 +1160,7 @@ test('revision lookup is bounded and navigates historical snapshots while preser
   expect(requested.at(-1)).toBe(current);
 });
 
-test('run history disables pagination during delayed page loads and prevents duplicate cursors on consecutive Next clicks', async ({ page }) => {
+test('run history disables pagination during delayed page loads and prevents duplicate requests on consecutive Next clicks', async ({ page }) => {
   const requestedCursors: (string | null)[] = [];
   let releasePage2: (() => void) | undefined;
   const page2Gate = new Promise<void>((resolve) => {
@@ -1212,17 +1212,17 @@ test('run history disables pagination during delayed page loads and prevents dup
     },
   }));
   await page.route(/\/api\/runs(?:\?|$)/, async (route) => {
-    const beforeId = new URL(route.request().url()).searchParams.get('beforeId');
+    const beforeId = new URL(route.request().url()).searchParams.get('page');
     requestedCursors.push(beforeId);
-    if (beforeId === null) {
-      return route.fulfill({ json: { items: [makeRun('301')], nextCursor: '301' } });
+    if (beforeId === '1') {
+      return route.fulfill({ json: { items: [makeRun('301')], total: '21', nextCursor: null } });
     }
-    if (beforeId === '301') {
+    if (beforeId === '2') {
       await page2Gate;
-      return route.fulfill({ json: { items: [makeRun('201')], nextCursor: '201' } });
+      return route.fulfill({ json: { items: [makeRun('201')], total: '21', nextCursor: null } });
     }
-    if (beforeId === '201') {
-      return route.fulfill({ json: { items: [makeRun('101')], nextCursor: null } });
+    if (beforeId === '3') {
+      return route.fulfill({ json: { items: [makeRun('101')], total: '21', nextCursor: null } });
     }
     return route.fulfill({ status: 400, json: { error: `unexpected cursor ${beforeId}` } });
   });
@@ -1230,19 +1230,19 @@ test('run history disables pagination during delayed page loads and prevents dup
   try {
     await page.goto('/console/#/runs?policyId=42');
     await expect(page.getByRole('link', { name: '#301' })).toBeVisible();
-    await expect(page.getByText('第 1 页')).toBeVisible();
+    await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '1' })).toBeVisible();
 
     const prevButton = page.getByRole('button', { name: '上一页' });
     const nextButton = page.getByRole('button', { name: '下一页' });
     await expect(nextButton).toBeEnabled();
 
     await nextButton.click();
-    await expect(page.getByText('第 2 页')).toBeVisible();
+    await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '2' })).toBeVisible();
     await expect(nextButton).toBeDisabled();
     await expect(prevButton).toBeDisabled();
     await nextButton.click({ force: true });
-    await expect(page.getByText('第 2 页')).toBeVisible();
-    expect(requestedCursors).toEqual([null, '301']);
+    await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '2' })).toBeVisible();
+    expect(requestedCursors).toEqual(['1', '2']);
 
     releasePage2?.();
     await expect(page.getByRole('link', { name: '#201' })).toBeVisible();
@@ -1251,9 +1251,9 @@ test('run history disables pagination during delayed page loads and prevents dup
 
     await nextButton.click();
     await expect(page.getByRole('link', { name: '#101' })).toBeVisible();
-    await expect(page.getByText('第 3 页')).toBeVisible();
+    await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '3' })).toBeVisible();
     await expect(nextButton).toBeDisabled();
-    expect(requestedCursors).toEqual([null, '301', '201']);
+    expect(requestedCursors).toEqual(['1', '2', '3']);
   } finally {
     releasePage2?.();
   }

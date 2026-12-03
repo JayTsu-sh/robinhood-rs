@@ -4,12 +4,12 @@ import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useNavigate, useSearchParams } from '@umijs/max';
 import { Button, Card, Flex, Input, Typography } from 'antd';
 import { useCallback, useMemo, useState } from 'react';
-import CursorResults from '@/components/CursorResults';
+import RunPageResults from '@/components/RunPageResults';
 import NoData from '@/components/Display/NoData';
 import StatisticFilterTag, { ToolbarFilterTags } from '@/components/StatisticFilterTag';
 import { ExecutionStatus, FileBytes, executionMode, executionTime, executionTrigger, runEndLabel, runStateOptions } from '@/components/ExecutionStatus';
 import { RunResultCounts } from '@/components/RunResults';
-import { executionFilters, listRuns, parseRunGroup, runGroupLabels, runDetailsPath, type RunFilters, type RunHistory } from '@/services/executions';
+import { executionFilters, listRunPage, parseRunGroup, runGroupLabels, runDetailsPath, type RunFilters, type RunHistory } from '@/services/executions';
 import { policyDetailsPath } from '@/services/policies';
 
 /** 列筛选由服务端执行：把选中的状态/模式写回 URL，游标分页随之回到第 1 页。 */
@@ -31,6 +31,7 @@ const columns = (detailQuery: string, active: ColumnFilters): ProColumns<RunHist
   {
     title: '触发 / 模式', key: 'activationMode', width: 140,
     filters: [{ text: '只评估', value: 'preview' }, { text: '实际迁移或执行', value: 'enforced' }],
+    filterMultiple: false,
     filteredValue: active.activationMode ? [active.activationMode] : null,
     // 本地不再删行：过滤条件交给后端，避免与游标分页的数据集不一致。
     onFilter: () => true,
@@ -148,12 +149,13 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
   const runId = params.get('runId');
   const group = parseRunGroup(params.get('runGroup'));
   const state = params.get('runState');
-  const activationMode = params.get('activationMode');
+  const requestedMode = params.get('activationMode');
+  const activationMode = requestedMode === 'preview' || requestedMode === 'enforced' ? requestedMode : null;
   const filter = useMemo<RunFilters>(() => ({
     group, policyId: policy ?? undefined, policyName: policyName ?? undefined,
     runId: runId ?? undefined, state: state ?? undefined, activationMode: activationMode ?? undefined,
   }), [policy, policyName, runId, state, activationMode, group]);
-  const load = useCallback((cursor: string | undefined, signal: AbortSignal) => listRuns(filter, cursor, signal), [filter]);
+  const load = useCallback((page: number, signal: AbortSignal) => listRunPage(filter, page, signal), [filter]);
   const filterKey = JSON.stringify(filter);
   // 运行详情的链接带上当前列表筛选，关闭抽屉回到 /runs 后列表保持同一筛选（如 policyId）。
   const detailQuery = useMemo(() => {
@@ -182,9 +184,8 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
 
   const activeFilter = filter.group || filter.policyName || filter.runId || filter.state || filter.activationMode || (filter.policyId && !policyId);
   const results = (
-    <CursorResults key={`${filterKey}/${sequence}`} load={load}
-      refreshKey={refreshKey} resetKey={variant === 'plain' ? resetKey : undefined}
-      refreshable={variant === 'card'}>
+    <RunPageResults key={`${filterKey}/${sequence}`} load={load}
+      refreshKey={refreshKey} resetKey={variant === 'plain' ? resetKey : undefined}>
       {(rows) => <ProTable columns={tableColumns} rowKey="idExact" dataSource={rows} search={false}
         options={false} headerTitle={false} toolBarRender={variant === 'plain' ? () => [
           filter.group && <ToolbarFilterTags key="statistic-filter"><StatisticFilterTag label={runGroupLabels[filter.group]}
@@ -217,7 +218,7 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
         locale={{
           emptyText: <NoData description={activeFilter ? '没有符合筛选条件的运行' : '暂无执行记录'} />,
         }} />}
-    </CursorResults>
+    </RunPageResults>
   );
 
   if (variant === 'plain') {

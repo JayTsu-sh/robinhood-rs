@@ -770,3 +770,52 @@ async fn exception_report_covers_more_than_one_page_and_combines_the_same_reason
     assert_eq!(report["operations"][102]["fid"], "[0x200000401:0x67:0x0]");
     assert!(report["operations"][102]["reason"].is_null());
 }
+
+#[tokio::test]
+#[ignore = "requires isolated MariaDB"]
+async fn numbered_run_pages_count_the_same_filtered_snapshot() {
+    let (entries, server, policy, name) = history_fixture("numbered-pages").await;
+    let mut runs = Vec::new();
+    for i in 0..12 {
+        runs.push(insert_run(&entries, policy, if i % 2 == 0 { 1 } else { 2 }, "finished", "manual").await);
+    }
+    let paused = insert_run(&entries, policy, 2, "paused", "manual").await;
+    let running = insert_run(&entries, policy, 2, "running", "scheduled").await;
+    for oid in 1..=2 {
+        sqlx::query("INSERT INTO policy_operations (run_id, filesystem, fid, action, state, size) VALUES (?, ?, ?, 'lustre.pool_migrate', 'failed', 1)")
+            .bind(runs[0]).bind(&name).bind(fid_codec::encode(&LuFid::new(0x200000401, oid, 0)).to_vec())
+            .execute(entries.pool()).await.unwrap();
+    }
+    let base = format!("/api/runs?policyId={policy}&limit=10");
+    let first = server.get(&format!("{base}&page=1")).await;
+    first.assert_status_ok();
+    let first: Value = first.json();
+    assert_eq!(first["total"], "14");
+    assert_eq!(first["items"].as_array().unwrap().len(), 10);
+    assert_eq!(first["items"][0]["idExact"], running.to_string());
+    let second: Value = server.get(&format!("{base}&page=2")).await.json();
+    assert_eq!(second["total"], "14");
+    assert_eq!(second["items"].as_array().unwrap().len(), 4);
+    for (filter, count) in [
+        ("group=ended", "12"),
+        ("group=exceptions", "1"),
+        ("group=running", "1"),
+        ("group=paused", "1"),
+        ("policyName=v1", "6"),
+        ("state=paused", "1"),
+        ("policyName=missing", "0"),
+    ] {
+        let result = server.get(&format!("{base}&page=1&{filter}")).await;
+        result.assert_status_ok();
+        assert_eq!(result.json::<Value>()["total"], count, "{filter}");
+    }
+    let exact: Value = server.get(&format!("{base}&page=1&runId={paused}")).await.json();
+    assert_eq!(exact["total"], "1");
+    assert_eq!(exact["items"][0]["idExact"], paused.to_string());
+    let beyond: Value = server.get(&format!("{base}&page=3")).await.json();
+    assert_eq!(beyond["total"], "14");
+    assert_eq!(beyond["items"], json!([]));
+    for query in ["page=0", "page=1&beforeId=1", "page=1&group=invalid"] {
+        server.get(&format!("{base}&{query}")).await.assert_status_bad_request();
+    }
+}
