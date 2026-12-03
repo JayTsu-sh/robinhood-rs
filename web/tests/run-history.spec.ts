@@ -789,7 +789,7 @@ for (const scenario of [
     await expect(page).not.toHaveURL(/runGroup=/);
     await expect(page.getByRole('link', { name: scenario.row, exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: scenario.groupRow, exact: true })).toHaveCount(0);
-    await page.getByRole('button', { name: `筛选${scenario.groupLabel}`, exact: true }).click();
+    await page.getByRole('button', { name: new RegExp(`^筛选${scenario.groupLabel}(?:的运行)?$`) }).click();
     await expect(page).toHaveURL(new RegExp(`runGroup=${scenario.group}`));
     await expect(page).not.toHaveURL(/runState=/);
     await expect(page.getByRole('link', { name: scenario.groupRow, exact: true })).toBeVisible();
