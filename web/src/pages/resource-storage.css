@@ -114,3 +114,6 @@
     overflow-wrap: anywhere;
   }
 }
+
+.storage-pool-name { display: inline-flex; align-items: center; gap: 6px; }
+.storage-pool-name .anticon { flex-shrink: 0; color: #68707a; font-size: 14px; }

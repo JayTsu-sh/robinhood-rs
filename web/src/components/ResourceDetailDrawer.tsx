@@ -8,7 +8,7 @@ import { useResourceManagement } from '@/components/ResourceManagement';
 import RightDrawerDetail from '@/components/RightDrawerDetail';
 import {
   CapacityStatus, CollectionStatus, MountStatus,
-  formatCollectionTime, useObservationClock,
+  useObservationClock,
 } from '@/components/ResourceStatus';
 import { getFilesystem, listTieringPolicies, type FilesystemResource } from '@/services/tiering';
 import {
@@ -16,6 +16,7 @@ import {
 } from '@/services/resourceHealth';
 import { useInventory } from '@/services/useInventory';
 import { useResourceEvents } from '@/services/useResourceEvents';
+import { usePolicyEvents } from '@/services/usePolicyEvents';
 import { type ResourceRegistration } from '@/services/resourceManagement';
 import ResourceStorage from '@/pages/ResourceStorage';
 import '@/pages/resource-details.css';
@@ -28,7 +29,8 @@ function SectionHeading({ children }: { children: ReactNode }) {
 }
 
 function RelatedPolicies({ filesystem }: { filesystem: string }) {
-  const { state, refresh } = useInventory(loadRelatedPolicies);
+  const { state, refresh } = useInventory(loadRelatedPolicies, loadRelatedPolicies, { keepPrevious: true, queueRefresh: true });
+  usePolicyEvents(refresh);
   if (state.status === 'loading') return <Space role="status"><Spin size="small" />正在读取关联策略</Space>;
   if (state.status === 'error') {
     return <Alert type="error" showIcon message="读取关联策略失败" description={state.message}
@@ -44,6 +46,7 @@ function RelatedPolicies({ filesystem }: { filesystem: string }) {
       <span aria-hidden>·</span>
       <Link to={`/policies?${params}`}>已启用 {related.filter(({ enabled }) => enabled).length} 条</Link>
       {!related.length && <Typography.Text type="secondary">暂无关联分层策略</Typography.Text>}
+      {state.refreshError && <Space size={4}><Tooltip title={state.refreshError}><Typography.Text type="warning">关联策略刷新失败</Typography.Text></Tooltip><Button type="link" size="small" onClick={refresh}>重试</Button></Space>}
     </Space>
   );
 }
@@ -125,7 +128,7 @@ function mountSourceParts(source: string) {
   const boundary = source.indexOf(':/');
   if (boundary < 0) return null;
   const hosts = source.slice(0, boundary);
-  const nodes: string[] = [];
+  const nodes: string[][] = [];
   let start = 0;
   while (start < hosts.length) {
     const at = hosts.indexOf('@', start);
@@ -134,7 +137,7 @@ function mountSourceParts(source: string) {
     const end = separator < 0 ? hosts.length : separator;
     const node = hosts.slice(start, end);
     if (!node.split(',').every((nid) => nid.split('@').length === 2 && /^[^\s]+@[A-Za-z][A-Za-z0-9_-]*$/.test(nid))) return null;
-    nodes.push(node);
+    nodes.push(node.split(','));
     start = end + 1;
   }
   return nodes.length ? { nodes, remote: source.slice(boundary + 1) } : null;
@@ -157,7 +160,7 @@ function MountInformation({ resource, registration }: { resource: FilesystemReso
     <section className="resource-mount-source-card" aria-labelledby="resource-mount-source-heading">
       <div className="resource-mount-source-heading">
         <div><h2 id="resource-mount-source-heading">挂载来源</h2>
-          {parts && <span className="resource-mount-node-count">{parts.nodes.length} 组 MGS 地址</span>}</div>
+          {parts && <Tooltip title="逗号分隔同一节点的多个 NID，冒号分隔不同节点组；按挂载来源解析。"><span className="resource-mount-node-count">{parts.nodes.length} 组 · {parts.nodes.reduce((count, node) => count + node.length, 0)} 个 NID</span></Tooltip>}</div>
         {source && <Tooltip title={source} overlayStyle={{ width: 'max-content', maxWidth: 'calc(100vw - 24px)' }} overlayInnerStyle={{ whiteSpace: 'nowrap', overflowX: 'auto' }}>
           <Typography.Text className="resource-mount-copy-all" copyable={{ text: source,
           tooltips: false,
@@ -166,8 +169,8 @@ function MountInformation({ resource, registration }: { resource: FilesystemReso
       </div>
       <div className="resource-mount-source-list">
         {parts ? <>
-          {parts.nodes.map((node, index) => <div className="resource-mount-node" key={`${node}-${index}`}>
-            <span>MGS 地址组 {index + 1}</span><span className="console-mono">{node}</span>
+          {parts.nodes.map((node, index) => <div className="resource-mount-node" key={`${node.join(',')}-${index}`}>
+            <span>MGS 地址组 {index + 1}</span><span className="resource-mount-nids console-mono">{node.map(nid => <span key={nid}>{nid}</span>)}</span>
           </div>)}
           <div className="resource-mount-remote"><span>文件系统名称</span><span className="console-mono">{/^\/[^/]+$/.test(parts.remote) ? parts.remote.slice(1) : parts.remote}</span></div>
         </> : <div className="resource-mount-node">{source
@@ -240,6 +243,7 @@ export default function ResourceDetailDrawer({ id, onClose }: Props) {
         icon={<ClusterOutlined />}
         onClose={onClose}
         activeKey={tab}
+        tabBarExtraContent={resource && <CollectionStatus resource={resource} now={now} />}
         onTabChange={changeTab}
         tabs={[
           { key: 'overview', label: '概览', children: resource
@@ -263,14 +267,7 @@ export default function ResourceDetailDrawer({ id, onClose }: Props) {
               message="刷新文件系统状态失败" description={state.refreshError}
               action={<Button onClick={refreshResources}>重试</Button>} />}
             {resource && (
-              <Card className="rbh-card resource-basic-information" title="基本信息" extra={
-                <div className="resource-basic-collection" aria-label="信息采集">
-                  <CollectionStatus status={resource.collectionStatus} observedAt={resource.observedAt} now={now} />
-                  {resource.observedAt !== null && <Typography.Text className="resource-basic-collection-time" type="secondary">
-                    最近观测 {formatCollectionTime(resource.observedAt)}
-                  </Typography.Text>}
-                </div>
-              }>
+              <Card className="rbh-card resource-basic-information">
                 <Descriptions className="resource-identity" column={{ xs: 1, md: 2 }} items={[
                   { key: 'cluster', label: '所属集群', children: registration?.cluster?.name ?? (management ? '未归属' : EMPTY_TEXT) },
                   { key: 'path', label: '挂载路径', children: <Typography.Text className="console-mono"

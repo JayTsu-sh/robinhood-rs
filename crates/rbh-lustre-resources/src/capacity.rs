@@ -89,6 +89,8 @@ impl Capacity {
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct CapacityHistory {
     mount_id: Option<MountIdentity>,
+    #[serde(default)]
+    last_successful_at: Option<u64>,
     filesystem: Option<CapacityHistoryEntry>,
     pools: BTreeMap<String, CapacityHistoryEntry>,
     #[serde(default)]
@@ -104,6 +106,14 @@ struct CapacityHistoryEntry {
 }
 
 impl CapacityHistory {
+    pub(crate) fn data_updated_at(&self) -> Option<u64> {
+        self.last_successful_at
+    }
+
+    pub(super) fn record_success(&mut self, observed_at: Option<u64>) {
+        self.last_successful_at = observed_at;
+    }
+
     pub(super) fn apply_mdt_names(&mut self, inventory: &mut FilesystemInventory, observed_at: u64) {
         let measured: BTreeSet<_> = inventory
             .mdts

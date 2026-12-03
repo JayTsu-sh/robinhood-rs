@@ -245,3 +245,17 @@
 }
 .rbh-resource-detail .rbh-tabs.ant-tabs .ant-tabs-tab,
 .rbh-resource-detail .rbh-tabs.ant-tabs .ant-tabs-tab .ant-tabs-tab-btn { font-size: 18px; line-height: 26px; }
+
+.resource-mount-nids { display: grid; gap: 4px; }
+
+.resource-basic-collection { font-size: 12px; line-height: 20px; gap: 4px 8px; }
+.resource-basic-collection .ant-tag { margin: 0; }
+.resource-basic-collection-time { font-size: 12px; padding-left: 8px; }
+.resource-collection-tooltip { display: grid; gap: 6px; }
+.rbh-resource-detail .ant-tabs-extra-content { min-width: 0; max-width: 65%; padding-left: 16px; }
+@media (max-width: 767px) {
+  .resource-basic-collection { justify-content: flex-start; }
+}
+
+
+.rbh-drawer-detail-stacked-extra { margin: 12px 0 8px; }

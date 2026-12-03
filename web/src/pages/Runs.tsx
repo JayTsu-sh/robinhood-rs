@@ -89,9 +89,9 @@ export default function Runs() {
         activeTitle={group ? runGroupLabels[group] : undefined}
         actions={Object.fromEntries((Object.keys(runGroupLabels) as RunGroup[]).map(key => [runGroupLabels[key], () => selectGroup(key)]))}
         items={[
-        ['处理中的运行', stats?.running ?? EMPTY_TEXT, 'running'],
+        ['处理中', stats?.running ?? EMPTY_TEXT, 'running'],
         ['已暂停', stats?.paused ?? EMPTY_TEXT, 'paused'],
-        ['已结束的运行', stats?.ended ?? EMPTY_TEXT, 'completed'],
+        ['已结束', stats?.ended ?? EMPTY_TEXT, 'completed'],
         ['有失败、跳过或待确认', stats?.exceptionRuns ?? EMPTY_TEXT, 'warning'],
       ]} />
       <RunHistoryTable policyId={policyId} variant="plain" refreshKey={pageRefreshKey} resetKey={queryRefreshKey}
