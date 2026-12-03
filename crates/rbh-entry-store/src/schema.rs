@@ -2,7 +2,7 @@ use sqlx::{MySql, Pool};
 
 use crate::error::{Result, StoreError};
 
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
 
 const REQUIRED_TABLES: &[&str] = &[
     "changelog_cursor",
@@ -25,6 +25,8 @@ const REQUIRED_TABLES: &[&str] = &[
     "policy_revisions",
     "policy_run_controls",
     "policy_runs",
+    "run_history_generation",
+    "run_exception_counts",
     "policy_worker_lock",
     "removed_entries",
     "retired_console_filesystem_ids",
@@ -70,6 +72,13 @@ pub(crate) async fn validate(pool: &Pool<MySql>) -> Result<()> {
         }
     }
 
+    let generation_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM run_history_generation WHERE policy_id = 0)")
+            .fetch_one(pool)
+            .await?;
+    if !generation_exists {
+        return Err(StoreError::SchemaRowMissing("run_history_generation"));
+    }
     let has_registration_origin: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
                        AND TABLE_NAME = 'filesystems' AND COLUMN_NAME = 'registration_origin')",

@@ -48,6 +48,12 @@ const POLICY_WITH_LATEST_RUN: &str =
 pub struct HistoryPage<T> {
     pub items: Vec<T>,
     pub next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pagination_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<u32>,
 }
 
 impl<T> HistoryPage<T> {
@@ -58,7 +64,13 @@ impl<T> HistoryPage<T> {
         } else {
             None
         };
-        Self { items, next_cursor }
+        Self {
+            items,
+            next_cursor,
+            total: None,
+            pagination_token: None,
+            page: None,
+        }
     }
 }
 
@@ -137,6 +149,66 @@ pub struct RunSearch {
     pub activation_mode: Option<RunActivationMode>,
     pub before_id: Option<u64>,
     pub limit: u16,
+    pub page: Option<u32>,
+    pub pagination_token: Option<String>,
+}
+
+fn run_query<'a>(select: &str, filter: &'a RunSearch) -> QueryBuilder<'a, MySql> {
+    let mut query = QueryBuilder::<MySql>::new(format!("{select} {PINNED_RUN}"));
+    if let Some(search) = &filter.policy_name {
+        // Select matching immutable revisions before applying the run cursor and limit.
+        query.push(
+            " JOIN (SELECT policy_id AS matched_policy, revision AS matched_revision FROM policy_revisions WHERE (",
+        );
+        match search {
+            RunNameSearch::Name(name) => {
+                query
+                    .push("LOCATE(LOWER(")
+                    .push_bind(name)
+                    .push(format!("), LOWER({POLICY_NAME})) > 0"));
+            }
+            RunNameSearch::NameOrRevision(name, revision) => {
+                query
+                    .push("LOCATE(LOWER(")
+                    .push_bind(name)
+                    .push(format!("), LOWER({POLICY_NAME})) > 0 OR revision = "))
+                    .push_bind(revision);
+            }
+            RunNameSearch::Revision(revision) => {
+                query.push("revision = ").push_bind(revision);
+            }
+        }
+        query.push(")");
+        if let Some(policy_id) = filter.policy_id {
+            query.push(" AND policy_id = ").push_bind(policy_id);
+        }
+        query.push(") matching ON matching.matched_policy = r.policy_id AND matching.matched_revision = r.revision");
+    }
+    query.push(" WHERE TRUE");
+    if let Some(policy_id) = filter.policy_id {
+        query.push(" AND r.policy_id = ").push_bind(policy_id);
+    }
+    if let Some(run_id) = filter.run_id {
+        query.push(" AND r.id = ").push_bind(run_id);
+    }
+    if let Some(state) = &filter.state {
+        query.push(" AND r.state = ").push_bind(state);
+    }
+    if let Some(mode) = &filter.activation_mode {
+        query.push(format!(" AND {ACTIVATION_MODE} = ")).push_bind(match mode {
+            RunActivationMode::Enforced => "enforced",
+            RunActivationMode::Preview => "preview",
+        });
+    }
+    if let Some(group) = &filter.group {
+        query.push(match group {
+                RunGroup::Running => " AND r.state = 'running'",
+                RunGroup::Paused => " AND r.state = 'paused'",
+                RunGroup::Ended => " AND r.state NOT IN ('queued','running','paused')",
+                RunGroup::Exceptions => " AND EXISTS (SELECT 1 FROM policy_operations o WHERE o.run_id = r.id AND o.state IN ('failed','unknown','deferred'))",
+            });
+    }
+    query
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -311,72 +383,51 @@ impl PolicyStore {
 
     #[tracing::instrument(skip(self))]
     pub async fn search_policy_runs(&self, filter: RunSearch) -> Result<HistoryPage<RunHistory>, PolicyError> {
-        let mut query = QueryBuilder::<MySql>::new(format!(
-            "SELECT {RUN_FIELDS}, {POLICY_NAME} AS policy_name, {RUN_HISTORY_FIELDS}, {ACTIVATION_MODE} AS activation_mode {PINNED_RUN}"
-        ));
-        if let Some(search) = filter.policy_name {
-            // Select matching immutable revisions before applying the run cursor and limit.
-            query.push(
-                " JOIN (SELECT policy_id AS matched_policy, revision AS matched_revision FROM policy_revisions WHERE (",
-            );
-            match search {
-                RunNameSearch::Name(name) => {
-                    query
-                        .push("LOCATE(LOWER(")
-                        .push_bind(name)
-                        .push(format!("), LOWER({POLICY_NAME})) > 0"));
-                }
-                RunNameSearch::NameOrRevision(name, revision) => {
-                    query
-                        .push("LOCATE(LOWER(")
-                        .push_bind(name)
-                        .push(format!("), LOWER({POLICY_NAME})) > 0 OR revision = "))
-                        .push_bind(revision);
-                }
-                RunNameSearch::Revision(revision) => {
-                    query.push("revision = ").push_bind(revision);
-                }
+        let mut tx = read_snapshot(&self.pool).await?;
+        // Trigger-maintained generation and COUNT share the page snapshot.
+        // Scope generations by policy, and include operation membership changes
+        // only for exception lists. Ordinary dispatch must not reset pagination.
+        let membership = if filter.page.is_some() {
+            Some(run_membership(&mut tx, &filter).await?)
+        } else {
+            None
+        };
+        let effective_page = filter.page.map(|page| {
+            if membership.as_ref().is_some_and(|(_, token)| {
+                filter
+                    .pagination_token
+                    .as_ref()
+                    .is_some_and(|previous| previous != token)
+            }) {
+                1
+            } else {
+                page
             }
-            query.push(")");
-            if let Some(policy_id) = filter.policy_id {
-                query.push(" AND policy_id = ").push_bind(policy_id);
-            }
-            query
-                .push(") matching ON matching.matched_policy = r.policy_id AND matching.matched_revision = r.revision");
-        }
-        query.push(" WHERE TRUE");
-        if let Some(policy_id) = filter.policy_id {
-            query.push(" AND r.policy_id = ").push_bind(policy_id);
-        }
-        if let Some(run_id) = filter.run_id {
-            query.push(" AND r.id = ").push_bind(run_id);
-        }
-        if let Some(state) = filter.state {
-            query.push(" AND r.state = ").push_bind(state);
-        }
-        if let Some(mode) = filter.activation_mode {
-            query.push(format!(" AND {ACTIVATION_MODE} = ")).push_bind(match mode {
-                RunActivationMode::Enforced => "enforced",
-                RunActivationMode::Preview => "preview",
-            });
-        }
-        if let Some(group) = filter.group {
-            query.push(match group {
-                RunGroup::Running => " AND r.state = 'running'",
-                RunGroup::Paused => " AND r.state = 'paused'",
-                RunGroup::Ended => " AND r.state NOT IN ('queued','running','paused')",
-                RunGroup::Exceptions => " AND EXISTS (SELECT 1 FROM policy_operations o WHERE o.run_id = r.id AND o.state IN ('failed','unknown','deferred'))",
-            });
-        }
+        });
+        let mut query = run_query(
+            &format!(
+                "SELECT {RUN_FIELDS}, {POLICY_NAME} AS policy_name, {RUN_HISTORY_FIELDS}, {ACTIVATION_MODE} AS activation_mode"
+            ),
+            &filter,
+        );
         if let Some(before_id) = filter.before_id {
             query.push(" AND r.id < ").push_bind(before_id);
         }
         query
             .push(" ORDER BY r.id DESC LIMIT ")
             .push_bind(u32::from(filter.limit) + 1);
-        let mut tx = read_snapshot(&self.pool).await?;
+        if let Some(page) = effective_page {
+            query
+                .push(" OFFSET ")
+                .push_bind(u64::from(page - 1) * u64::from(filter.limit));
+        }
         let rows = query.build_query_as().fetch_all(&mut *tx).await?;
         let mut page = HistoryPage::from_lookahead(rows, filter.limit, |row: &RunHistory| row.run.id);
+        if let Some((total, token)) = membership {
+            page.total = Some(total.to_string());
+            page.pagination_token = Some(token);
+            page.page = effective_page;
+        }
         populate_run_results(&mut tx, &mut page.items).await?;
         tx.commit().await?;
         Ok(page)
@@ -424,6 +475,25 @@ async fn run_exists(run: u64, pool: &sqlx::MySqlPool) -> Result<bool, PolicyErro
             .fetch_one(pool)
             .await?,
     )
+}
+
+async fn run_membership(tx: &mut Transaction<'_, MySql>, filter: &RunSearch) -> Result<(u64, String), PolicyError> {
+    let (generation, exceptions): (u64, u64) =
+        sqlx::query_as("SELECT generation, exception_generation FROM run_history_generation WHERE policy_id = ?")
+            .bind(filter.policy_id.unwrap_or(0))
+            .fetch_optional(&mut **tx)
+            .await?
+            .unwrap_or((0, 0));
+    let token = if matches!(filter.group.as_ref(), Some(RunGroup::Exceptions)) {
+        format!("{generation}:{exceptions}")
+    } else {
+        generation.to_string()
+    };
+    let total = run_query("SELECT COUNT(*)", filter)
+        .build_query_scalar::<i64>()
+        .fetch_one(&mut **tx)
+        .await?;
+    Ok((total as u64, token))
 }
 
 async fn read_snapshot(pool: &MySqlPool) -> Result<Transaction<'static, MySql>, PolicyError> {

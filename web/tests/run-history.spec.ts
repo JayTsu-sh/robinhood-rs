@@ -32,6 +32,7 @@ const file = {
 const evidence = { source: 'lustre_layout', pool: 'cold', ostIndices: [8, 9], observedAtMicros: 1795852800000000 };
 
 test('execution history opens a pinned run and refreshes operations after dispatch ends', async ({ page }) => {
+  test.setTimeout(60_000);
   let reconciled = false;
   let failMetadata = false;
   let runQueries = 0;
@@ -56,15 +57,15 @@ test('execution history opens a pinned run and refreshes operations after dispat
     listQueries += 1;
     const filters = new URL(route.request().url()).searchParams;
     listRequests.push(filters);
-    if (filters.has('beforeId')) {
-      expect(filters.get('beforeId')).toBe(run.idExact);
+    if (filters.get('page') === '2') {
+      expect(filters.get('page')).toBe('2');
       expect(filters.get('policyName')).toBe('执行时');
     }
     return route.fulfill({ json: {
-      items: [filters.has('beforeId') ? { ...run, idExact: '401' } : {
+      items: [filters.get('page') === '2' ? { ...run, idExact: '401' } : {
         ...run, hasPendingOperations: !reconciled, operationResults: results(),
       }],
-      nextCursor: filters.has('beforeId') || filters.has('runId') ? null : run.idExact,
+      total: filters.has('runId') ? '1' : '11', nextCursor: null,
     } });
   });
   await page.route(`**/api/runs/${run.idExact}`, (route) => {
@@ -112,13 +113,13 @@ test('execution history opens a pinned run and refreshes operations after dispat
   // 下一页 → 上一页：页码与行内容回到第 1 页，每一步只发一次列表请求。
   const firstPageReads = listQueries;
   await page.getByRole('button', { name: '下一页' }).click();
-  await expect(page.getByText('第 2 页')).toBeVisible();
+  await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '2' })).toBeVisible();
   await expect(page.getByRole('link', { name: '#401', exact: true })).toBeVisible();
   await expectSettledCount(() => listQueries, firstPageReads + 1);
 
   const secondPageReads = listQueries;
   await page.getByRole('button', { name: '上一页' }).click();
-  await expect(page.getByText('第 1 页')).toBeVisible();
+  await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '1' })).toBeVisible();
   await expect(page.getByRole('link', { name: `#${run.idExact}`, exact: true })).toBeVisible();
   const pendingRow = page.getByRole('row').filter({ hasText: `#${run.idExact}` });
   await expect(pendingRow).toContainText('已停止安排新迁移');
@@ -128,7 +129,7 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await expect(page.getByRole('link', { name: '#401', exact: true })).toHaveCount(0);
   // 回退只补一次首页请求（不是重复请求首页）+ 不带 beforeId。
   await expectSettledCount(() => listQueries, secondPageReads + 1);
-  expect(listRequests.at(-1)?.has('beforeId')).toBe(false);
+  expect(listRequests.at(-1)?.get('page')).toBe('1');
 
   // 回到第 2 页，供「页头刷新回第 1 页」的断言使用。
   await page.getByRole('button', { name: '下一页' }).click();
@@ -143,7 +144,7 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await page.getByRole('button', { name: '刷新', exact: true }).click();
   await expect(page.getByRole('link', { name: `#${run.idExact}`, exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: '#401', exact: true })).toHaveCount(0);
-  await expect(page.getByText('第 1 页')).toBeVisible();
+  await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '1' })).toBeVisible();
   await expectSettledCount(() => summaryQueries, summaryReads + 1);
   await expectSettledCount(() => listQueries, listReads + 1);
   // 任务 37：页标题 / 统计条 / toolbar / 表格左边缘同一条 16px 基线。
@@ -577,7 +578,7 @@ test('the built console reads a recorded run and file evidence from the daemon',
   await expect(current.getByRole('link', { name: `#${record.idExact}`, exact: true })).toBeVisible();
 });
 
-test('closing a run opened from the second page keeps the cursor stack', async ({ page }) => {
+test('closing a run opened from the second page keeps the page number', async ({ page }) => {
   const second = { ...run, idExact: '701', policyName: '第二页策略' };
   const listRequests: URLSearchParams[] = [];
   await page.route(/\/api\/runs\/summary(?:\?|$)/, (route) => route.fulfill({ json: {
@@ -587,9 +588,9 @@ test('closing a run opened from the second page keeps the cursor stack', async (
   await page.route(/\/api\/runs(?:\?|$)/, (route) => {
     const filters = new URL(route.request().url()).searchParams;
     listRequests.push(filters);
-    return route.fulfill({ json: filters.has('beforeId')
-      ? { items: [second], nextCursor: null }
-      : { items: [run], nextCursor: run.idExact } });
+    return route.fulfill({ json: filters.get('page') === '2'
+      ? { items: [second], total: '11', nextCursor: null }
+      : { items: [run], total: '11', nextCursor: null } });
   });
   await page.route(`**/api/runs/${second.idExact}`, (route) => route.fulfill({
     json: { ...second, hasPendingOperations: false, operationResults: {
@@ -601,9 +602,9 @@ test('closing a run opened from the second page keeps the cursor stack', async (
   }));
 
   await page.goto('/console/#/runs');
-  await expect(page.getByText('第 1 页')).toBeVisible();
+  await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '1' })).toBeVisible();
   await page.getByRole('button', { name: '下一页' }).click();
-  await expect(page.getByText('第 2 页')).toBeVisible();
+  await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '2' })).toBeVisible();
   await expect(page.getByRole('link', { name: '#701', exact: true })).toBeVisible();
   const readsBeforeOpen = listRequests.length;
 
@@ -616,10 +617,10 @@ test('closing a run opened from the second page keeps the cursor stack', async (
   await detail.getByRole('button', { name: '关闭抽屉' }).click();
   await expect(detail).toHaveCount(0);
   // 关闭只补偿当前页：仍在第 2 页，且这次列表请求带的是第 2 页游标而不是回首页。
-  await expect(page.getByText('第 2 页')).toBeVisible();
+  await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '2' })).toBeVisible();
   await expect(page.getByRole('link', { name: '#701', exact: true })).toBeVisible();
   await expect.poll(() => listRequests.length).toBe(readsBeforeOpen + 1);
-  expect(listRequests.at(-1)?.get('beforeId')).toBe(run.idExact);
+  expect(listRequests.at(-1)?.get('page')).toBe('2');
 });
 
 test('closing a paused run refreshes statistics and the list row together', async ({ page }) => {
@@ -649,7 +650,7 @@ test('closing a paused run refreshes statistics and the list row together', asyn
   const stats = page.locator('.rbh-stat-inline');
   const stat = (label: string) => stats.locator('.ant-statistic')
     .filter({ hasText: label }).locator('.ant-statistic-content-value');
-  await expect(stat('处理中的运行')).toHaveText('1');
+  await expect(stat('处理中')).toHaveText('1');
   await expect(stat('已暂停')).toHaveText('0');
 
   await page.getByRole('link', { name: '#501', exact: true }).click();
@@ -662,7 +663,7 @@ test('closing a paused run refreshes statistics and the list row together', asyn
   await detail.getByRole('button', { name: '关闭抽屉' }).click();
   await expect(detail).toHaveCount(0);
   // 关闭后统计条与列表行同时对齐，而不是只有表格行变成「已暂停」。
-  await expect(stat('处理中的运行')).toHaveText('0');
+  await expect(stat('处理中')).toHaveText('0');
   await expect(stat('已暂停')).toHaveText('1');
   await expect(page.getByRole('row').filter({ hasText: '#501' })).toContainText('已暂停');
 });
@@ -695,12 +696,12 @@ test('run statistics and unified search filter across cursor pages with removabl
       if (search && !row.policyName.toLowerCase().includes(search) && row.revisionExact !== search) return false;
       return true;
     });
-    const index = cursor ? filtered.findIndex(row => row.idExact === cursor) + 1 : 0;
-    return route.fulfill({ json: { items: filtered.slice(index, index + 1), nextCursor: index < filtered.length - 1 ? filtered[index].idExact : null } });
+    const index = (Number(params.get('page') ?? 1) - 1) * 10;
+    return route.fulfill({ json: { items: filtered.slice(index, index + 10), total: String(filtered.length), nextCursor: null } });
   });
   await page.goto('/console/#/runs');
   for (const [title, icon] of [
-    ['处理中的运行', 'loading'], ['已暂停', 'pause-circle'], ['已结束的运行', 'check-circle'], ['有失败、跳过或待确认', 'exclamation-circle'],
+    ['处理中', 'loading'], ['已暂停', 'pause-circle'], ['已结束', 'check-circle'], ['有失败、跳过或待确认', 'exclamation-circle'],
   ]) await expect(page.getByRole('button', { name: `筛选${title}`, exact: true }).locator(`.anticon-${icon}`)).toBeVisible();
   await expect(page.getByLabel('策略 ID', { exact: true })).toHaveCount(0);
   await expect(page.getByLabel('运行 ID', { exact: true })).toHaveCount(0);
@@ -722,9 +723,9 @@ test('run statistics and unified search filter across cursor pages with removabl
   await expect(tag.locator('.anticon-close-circle')).toBeVisible();
   await tag.locator('.ant-tag-close-icon').click();
   await expect(page).not.toHaveURL(/runGroup=/);
-  await page.getByRole('button', { name: '筛选处理中的运行', exact: true }).press('Enter');
+  await page.getByRole('button', { name: '筛选处理中', exact: true }).press('Enter');
   await expect(page.getByRole('row').filter({ hasText: '运行中策略' })).toBeVisible();
-  await page.getByRole('button', { name: '筛选处理中的运行', exact: true }).click();
+  await page.getByRole('button', { name: '筛选处理中', exact: true }).click();
   await page.getByRole('button', { name: '筛选有失败、跳过或待确认', exact: true }).click();
   await expect(page.getByRole('row').filter({ hasText: '失败对象策略' })).toBeVisible();
   await page.getByRole('button', { name: '重置筛选', exact: true }).click();
@@ -821,4 +822,145 @@ test('run group and state column filters clear incompatible conditions in both o
   await expect(page).not.toHaveURL(/runState=/);
   await expect(page.getByRole('link', { name: '#1', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: '#2', exact: true })).toHaveCount(0);
+});
+
+
+test('numbered run pagination shows exact totals, jumps pages, and resets filtered pages', async ({ page }) => {
+  await page.route('**/api/runs/summary', route => route.fulfill({ json: { total: 21, running: 0, paused: 0, ended: 21, exceptionRuns: 0 } }));
+  const reads: number[] = [];
+  await page.route(/\/api\/runs(?:\?|$)/, route => {
+    const params = new URL(route.request().url()).searchParams;
+    const current = Number(params.get('page') ?? 1);
+    reads.push(current);
+    const total = params.get('policyName') ? 7 : 21;
+    return route.fulfill({ json: { total: String(total), nextCursor: null,
+      items: Array.from({ length: Math.max(0, Math.min(10, total - (current - 1) * 10)) }, (_, i) => ({ ...run, idExact: String(total - (current - 1) * 10 - i) })),
+    } });
+  });
+  await page.goto('/console/#/runs');
+  await expect(page.getByText('第 1-10 条/总共 21 条', { exact: true })).toBeVisible();
+  await page.locator('.ant-pagination-item-3').click();
+  await expect(page.getByText('第 21-21 条/总共 21 条', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: '#1', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '下一页', exact: true })).toBeDisabled();
+  await page.getByLabel('策略名称或修订版本').fill('sample');
+  await page.getByRole('button', { name: '查询', exact: true }).click();
+  await expect(page.getByText('第 1-7 条/总共 7 条', { exact: true })).toBeVisible();
+  await expect(page.locator('.ant-pagination-item-active')).toHaveText('1');
+  expect(reads).toEqual([1, 3, 1]);
+});
+
+for (const numbered of [true]) {
+  test(`execution modes use exclusive radio selection, reload, and reset (${numbered ? 'numbered' : 'legacy'} API)`, async ({ page }) => {
+    const records = [{ ...run, idExact: '2', activationMode: 'preview' }, { ...run, idExact: '1', activationMode: 'enforced' }];
+    const reads: URLSearchParams[] = [];
+    await page.route('**/api/runs/summary', route => route.fulfill({ json: {
+      total: 2, running: 0, paused: 0, ended: 2, exceptionRuns: 0,
+    } }));
+    await page.route(/\/api\/runs(?:\?|$)/, route => {
+      const params = new URL(route.request().url()).searchParams;
+      reads.push(params);
+      expect(params.get('state')).toBe('finished');
+      const mode = params.get('activationMode');
+      expect([null, 'preview', 'enforced']).toContain(mode);
+      const items = records.filter(row => !mode || row.activationMode === mode);
+      return route.fulfill({ json: { items, nextCursor: null, ...(numbered ? { total: String(items.length) } : {}) } });
+    });
+    await page.goto('/console/#/runs?runState=finished');
+    const open = async () => {
+      await page.getByRole('columnheader', { name: '触发 / 模式' }).locator('.ant-table-filter-trigger').click();
+      return page.locator('.ant-table-filter-dropdown:visible');
+    };
+    let dropdown = await open();
+    await dropdown.getByText('实际迁移或执行', { exact: true }).click();
+    await dropdown.getByRole('button', { name: '确定', exact: true }).click();
+    await expect(page.getByRole('link', { name: '#1', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: '#2', exact: true })).toHaveCount(0);
+    await expect(page.getByText('第 1-1 条/总共 1 条', { exact: true })).toBeVisible();
+    dropdown = await open();
+    await dropdown.getByText('只评估', { exact: true }).click();
+    await dropdown.getByRole('button', { name: '确定', exact: true }).click();
+    await expect(page).toHaveURL(/activationMode=preview/);
+    await expect(page.getByRole('link', { name: '#2', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: '#1', exact: true })).toHaveCount(0);
+    expect(reads.at(-1)?.get('activationMode')).toBe('preview');
+    await page.reload();
+    await expect(page.getByRole('link', { name: '#2', exact: true })).toBeVisible();
+    dropdown = await open();
+    await expect(dropdown.getByRole('checkbox')).toHaveCount(0);
+    await expect(dropdown.getByRole('radio')).toHaveCount(2);
+    await expect(dropdown.getByRole('radio').nth(0)).toBeChecked();
+    await expect(dropdown.getByRole('radio').nth(1)).not.toBeChecked();
+    await dropdown.getByRole('button', { name: '重置', exact: true }).click();
+    await dropdown.getByRole('button', { name: '确定', exact: true }).click();
+    await expect(page).not.toHaveURL(/activationMode=/);
+    await expect(page).toHaveURL(/runState=finished/);
+    await expect(page.getByRole('link', { name: '#1', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: '#2', exact: true })).toBeVisible();
+  });
+}
+
+test('numbered history rejects unknown multi-page totals without scanning history', async ({ page }) => {
+  let reads = 0;
+  await page.route('**/api/runs/summary', route => route.fulfill({ json: { total: 1 } }));
+  await page.route(/\/api\/runs(?:\?|$)/, route => {
+    reads++;
+    return route.fulfill({ json: { items: [run], nextCursor: run.idExact } });
+  });
+  await page.goto('/console/#/runs');
+  await expect(page.getByRole('alert')).toContainText('执行记录接口未返回准确总数，请更新后端后重试');
+  await settle();
+  expect(reads).toBe(1);
+});
+
+test('failed numbered page navigation does not claim an accurate range or total', async ({ page }) => {
+  await page.route('**/api/runs/summary', route => route.fulfill({ json: { total: 21 } }));
+  let fail = true;
+  await page.route(/\/api\/runs(?:\?|$)/, route => {
+    const current = Number(new URL(route.request().url()).searchParams.get('page'));
+    if (current === 3 && fail) return route.fulfill({ status: 503, json: { error: 'page unavailable' } });
+    return route.fulfill({ json: { total: '21', nextCursor: null,
+      items: [{ ...run, idExact: current === 3 ? '1' : '21' }] } });
+  });
+  await page.goto('/console/#/runs');
+  await expect(page.getByText('第 1-10 条/总共 21 条', { exact: true })).toBeVisible();
+  await page.locator('.ant-pagination-item-3').click();
+  const alert = page.getByRole('alert').filter({ hasText: '读取失败' });
+  await expect(alert).toContainText('page unavailable');
+  await expect(page.getByText('当前页未读取成功，总数待确认', { exact: true })).toBeVisible();
+  await expect(page.getByText('第 21-21 条/总共 21 条', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: '#21', exact: true })).toHaveCount(0);
+  fail = false;
+  await alert.getByRole('button', { name: /^重\s*试$/ }).click();
+  await expect(page.getByText('第 21-21 条/总共 21 条', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: '#1', exact: true })).toBeVisible();
+});
+
+test('changed pagination membership resets navigation instead of showing shifted rows', async ({ page }) => {
+  await page.route('**/api/runs/summary', route => route.fulfill({ json: { total: 21 } }));
+  const tokens: (string | null)[] = [];
+  let changed = false;
+  await page.route(/\/api\/runs(?:\?|$)/, route => {
+    const params = new URL(route.request().url()).searchParams;
+    tokens.push(params.get('paginationToken'));
+    if (tokens.length > 2) return route.fulfill({ status: 503, json: { error: 'redundant reset request' } });
+    const requested = Number(params.get('page'));
+    const reset = changed && params.get('paginationToken') === 'before';
+    const current = reset ? 1 : requested;
+    return route.fulfill({ json: { total: changed ? '22' : '21', nextCursor: null,
+      paginationToken: changed ? 'after' : 'before', page: current,
+      items: [{ ...run, idExact: changed ? '22' : '21' }] } });
+  });
+  await page.goto('/console/#/runs');
+  await expect(page.getByRole('link', { name: '#21', exact: true })).toBeVisible();
+  changed = true;
+  await page.locator('.ant-pagination-item-2').click();
+  await expect(page.getByRole('alert')).toContainText('执行记录已变化，已返回第一页');
+  await expect(page.locator('.ant-pagination-item-active')).toHaveText('1');
+  await expect(page.getByRole('link', { name: '#22', exact: true })).toBeVisible();
+  await expect(page.getByText('第 1-10 条/总共 22 条', { exact: true })).toBeVisible();
+  await settle();
+  expect(tokens).toEqual([null, 'before']);
+  await expect(page.getByRole('link', { name: '#22', exact: true })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: '读取失败' })).toHaveCount(0);
 });

@@ -469,6 +469,9 @@ separate governance resources or per-run approval.
   failed/unknown/deferred operations). A list request returns one bounded page,
   including when no matches exist. Policy summaries requested with
   `includeLatestRun=true` include `latestRun.triggerSource`.
+  Add `page=1` (or another positive page number) for numbered pagination with
+  an exact decimal-string `total` for the same filters and read snapshot.
+  Numbered pages cannot be combined with `beforeId`.
 - `GET /api/runs/{id}` includes the run's pinned revision and
   `hasPendingOperations`. A `finished` run may still have operations in
   `submitting`, `submitted`, or `unknown`.
@@ -500,6 +503,40 @@ separate governance resources or per-run approval.
 - Add `includeLatestRun=true` to the current policy list or detail request
   to include the dispatching run, the latest queued run, or the latest run
   in that order of preference.
+
+Numbered run pages return `paginationToken` and the effective `page`. Send the
+token on subsequent page requests. If filtered membership changes (including
+inserts or state/exception transitions), the server returns page 1 with a new
+token; the console resets pagination and notifies the user. The token is a transactionally maintained database generation, read alongside
+database-side COUNT(*) and page rows in one snapshot. Policy-filtered sessions
+use that policy's generation; unscoped lists use an aggregate generation.
+Run/revision membership changes invalidate only the affected policy and unscoped
+sessions. A per-run exceptional-operation count is updated under row locks in
+the operation's transaction. Only zero-to-positive or positive-to-zero count
+transitions advance the separate exception generation; additional exceptional
+files and exceptional-to-exceptional state changes do not reset pagination.
+Ordinary submitting/submitted/completed dispatch does not invalidate any list.
+Exception changes do not reset lists without the exception filter.
+Triggers update the aggregate row and affected policy rows in the same transaction;
+refreshes never transfer or hash the full history.
+Schema version 2 requires the generation/count tables and triggers. The upgrade
+backfills counts from existing failed/unknown/deferred operations before installing
+triggers. Stop all writers
+and apply [the version-1 upgrade](crates/rbh-entry-store/migrations/002-run-history-generation.sql)
+as the schema owner before starting the new daemon; fresh databases use schema.sql.
+Clients omitting the token receive independent live pages without this guard.
+
+### Resource collection timestamps
+
+Resource responses distinguish `observedAt` (the latest resource collection
+attempt) from `dataUpdatedAt` (the latest complete successful collection).
+Failed and partial attempts do not advance `dataUpdatedAt`. Filesystem, pool
+and OST capacity samples can retain previous successful samples when their
+mount and membership identities match. MDT inode samples describe only the
+current attempt: a failed or missing MDT measurement has no sample or successful
+timestamp, even when the resource retains an earlier `dataUpdatedAt`. The console shows
+collection failure or partial collection first, and marks a successful snapshot
+expired after five minutes using `dataUpdatedAt`, not the latest attempt time.
 
 ### Policy resources
 

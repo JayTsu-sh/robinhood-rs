@@ -113,6 +113,9 @@ impl ResourceCollection {
         {
             history.apply_mdt_names(&mut result.inventory, observed_at);
         }
+        if matches!(result.inventory.collection_status, CollectionStatus::Collected) {
+            history.record_success(result.observed_at);
+        }
         result
     }
 }
@@ -682,6 +685,33 @@ mod tests {
     }
 
     #[test]
+    fn successful_collection_time_survives_failed_attempts_but_not_a_new_mount() {
+        let collection = |mount: Option<u64>, time, status| ResourceCollection {
+            snapshot: ResourceSnapshot {
+                id: rbh_entry_store::FileSystemId::new("lab").unwrap(),
+                mount_path: "/mnt/lab".into(),
+                observed_at: Some(time),
+                inventory: FilesystemInventory::unavailable(status, String::new()),
+            },
+            mount_id: mount.map(MountIdentity::Unique),
+            targets: None,
+        };
+        let mut history = CapacityHistory::default();
+        collection(Some(1), 100, CollectionStatus::Collected).snapshot(&mut history);
+        assert_eq!(history.data_updated_at(), Some(100));
+        let mut history: CapacityHistory = serde_json::from_value(serde_json::to_value(history).unwrap()).unwrap();
+        for (time, status) in [(120, CollectionStatus::Partial), (130, CollectionStatus::Error)] {
+            let result = collection(None, time, status).snapshot(&mut history);
+            assert_eq!(result.observed_at, Some(time));
+            assert_eq!(history.data_updated_at(), Some(100));
+        }
+        collection(Some(2), 140, CollectionStatus::Partial).snapshot(&mut history);
+        assert_eq!(history.data_updated_at(), None);
+        collection(Some(2), 150, CollectionStatus::Collected).snapshot(&mut history);
+        assert_eq!(history.data_updated_at(), Some(150));
+    }
+
+    #[test]
     fn incomplete_mdt_query_keeps_targets_from_the_same_mount() {
         let collection = |mount, observed_at, names: &[&str], error: Option<&str>| {
             let mut inventory = FilesystemInventory::unavailable(CollectionStatus::Error, String::new());
@@ -716,14 +746,40 @@ mod tests {
             }
         };
         let mut history = CapacityHistory::default();
-        collection(1, 100, &["lab-MDT0000", "lab-MDT0001"], None).snapshot(&mut history);
+        let first = collection(1, 100, &["lab-MDT0000", "lab-MDT0001"], None).snapshot(&mut history);
+        assert_eq!(
+            first.inventory.mdts.unwrap()[1]
+                .inodes
+                .sample
+                .as_ref()
+                .unwrap()
+                .observed_at,
+            100
+        );
         let snapshot = collection(1, 120, &["lab-MDT0000"], Some("query failed")).snapshot(&mut history);
         let mdts = snapshot.inventory.mdts.unwrap();
         assert_eq!(mdts.len(), 2);
-        assert!(mdts[0].inodes.sample.is_some());
+        assert_eq!(mdts[0].inodes.sample.as_ref().unwrap().observed_at, 120);
+        assert_eq!(mdts[1].inodes.attempted_at, 120);
         assert_eq!(mdts[1].name, "lab-MDT0001");
         assert!(mdts[1].inodes.sample.is_none());
 
+        // Complete query failure retains target names, never inode samples.
+        let failed = collection(1, 125, &[], Some("query failed")).snapshot(&mut history);
+        for target in failed.inventory.mdts.unwrap() {
+            assert!(target.inodes.sample.is_none());
+            assert_eq!(target.inodes.attempted_at, 125);
+        }
+        // A discovered MDT whose inode read fails follows the same contract.
+        let failed = mdt_observation(
+            MdtUsage {
+                name: "lab-MDT0000".into(),
+                inodes: Err(std::io::Error::other("inode read failed").into()),
+            },
+            126,
+        );
+        assert!(failed.inodes.sample.is_none());
+        assert!(matches!(failed.inodes.status, CapacityStatus::Error));
         let snapshot = collection(2, 130, &["lab-MDT0000"], Some("query failed")).snapshot(&mut history);
         assert_eq!(snapshot.inventory.mdts.unwrap().len(), 1);
     }
