@@ -17,17 +17,20 @@ import { useInventory } from '@/services/useInventory';
 import { usePolicyEvents } from '@/services/usePolicyEvents';
 
 /** 最近 50 个修订；更早版本通过输入精确修订号查找，始终限制分配量。 */
-function historyRevisionOptions(revisionExact: string, search: string) {
+function historyRevisionOptions(revisionExact: string, selected: string, search: string) {
   const current = BigInt(revisionExact);
   const options: { value: string; label: string }[] = [];
-  for (let revision = current - 1n; revision >= 1n && options.length < 50; revision -= 1n) {
+  for (let revision = current; revision >= 1n && options.length < 50; revision -= 1n) {
     options.push({ value: revision.toString(), label: `修订 ${revision}` });
   }
   if (/^[1-9][0-9]*$/.test(search) && search.length <= revisionExact.length) {
     const requested = BigInt(search);
-    if (requested < current && !options.some(({ value }) => value === search)) {
+    if (requested <= current && !options.some(({ value }) => value === search)) {
       options.unshift({ value: search, label: `修订 ${search}` });
     }
+  }
+  if (!options.some(({ value }) => value === selected)) {
+    options.unshift({ value: selected, label: `修订 ${selected}` });
   }
   return options;
 }
@@ -98,7 +101,7 @@ function Configuration({ row, filesystemName, actions }: {
           // 可编辑策略的目录范围与启动方式交给下面的「策略配置」展示，这里不重复。
           ...([
             { key: 'root', label: '起始目录', children: spec.target.directoryScope?.root ?? '未限定目录' },
-            { key: 'excluded', label: '排除子目录', children: spec.target.directoryScope?.excludedSubtrees?.join('、') || '无' },
+            ...(spec.target.directoryScope?.recursive === false ? [] : [{ key: 'excluded', label: '排除子目录', children: spec.target.directoryScope?.excludedSubtrees?.join('、') || '无' }]),
             { key: 'interval', label: '启动方式', children: spec.trigger.type === 'manual'
               ? '仅手动触发' : spec.trigger.interval ?? EMPTY_TEXT },
           ]),
@@ -129,7 +132,13 @@ type Props = {
  */
 export default function PolicyDetailDrawer({ id, revision, filesystemNames, policies, migrationAlerts, onClose }: Props) {
   const historical = revision !== undefined;
-  const load = useCallback((signal: AbortSignal) => getPolicy(id, signal, revision, true), [id, revision]);
+  const load = useCallback(async (signal: AbortSignal) => {
+    const [snapshot, latest] = await Promise.all([
+      getPolicy(id, signal, revision, true),
+      revision === undefined ? Promise.resolve(undefined) : getPolicy(id, signal),
+    ]);
+    return { ...snapshot, latestRevisionExact: latest?.revisionExact ?? snapshot.revisionExact };
+  }, [id, revision]);
   const { state, refresh } = useInventory(load, load, { keepPrevious: true, queueRefresh: true });
   const [refreshKey, setRefreshKey] = useState(0);
   // SSE 刷新：详情与运行统计一起重读。
@@ -147,8 +156,9 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
   const decoded = row ? readEditablePolicy(row.definition) : null;
   const [revisionSearch, setRevisionSearch] = useState('');
   const [revisionOpen, setRevisionOpen] = useState(false);
-  const revisionOptions = useMemo(() => historyRevisionOptions(row?.revisionExact ?? '1', revisionSearch),
-    [row?.revisionExact, revisionSearch]);
+  const latestRevision = row?.latestRevisionExact ?? '1';
+  const revisionOptions = useMemo(() => historyRevisionOptions(latestRevision, row?.revisionExact ?? '1', revisionSearch),
+    [latestRevision, row?.revisionExact, revisionSearch]);
   // 修订链接保留列表来源参数（如 ?filesystem=），只剔除抽屉自己的 tab。
   const listQuery = (() => {
     const next = new URLSearchParams(params);
@@ -189,7 +199,7 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
           setRevisionOpen(false);
           navigate(`${policyDetailsPath(row.idExact, nextRevision)}${listQuery}`);
         }}
-        options={[{ value: row.revisionExact, label: `修订 ${row.revisionExact}` }, ...revisionOptions]}
+        options={revisionOptions}
       />
         <button type="button" className="rbh-policy-revision-toggle" aria-label="切换修订"
           aria-haspopup="listbox" aria-expanded={revisionOpen}

@@ -382,7 +382,7 @@ export default function Policies() {
         retry={reloadAll}
       >
         <StatisticInline items={statItems} className="rbh-policy-statistics" />
-        {state.status === 'ready' && alertError && <Alert type="warning" showIcon message="迁移告警暂不可用" description={alertError}
+        {state.status === 'ready' && alertError && <Alert className="rbh-policy-alert-unavailable" type="warning" showIcon message="迁移告警暂不可用" style={{ paddingBlock: 8 }}
           action={<Button onClick={refreshAlerts}>重新读取告警</Button>} />}
 
         {/* 页面专属 class：窄屏工具栏规则收窄到本页表卡，不外溢到共享表卡。 */}
