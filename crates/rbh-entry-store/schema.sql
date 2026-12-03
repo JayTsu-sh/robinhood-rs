@@ -390,6 +390,40 @@ CREATE TABLE `policy_run_controls` (
 INSERT INTO policy_configuration_lock (id) VALUES (1);
 INSERT INTO policy_worker_lock (id) VALUES (1);
 
+-- Conservative, transactional invalidation for execution history pagination.
+CREATE TABLE run_history_generation (
+  id tinyint unsigned NOT NULL PRIMARY KEY CHECK (id = 1),
+  generation bigint unsigned NOT NULL
+) ENGINE=InnoDB;
+INSERT INTO run_history_generation (id, generation) VALUES (1, 0);
+
+CREATE TRIGGER policy_runs_history_insert AFTER INSERT ON policy_runs
+FOR EACH ROW UPDATE run_history_generation SET generation = generation + 1 WHERE id = 1;
+
+CREATE TRIGGER policy_runs_history_update AFTER UPDATE ON policy_runs
+FOR EACH ROW UPDATE run_history_generation SET generation = generation + 1 WHERE id = 1 AND (OLD.state <> NEW.state OR OLD.policy_id <> NEW.policy_id OR OLD.revision <> NEW.revision);
+
+CREATE TRIGGER policy_runs_history_delete AFTER DELETE ON policy_runs
+FOR EACH ROW UPDATE run_history_generation SET generation = generation + 1 WHERE id = 1;
+
+CREATE TRIGGER policy_operations_history_insert AFTER INSERT ON policy_operations
+FOR EACH ROW UPDATE run_history_generation SET generation = generation + 1 WHERE id = 1;
+
+CREATE TRIGGER policy_operations_history_update AFTER UPDATE ON policy_operations
+FOR EACH ROW UPDATE run_history_generation SET generation = generation + 1 WHERE id = 1 AND ((OLD.state IN ('failed','unknown','deferred')) <> (NEW.state IN ('failed','unknown','deferred')) OR OLD.run_id <> NEW.run_id);
+
+CREATE TRIGGER policy_operations_history_delete AFTER DELETE ON policy_operations
+FOR EACH ROW UPDATE run_history_generation SET generation = generation + 1 WHERE id = 1;
+
+CREATE TRIGGER policy_revisions_history_insert AFTER INSERT ON policy_revisions
+FOR EACH ROW UPDATE run_history_generation SET generation = generation + 1 WHERE id = 1;
+
+CREATE TRIGGER policy_revisions_history_update AFTER UPDATE ON policy_revisions
+FOR EACH ROW UPDATE run_history_generation SET generation = generation + 1 WHERE id = 1;
+
+CREATE TRIGGER policy_revisions_history_delete AFTER DELETE ON policy_revisions
+FOR EACH ROW UPDATE run_history_generation SET generation = generation + 1 WHERE id = 1;
+
 -- Record completion only after the tables and required rows exist.
 -- Keep the version and required table checks in src/schema.rs in sync with this file.
 CREATE TABLE retired_console_filesystem_ids (
@@ -400,4 +434,4 @@ CREATE TABLE rbh_schema_baseline (
   id tinyint unsigned NOT NULL PRIMARY KEY CHECK (id = 1),
   version int unsigned NOT NULL
 ) ENGINE=InnoDB;
-INSERT INTO rbh_schema_baseline (id, version) VALUES (1, 1);
+INSERT INTO rbh_schema_baseline (id, version) VALUES (1, 2);

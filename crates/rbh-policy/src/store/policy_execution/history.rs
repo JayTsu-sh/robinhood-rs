@@ -4,7 +4,6 @@ use chrono::{DateTime, Utc};
 use lustre_api::LuFid;
 use rbh_entry_store::fid_codec;
 use serde::{Deserialize, Serialize, de::IntoDeserializer};
-use sha2::{Digest, Sha256};
 use sqlx::{MySql, MySqlPool, QueryBuilder, Transaction};
 
 use super::{OPERATION_FIELDS, PolicyOperation, PolicyRun, PolicyStore, RUN_FIELDS};
@@ -385,8 +384,9 @@ impl PolicyStore {
     #[tracing::instrument(skip(self))]
     pub async fn search_policy_runs(&self, filter: RunSearch) -> Result<HistoryPage<RunHistory>, PolicyError> {
         let mut tx = read_snapshot(&self.pool).await?;
-        // Fingerprint membership, not just the high-water ID or count: state and
-        // exception filters can remove or replace rows without changing either.
+        // Trigger-maintained generation and COUNT share the page snapshot.
+        // Conservatively invalidate other policies too, covering mutable state
+        // and exception membership without transferring the full ID set.
         let membership = if filter.page.is_some() {
             Some(run_membership(&mut tx, &filter).await?)
         } else {
@@ -477,30 +477,15 @@ async fn run_exists(run: u64, pool: &sqlx::MySqlPool) -> Result<bool, PolicyErro
     )
 }
 
-// Bounded-memory keyset scan. Like COUNT, this visits the filtered result set,
-// while also detecting replacements with unchanged counts. All batches and the
-// eventual page share one consistent snapshot; no cross-request DB locks.
 async fn run_membership(tx: &mut Transaction<'_, MySql>, filter: &RunSearch) -> Result<(u64, String), PolicyError> {
-    let mut digest = Sha256::new();
-    let mut total = 0;
-    let mut before = None;
-    loop {
-        let mut query = run_query("SELECT r.id", filter);
-        if let Some(id) = before {
-            query.push(" AND r.id < ").push_bind(id);
-        }
-        query.push(" ORDER BY r.id DESC LIMIT 1024");
-        let ids: Vec<u64> = query.build_query_scalar().fetch_all(&mut **tx).await?;
-        for id in &ids {
-            digest.update(id.to_be_bytes());
-            total += 1;
-        }
-        if ids.len() < 1024 {
-            break;
-        }
-        before = ids.last().copied();
-    }
-    Ok((total, format!("{:x}", digest.finalize())))
+    let generation: u64 = sqlx::query_scalar("SELECT generation FROM run_history_generation WHERE id = 1")
+        .fetch_one(&mut **tx)
+        .await?;
+    let total = run_query("SELECT COUNT(*)", filter)
+        .build_query_scalar::<i64>()
+        .fetch_one(&mut **tx)
+        .await?;
+    Ok((total as u64, generation.to_string()))
 }
 
 async fn read_snapshot(pool: &MySqlPool) -> Result<Transaction<'static, MySql>, PolicyError> {

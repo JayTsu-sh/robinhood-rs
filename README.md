@@ -507,8 +507,14 @@ separate governance resources or per-run approval.
 Numbered run pages return `paginationToken` and the effective `page`. Send the
 token on subsequent page requests. If filtered membership changes (including
 inserts or state/exception transitions), the server returns page 1 with a new
-token; the console resets pagination and notifies the user. The fingerprint and
-total require a bounded-memory scan of matching IDs within the page transaction.
+token; the console resets pagination and notifies the user. The token is a transactionally maintained database generation, read alongside
+database-side COUNT(*) and page rows in one snapshot. Relevant run, operation
+and revision writes conservatively invalidate all numbered sessions, including
+sessions for other policies; refreshes never transfer or hash the full history.
+Generation triggers serialize relevant writes briefly on one counter row.
+Schema version 2 requires the generation table and triggers. Stop all writers
+and apply [the version-1 upgrade](crates/rbh-entry-store/migrations/002-run-history-generation.sql)
+as the schema owner before starting the new daemon; fresh databases use schema.sql.
 Clients omitting the token receive independent live pages without this guard.
 
 ### Resource collection timestamps

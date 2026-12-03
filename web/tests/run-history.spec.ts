@@ -911,6 +911,7 @@ test('changed pagination membership resets navigation instead of showing shifted
   await page.route(/\/api\/runs(?:\?|$)/, route => {
     const params = new URL(route.request().url()).searchParams;
     tokens.push(params.get('paginationToken'));
+    if (tokens.length > 2) return route.fulfill({ status: 503, json: { error: 'redundant reset request' } });
     const requested = Number(params.get('page'));
     const reset = changed && params.get('paginationToken') === 'before';
     const current = reset ? 1 : requested;
@@ -926,5 +927,8 @@ test('changed pagination membership resets navigation instead of showing shifted
   await expect(page.locator('.ant-pagination-item-active')).toHaveText('1');
   await expect(page.getByRole('link', { name: '#22', exact: true })).toBeVisible();
   await expect(page.getByText('第 1-10 条/总共 22 条', { exact: true })).toBeVisible();
-  expect(tokens).toEqual([null, 'before', 'after']);
+  await settle();
+  expect(tokens).toEqual([null, 'before']);
+  await expect(page.getByRole('link', { name: '#22', exact: true })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: '读取失败' })).toHaveCount(0);
 });

@@ -890,3 +890,174 @@ async fn numbered_pages_reset_when_inserts_or_filter_membership_change() {
         .json();
     assert_eq!(stable["page"], 2);
 }
+
+#[tokio::test]
+#[ignore = "requires isolated MariaDB"]
+async fn numbered_pagination_has_bounded_queries_and_transfer_for_large_history() {
+    let (entries, server, policy, _) = history_fixture("large-history").await;
+    let digits = "(SELECT 0 AS n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)";
+    sqlx::query(&format!(
+        "INSERT INTO policy_runs (policy_id, revision, state, trigger_source)
+         SELECT ?, 1, 'finished', 'manual' FROM {digits} a
+         CROSS JOIN {digits} b CROSS JOIN {digits} c CROSS JOIN {digits} d CROSS JOIN {digits} e"
+    ))
+    .bind(policy)
+    .execute(entries.pool())
+    .await
+    .unwrap();
+    let url = format!("/api/runs?policyId={policy}&limit=10&page=1");
+    // Warm the request path before measuring. This test runs alone against the
+    // isolated CI MariaDB: global counters include the counter queries themselves.
+    server.get(&url).await.assert_status_ok();
+    async fn counters(pool: &sqlx::MySqlPool) -> (u64, u64) {
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SHOW GLOBAL STATUS WHERE Variable_name IN ('Questions', 'Rows_sent')")
+                .fetch_all(pool)
+                .await
+                .unwrap();
+        let value = |name| {
+            rows.iter()
+                .find(|(key, _)| key == name)
+                .unwrap()
+                .1
+                .parse::<u64>()
+                .unwrap()
+        };
+        (value("Questions"), value("Rows_sent"))
+    }
+    let before = counters(entries.pool()).await;
+    let start = std::time::Instant::now();
+    let response = server.get(&url).await;
+    response.assert_status_ok();
+    let elapsed = start.elapsed();
+    let after = counters(entries.pool()).await;
+    let result: Value = response.json();
+    assert_eq!(result["total"], "100000");
+    assert_eq!(result["items"].as_array().unwrap().len(), 10);
+    let queries = after.0 - before.0;
+    let rows = after.1 - before.1;
+    eprintln!("100k history page: {queries} statements, {rows} rows transferred, {elapsed:?}");
+    // The old implementation performed 98 ID-batch queries and transferred 100k
+    // IDs. COUNT stays database-side and the generation is a single-row read.
+    assert!(queries < 64, "unexpected history-dependent query count: {queries}");
+    assert!(rows < 1000, "history leaked into application-side scan: {rows}");
+}
+
+#[tokio::test]
+#[ignore = "requires isolated MariaDB"]
+async fn pagination_generation_tracks_exception_replacements_and_rollbacks() {
+    let (entries, server, policy, name) = history_fixture("exception-generation").await;
+    let first = insert_run(&entries, policy, 1, "finished", "manual").await;
+    let second = insert_run(&entries, policy, 1, "finished", "manual").await;
+    for (run_id, state) in [(first, "failed"), (second, "completed")] {
+        sqlx::query("INSERT INTO policy_operations (run_id, filesystem, fid, action, state, size) VALUES (?, ?, ?, 'lustre.pool_migrate', ?, 1)")
+            .bind(run_id).bind(&name).bind(fid_codec::encode(&LuFid::new(0x200000402, run_id as u32, 0)).to_vec())
+            .bind(state).execute(entries.pool()).await.unwrap();
+    }
+    let base = format!("/api/runs?policyId={policy}&group=exceptions&limit=1");
+    let page: Value = server.get(&format!("{base}&page=1")).await.json();
+    let token = page["paginationToken"].as_str().unwrap();
+    let mut tx = entries.pool().begin().await.unwrap();
+    sqlx::query("UPDATE policy_operations SET state = 'completed' WHERE run_id = ?")
+        .bind(first)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+    let unchanged: Value = server
+        .get(&format!("{base}&page=2&paginationToken={token}"))
+        .await
+        .json();
+    assert_eq!(unchanged["page"], 2);
+    assert_eq!(unchanged["paginationToken"], token);
+    let mut tx = entries.pool().begin().await.unwrap();
+    sqlx::query("UPDATE policy_operations SET state = 'completed' WHERE run_id = ?")
+        .bind(first)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE policy_operations SET state = 'failed' WHERE run_id = ?")
+        .bind(second)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let reset: Value = server
+        .get(&format!("{base}&page=2&paginationToken={token}"))
+        .await
+        .json();
+    assert_eq!(reset["page"], 1);
+    assert_eq!(reset["total"], "1");
+    assert_eq!(reset["items"][0]["idExact"], second.to_string());
+    assert_ne!(reset["paginationToken"], token);
+}
+
+#[tokio::test]
+#[ignore = "requires isolated MariaDB; run alone after the other API tests"]
+async fn history_schema_upgrade_installs_and_validates_generation_triggers() {
+    let (entries, server, policy, _) = history_fixture("schema-upgrade").await;
+    let schema: String = sqlx::query_scalar("SELECT DATABASE()")
+        .fetch_one(entries.pool())
+        .await
+        .unwrap();
+    assert!(
+        schema.ends_with("_test"),
+        "schema upgrade fixture requires a disposable test database"
+    );
+    let run = insert_run(&entries, policy, 1, "running", "manual").await;
+    // Reconstruct the version-1 extension state without deleting existing data.
+    // CI executes this exact test serially, with no daemon or other writers.
+    for table in ["policy_runs", "policy_operations", "policy_revisions"] {
+        for event in ["insert", "update", "delete"] {
+            sqlx::query(&format!("DROP TRIGGER {table}_history_{event}"))
+                .execute(entries.pool())
+                .await
+                .unwrap();
+        }
+    }
+    sqlx::query("DROP TABLE run_history_generation")
+        .execute(entries.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE rbh_schema_baseline SET version = 1 WHERE id = 1")
+        .execute(entries.pool())
+        .await
+        .unwrap();
+    let url = std::env::var("RBH_TEST_DATABASE_URL").unwrap();
+    assert!(matches!(
+        EntryStore::connect(&url).await,
+        Err(rbh_entry_store::error::StoreError::SchemaVersion { actual: 1, expected: 2 })
+    ));
+    sqlx::raw_sql(include_str!(
+        "../../rbh-entry-store/migrations/002-run-history-generation.sql"
+    ))
+    .execute(entries.pool())
+    .await
+    .unwrap();
+    EntryStore::connect(&url)
+        .await
+        .expect("upgraded schema validates required table, row and completion marker");
+    let trigger_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()
+         AND EVENT_OBJECT_TABLE IN ('policy_runs','policy_operations','policy_revisions')
+         AND TRIGGER_NAME LIKE '%\\_history\\_%'",
+    )
+    .fetch_one(entries.pool())
+    .await
+    .unwrap();
+    assert_eq!(trigger_count, 9);
+    let first: Value = server.get(&format!("/api/runs?policyId={policy}&page=1")).await.json();
+    assert_eq!(first["items"][0]["idExact"], run.to_string());
+    let token = first["paginationToken"].as_str().unwrap();
+    sqlx::query("UPDATE policy_runs SET state = 'finished' WHERE id = ?")
+        .bind(run)
+        .execute(entries.pool())
+        .await
+        .unwrap();
+    let reset: Value = server
+        .get(&format!("/api/runs?policyId={policy}&page=2&paginationToken={token}"))
+        .await
+        .json();
+    assert_eq!(reset["page"], 1);
+    assert_ne!(reset["paginationToken"], token);
+}
