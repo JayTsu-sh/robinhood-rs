@@ -4,12 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use lustre_api::LustreApi;
 use rbh_entry_store::model::EntryRow;
 use tokio::sync::mpsc;
 
-use crate::entry::enrich_lustre;
-use crate::posix::{PosixWalkEvent, PosixWalker};
+use crate::posix::{ScanOutput, walk};
 
 #[derive(Debug)]
 pub enum ScanEvent {
@@ -73,56 +71,9 @@ pub struct FsScanner;
 impl FsScanner {
     #[tracing::instrument(skip_all, fields(root = %config.root.display()))]
     pub fn run(config: ScanConfig) -> (mpsc::Receiver<ScanEvent>, Arc<ScanProgress>) {
-        let channel_size = config.channel_size;
-        let enrichment_workers = config.concurrency.max(1);
-        let (posix_events, progress) = PosixWalker::run(config);
-        let (event_tx, event_rx) = mpsc::channel(channel_size);
-        let output_progress = progress.clone();
-        let posix_events = Arc::new(tokio::sync::Mutex::new(posix_events));
-        for worker_id in 0..enrichment_workers {
-            let posix_events = posix_events.clone();
-            let event_tx = event_tx.clone();
-            let progress = progress.clone();
-            tokio::spawn(async move {
-                let lustre = LustreApi;
-                loop {
-                    let event = posix_events.lock().await.recv().await;
-                    let Some(event) = event else { break };
-                    let event = match event {
-                        PosixWalkEvent::Entry(entry) => {
-                            let path = entry.path.display().to_string();
-                            let result = tokio::task::spawn_blocking(move || enrich_lustre(&lustre, &entry)).await;
-                            match result {
-                                Ok(Ok(entry)) => ScanEvent::Entry(Box::new(entry)),
-                                Ok(Err(error)) => {
-                                    progress.entries_scanned.fetch_sub(1, Ordering::Relaxed);
-                                    progress.errors.fetch_add(1, Ordering::Relaxed);
-                                    ScanEvent::Error {
-                                        path,
-                                        error: error.to_string(),
-                                    }
-                                }
-                                Err(error) => {
-                                    progress.entries_scanned.fetch_sub(1, Ordering::Relaxed);
-                                    progress.errors.fetch_add(1, Ordering::Relaxed);
-                                    ScanEvent::Error {
-                                        path,
-                                        error: format!("Lustre enrichment task failed: {error}"),
-                                    }
-                                }
-                            }
-                        }
-                        PosixWalkEvent::Error { path, error } => ScanEvent::Error { path, error },
-                    };
-                    if event_tx.send(event).await.is_err() {
-                        break;
-                    }
-                }
-                tracing::debug!(worker_id, "Lustre enrichment worker finished");
-            });
-        }
-        drop(event_tx);
-        (event_rx, output_progress)
+        let (events, receiver) = mpsc::channel(config.channel_size);
+        let progress = walk(config, ScanOutput::Lustre(events));
+        (receiver, progress)
     }
 }
 
@@ -162,6 +113,7 @@ pub(crate) fn glob_matches(pattern: &str, value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{PosixWalkEvent, PosixWalker};
 
     #[test]
     fn glob_patterns_match_names() {

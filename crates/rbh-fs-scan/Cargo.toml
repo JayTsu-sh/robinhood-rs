@@ -12,6 +12,7 @@ rbh-entry-store = { path = "../rbh-entry-store" }
 
 async-channel = "2"
 bytes = { workspace = true }
+libc = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }

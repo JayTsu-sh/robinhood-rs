@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use bytes::Bytes;
 use lustre_api::LustreApi;
 use lustre_api::fid::LuFid;
+use lustre_api::stripe::OstLayout;
 use rbh_entry_store::model::{EntryKind, EntryRow};
 
 use crate::PosixEntry;
@@ -21,13 +22,16 @@ pub fn enrich_lustre(lustre: &LustreApi, entry: &PosixEntry) -> Result<EntryRow,
         .as_ref()
         .map(|parent| lustre.path_to_fid(parent))
         .transpose()?;
-    let observed_at = now_secs();
     let layout = if entry.kind == EntryKind::File {
         lustre.get_ost_layout(&entry.path).unwrap_or_default()
     } else {
         Default::default()
     };
-    Ok(EntryRow {
+    Ok(lustre_row(entry, fid, parent_fid, layout))
+}
+
+pub(crate) fn lustre_row(entry: &PosixEntry, fid: LuFid, parent_fid: Option<LuFid>, layout: OstLayout) -> EntryRow {
+    EntryRow {
         fid,
         parent_fid,
         name: entry.name.clone(),
@@ -48,9 +52,9 @@ pub fn enrich_lustre(lustre: &LustreApi, entry: &PosixEntry) -> Result<EntryRow,
         layout_observed_at: layout.observed_at,
         pool_name: layout.pool_name,
         sm_status: serde_json::json!({}),
-        last_seen: observed_at,
+        last_seen: now_secs(),
         depth: entry.depth,
-    })
+    }
 }
 
 /// Build an [`EntryRow`] from filesystem metadata.

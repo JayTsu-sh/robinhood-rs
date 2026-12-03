@@ -47,7 +47,7 @@ impl LustreApi {
     /// Probe the configured daemon's access to the live Lustre namespace.
     pub fn verify_migration_namespace(&self, mount: &Path) -> crate::Result<()> {
         let directory = open_directory(mount)?;
-        let root_fid = descriptor_fid(&directory)?;
+        let root_fid = LustreApi.file_to_fid(&directory)?;
         fid_link_path(&directory, &root_fid, 0)?;
         Ok(())
     }
@@ -98,7 +98,7 @@ fn observe_links(
     if mount_id != device {
         return Err(CHANGED);
     }
-    let root_fid = descriptor_fid(&directory).map_err(|_| INCOMPLETE)?;
+    let root_fid = LustreApi.file_to_fid(&directory).map_err(|_| INCOMPLETE)?;
     let root = fid_link_path(&directory, &root_fid, 0).map_err(link_lookup_error)?;
     let mut links = BTreeSet::new();
     // Request each link number explicitly. The kernel can fall back to the
@@ -182,19 +182,11 @@ fn link_lookup_error(error: crate::LustreApiError) -> MigrationError {
     }
 }
 
-fn descriptor_fid(file: &File) -> crate::Result<LuFid> {
-    let mut fid = LuFid::ZERO.into_raw();
-    // SAFETY: file is live and fid is a writable output of the required type.
-    let rc = unsafe { sys::llapi_fd2fid(file.as_raw_fd(), &mut fid) };
-    crate::error::check_rc(rc, "llapi_fd2fid")?;
-    Ok(LuFid::from_raw(fid))
-}
-
 fn regular_file_fid(file: &File) -> Result<LuFid, MigrationError> {
     if !file.metadata().map_err(|_| INCOMPLETE)?.is_file() {
         return Err(CHANGED);
     }
-    let fid = match descriptor_fid(file) {
+    let fid = match LustreApi.file_to_fid(file) {
         // Older liblustreapi uses an ioctl that requires a readable fd.
         Err(crate::LustreApiError::Ffi { errno: libc::EBADF, .. }) => {
             let readable = OpenOptions::new()
@@ -202,7 +194,7 @@ fn regular_file_fid(file: &File) -> Result<LuFid, MigrationError> {
                 .custom_flags(libc::O_NONBLOCK | libc::O_NOATIME)
                 .open(format!("/proc/self/fd/{}", file.as_raw_fd()))
                 .map_err(|_| INCOMPLETE)?;
-            descriptor_fid(&readable)
+            LustreApi.file_to_fid(&readable)
         }
         result => result,
     };
