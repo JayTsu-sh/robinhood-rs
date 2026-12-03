@@ -149,6 +149,7 @@
 }
 
 .rbh-run-details .console-controls > :last-child {
+  grid-column: 1 / -1;
   justify-self: end;
 }
 
@@ -185,7 +186,4 @@
     padding: 12px;
   }
 
-  .rbh-run-details .console-controls > :last-child {
-    justify-self: stretch;
-  }
 }
