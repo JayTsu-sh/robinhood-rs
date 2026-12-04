@@ -766,6 +766,38 @@ test('policy-scoped run search preserves the fixed ID and uses one request for a
   await expect(page).toHaveURL(/#\/runs\?policyId=42$/);
 });
 
+for (const scenario of [
+  { group: 'running', state: 'paused', stateLabel: '已暂停', groupLabel: '处理中', row: '#1', groupRow: '#2' },
+  { group: 'ended', state: 'running', stateLabel: '处理中', groupLabel: '已结束', row: '#2', groupRow: '#3' },
+]) {
+  test(`run group ${scenario.group} and state ${scenario.state} remain compatible in both selection orders`, async ({ page }) => {
+    await page.route('**/api/runs/summary', route => route.fulfill({ json: { total: 3, running: 1, queued: 0, paused: 1, ended: 1, exceptionRuns: 0 } }));
+    await page.route(/\/api\/runs(?:\?|$)/, route => {
+      const params = new URL(route.request().url()).searchParams;
+      const group = params.get('group');
+      const rows = [{ ...run, idExact: '3', state: 'finished' }, { ...run, idExact: '2', state: 'running' }, { ...run, idExact: '1', state: 'paused' }]
+        .filter(row => (!params.get('state') || row.state === params.get('state'))
+          && (!group || (group === 'ended' ? row.state === 'finished' : row.state === group)));
+      return route.fulfill({ json: { items: rows, nextCursor: null } });
+    });
+    await page.goto(`/console/#/runs?runGroup=${scenario.group}`);
+    await expect(page.getByRole('link', { name: scenario.groupRow, exact: true })).toBeVisible();
+    await page.getByRole('columnheader', { name: '运行状态' }).locator('.ant-table-filter-trigger').click();
+    const dropdown = page.locator('.ant-table-filter-dropdown:visible');
+    await dropdown.getByText(scenario.stateLabel, { exact: true }).click();
+    await dropdown.getByRole('button', { name: '确定', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`runState=${scenario.state}`));
+    await expect(page).not.toHaveURL(/runGroup=/);
+    await expect(page.getByRole('link', { name: scenario.row, exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: scenario.groupRow, exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: new RegExp(`^筛选${scenario.groupLabel}(?:的运行)?$`) }).click();
+    await expect(page).toHaveURL(new RegExp(`runGroup=${scenario.group}`));
+    await expect(page).not.toHaveURL(/runState=/);
+    await expect(page.getByRole('link', { name: scenario.groupRow, exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: scenario.row, exact: true })).toHaveCount(0);
+  });
+}
+
 test('run group and state column filters clear incompatible conditions in both orders', async ({ page }) => {
   await page.route('**/api/runs/summary', route => route.fulfill({ json: { total: 2, running: 1, queued: 0, paused: 1, ended: 0, exceptionRuns: 0 } }));
   await page.route(/\/api\/runs(?:\?|$)/, route => {

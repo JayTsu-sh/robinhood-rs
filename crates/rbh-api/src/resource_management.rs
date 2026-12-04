@@ -859,6 +859,29 @@ impl ResourceAdministration {
             self.observations.management_changed(Some(resource.id.clone()));
         }
 
+        let mut retries = 0;
+        loop {
+            let committed = resource.clone();
+            let result = self.finish_remove_registration(resource, was_pending).await;
+            let snapshot_conflict = matches!(
+                &result,
+                Err(ApiError::Database(sqlx::Error::Database(error)))
+                    if error.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>()
+                        .is_some_and(|error| error.number() == 1020)
+            );
+            if !snapshot_conflict || retries == 2 {
+                return result;
+            }
+            // Only retry after the removal intent committed. Error 1020 rolls
+            // back the final transaction, including attempted intent reversal.
+            *resource = committed;
+            retries += 1;
+            tracing::warn!(filesystem = %resource.id, retries, "retrying resource removal after snapshot conflict");
+            tokio::time::sleep(Duration::from_millis(10 * retries)).await;
+        }
+    }
+
+    async fn finish_remove_registration(&self, resource: &mut Registration, was_pending: bool) -> Result<(), ApiError> {
         let mut tx = self.app.entry_store.pool().begin().await.map_err(database_error)?;
         let _scans = self.require_idle(&resource.id, true, &mut tx).await?;
 
@@ -2272,7 +2295,7 @@ fn bad(message: &str) -> ApiError {
 }
 
 fn database_error(error: sqlx::Error) -> ApiError {
-    ApiError::Internal(error.to_string())
+    ApiError::Database(error)
 }
 
 fn system_error(error: std::io::Error) -> ApiError {

@@ -1,10 +1,10 @@
 import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { ClockCircleOutlined, PartitionOutlined } from '@ant-design/icons';
 import { Link, useNavigate, useSearchParams } from '@umijs/max';
-import { Alert, Button, Card, Descriptions, Flex, Select, Spin, Statistic, Tag, Tooltip } from 'antd';
+import { Alert, Button, Card, Descriptions, Flex, Select, Spin, Statistic, Tag, Tooltip, Typography } from 'antd';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { executionTime, ExecutionStatus, FileBytes, logicalBytes } from '@/components/ExecutionStatus';
-import { PolicyConfiguration } from '@/components/PolicyConfiguration';
+import { PolicyConfiguration, PolicyMigrationDirection } from '@/components/PolicyConfiguration';
 import { PolicyMigrationAlerts } from '@/components/PolicyMigrationAlerts';
 import RightDrawerDetail from '@/components/RightDrawerDetail';
 import { policyPoolPair, readEditablePolicy } from '@/domain/tieringPolicy';
@@ -13,21 +13,24 @@ import { getRunStatistics, runDetailsPath } from '@/services/executions';
 import { getPolicy, policyDetailsPath, type MigrationAlert, type PolicyRevision } from '@/services/policies';
 import { policyFilesystemLabel } from '@/services/resourceManagement';
 import { filesystemDetailsPath, type TieringPolicy } from '@/services/tiering';
-import { useInventory } from '@/services/useInventory';
+import { requestError, useInventory } from '@/services/useInventory';
 import { usePolicyEvents } from '@/services/usePolicyEvents';
 
 /** 最近 50 个修订；更早版本通过输入精确修订号查找，始终限制分配量。 */
-function historyRevisionOptions(revisionExact: string, search: string) {
+function historyRevisionOptions(revisionExact: string, selected: string, search: string) {
   const current = BigInt(revisionExact);
   const options: { value: string; label: string }[] = [];
-  for (let revision = current - 1n; revision >= 1n && options.length < 50; revision -= 1n) {
+  for (let revision = current; revision >= 1n && options.length < 50; revision -= 1n) {
     options.push({ value: revision.toString(), label: `修订 ${revision}` });
   }
   if (/^[1-9][0-9]*$/.test(search) && search.length <= revisionExact.length) {
     const requested = BigInt(search);
-    if (requested < current && !options.some(({ value }) => value === search)) {
+    if (requested <= current && !options.some(({ value }) => value === search)) {
       options.unshift({ value: search, label: `修订 ${search}` });
     }
+  }
+  if (!options.some(({ value }) => value === selected)) {
+    options.unshift({ value: selected, label: `修订 ${selected}` });
   }
   return options;
 }
@@ -94,11 +97,12 @@ function Configuration({ row, filesystemName, actions }: {
           { key: 'id', label: '策略 ID', children: row.idExact },
           { key: 'description', label: '描述', children: metadata.description || EMPTY_TEXT },
           { key: 'filesystem', label: '文件系统', children: <Link to={filesystemDetailsPath(spec.target.filesystem)}>{filesystemName}</Link> },
-          { key: 'pools', label: '源池 → 目标池', children: pair && `${pair.sourcePool} → ${pair.targetPool}` },
+          { key: 'pools', label: '迁移方向', children: pair && <PolicyMigrationDirection {...pair} /> },
           // 可编辑策略的目录范围与启动方式交给下面的「策略配置」展示，这里不重复。
           ...([
             { key: 'root', label: '起始目录', children: spec.target.directoryScope?.root ?? '未限定目录' },
-            { key: 'excluded', label: '排除子目录', children: spec.target.directoryScope?.excludedSubtrees?.join('、') || '无' },
+            { key: 'recursive', label: '包含子目录', children: spec.target.directoryScope?.recursive === false ? '否' : '是' },
+            ...(spec.target.directoryScope?.recursive === false ? [] : [{ key: 'excluded', label: '排除子目录', children: spec.target.directoryScope?.excludedSubtrees?.join('、') || '无' }]),
             { key: 'interval', label: '启动方式', children: spec.trigger.type === 'manual'
               ? '仅手动触发' : spec.trigger.interval ?? EMPTY_TEXT },
           ]),
@@ -129,8 +133,31 @@ type Props = {
  */
 export default function PolicyDetailDrawer({ id, revision, filesystemNames, policies, migrationAlerts, onClose }: Props) {
   const historical = revision !== undefined;
-  const load = useCallback((signal: AbortSignal) => getPolicy(id, signal, revision, true), [id, revision]);
+  // The backend accepts zero-padded u64 paths; strip only leading zeros,
+  // without converting through Number and losing 64-bit precision.
+  const expectedId = /^[0-9]+$/.test(id) ? id.replace(/^0+(?=[0-9])/, '') : id;
+  const load = useCallback(async (signal: AbortSignal) => {
+    const policy = await getPolicy(id, signal, revision, true);
+    if (policy.idExact !== expectedId) throw new Error('策略响应 ID 不匹配');
+    return policy;
+  }, [id, revision, expectedId]);
   const { state, refresh } = useInventory(load, load, { keepPrevious: true, queueRefresh: true });
+  // Supplementary discovery has its own lifetime; a slow current endpoint
+  // must never delay a historical snapshot or its error response.
+  const loadLatest = useCallback(async (signal: AbortSignal) => {
+    try {
+      const policy = historical ? await getPolicy(id, signal) : undefined;
+      if (policy && policy.idExact !== expectedId) throw new Error('策略响应 ID 不匹配');
+      return { id, historical, policy, error: undefined };
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return { id, historical, policy: undefined, error: requestError(error) };
+    }
+  }, [id, historical, expectedId]);
+  const { state: latestState, refresh: refreshLatest } = useInventory(loadLatest);
+  const latest = latestState.status === 'ready' && latestState.data.id === id
+    && latestState.data.historical === historical ? latestState.data : undefined;
+  const latestPolicy = historical ? latest?.policy : undefined;
   const [refreshKey, setRefreshKey] = useState(0);
   // SSE 刷新：详情与运行统计一起重读。
   const refreshAll = useCallback(() => {
@@ -147,8 +174,9 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
   const decoded = row ? readEditablePolicy(row.definition) : null;
   const [revisionSearch, setRevisionSearch] = useState('');
   const [revisionOpen, setRevisionOpen] = useState(false);
-  const revisionOptions = useMemo(() => historyRevisionOptions(row?.revisionExact ?? '1', revisionSearch),
-    [row?.revisionExact, revisionSearch]);
+  const latestRevision = latestPolicy?.revisionExact ?? row?.revisionExact ?? '1';
+  const revisionOptions = useMemo(() => historyRevisionOptions(latestRevision, row?.revisionExact ?? '1', revisionSearch),
+    [latestRevision, row?.revisionExact, revisionSearch]);
   // 修订链接保留列表来源参数（如 ?filesystem=），只剔除抽屉自己的 tab。
   const listQuery = (() => {
     const next = new URLSearchParams(params);
@@ -177,7 +205,9 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
         className="rbh-policy-revision-select"
         style={{ width: `${Math.max(row.revisionExact.length, 1) + 2.5}em`, minWidth: 0 }}
         aria-label="历史修订"
-        popupMatchSelectWidth={Math.max(160, row.revisionExact.length * 8 + 64)}
+        popupMatchSelectWidth={Math.max(160, ...revisionOptions.map(({ label }) => label.length * 14 + 32))}
+        styles={{ popup: { root: { maxWidth: 'calc(100vw - 16px)' } } }}
+        classNames={{ popup: { root: 'rbh-policy-revision-popup' } }}
         open={revisionOpen}
         onOpenChange={(open) => { if (!open) setRevisionOpen(false); }}
         suffixIcon={null}
@@ -189,7 +219,7 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
           setRevisionOpen(false);
           navigate(`${policyDetailsPath(row.idExact, nextRevision)}${listQuery}`);
         }}
-        options={[{ value: row.revisionExact, label: `修订 ${row.revisionExact}` }, ...revisionOptions]}
+        options={revisionOptions}
       />
         <button type="button" className="rbh-policy-revision-toggle" aria-label="切换修订"
           aria-haspopup="listbox" aria-expanded={revisionOpen}
@@ -198,10 +228,14 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
           切换其他修订
         </button>
       </span>
-      {historical && <Link style={{ marginLeft: 8 }} to={`${policyDetailsPath(row.idExact)}${listQuery}`}>查看当前修订</Link>}
+      {historical && latestPolicy && <Link style={{ marginLeft: 8 }} to={`${policyDetailsPath(row.idExact)}${listQuery}`}>查看当前修订</Link>}
     </span>
   );
   const notices = <>
+    {historical && row && !latest && <Typography.Text type="secondary" role="status">正在读取当前修订</Typography.Text>}
+    {historical && row && latest && latest.error !== undefined && <Alert type="warning" showIcon
+      message="当前修订暂不可用，正在显示历史快照"
+      action={<Button onClick={refreshLatest}>重试</Button>} />}
     {!historical && <PolicyMigrationAlerts id={id} alerts={migrationAlerts} policies={policies}
       risks={current ? migrationRisks(current, policies) : []} />}
     {actions}

@@ -619,18 +619,24 @@ test('step 5, preview, and policy details omit governance and resource revision 
     expect(Math.abs(current.width - previous.width)).toBeLessThanOrEqual(2);
   }
   const configuration = page.locator('.rbh-policy-config-sections');
+  await expect(configuration.locator('.rbh-policy-migration-direction strong')).toHaveText(['hot', 'cold']);
+  await expect(configuration.locator('.rbh-policy-migration-direction > div > span')).toHaveText(['源池', '目标池']);
   await expect(configuration.getByRole('heading', { name: '每轮限制', exact: true })).toBeVisible();
   await expect(configuration.getByRole('heading', { name: '执行控制', exact: true })).toBeVisible();
   await expect(configuration.locator('.rbh-policy-config-card')).toHaveCount(5);
-  for (const label of ['描述', '文件系统', '源池 → 目标池', '包含子目录', '排除子目录', '纳入条件', '排除条件', '启动方式', '每天允许迁移的时间', '每轮最多安排迁移的文件数', '每轮最多迁移尝试次数', '每轮安排迁移的文件总大小上限', '评估完成后最多执行多久', '每个文件的大小上限', '优先处理哪些文件', '每个文件最多重试次数', '同一文件系统最多同时迁移的文件数', '执行模式']) {
+  for (const label of ['描述', '文件系统', '迁移方向', '包含子目录', '排除子目录', '纳入条件', '排除条件', '启动方式', '每天允许迁移的时间', '每轮最多安排迁移的文件数', '每轮最多迁移尝试次数', '每轮安排迁移的文件总大小上限', '评估完成后最多执行多久', '每个文件的大小上限', '优先处理哪些文件', '每个文件最多重试次数', '同一文件系统最多同时迁移的文件数', '执行模式']) {
     await expect(configuration.locator('dt').filter({ hasText: label }).first()).toBeVisible();
   }
   await expect(configuration.getByLabel('起始目录', { exact: true })).toBeVisible();
   await expect(configuration.getByRole('heading', { name: '目录范围', exact: true })).toBeVisible();
   await expect(configuration.getByRole('heading', { name: '文件筛选条件', exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('policy-configuration.png'), animations: 'disabled' });
+  await configuration.locator('.rbh-policy-config-basics').screenshot({ path: testInfo.outputPath('policy-basic-information.png'), animations: 'disabled' });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await expect(configuration.locator('.rbh-policy-migration-direction')).toHaveCSS('flex-direction', 'column');
+  await expect.poll(() => configuration.locator('.rbh-policy-config-basics .rbh-policy-config-fields > div').first()
+    .evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(1);
   await expect(page.getByText('资源修订')).toHaveCount(0);
   await expect(page.getByText('ActionContract')).toHaveCount(0);
 
@@ -806,7 +812,7 @@ test('non-editable policy overview preserves directory scope and trigger fallbac
       target: {
         filesystem: 'lab-a',
         objectType: 'file',
-        directoryScope: { root: '/projects/archive', excludedSubtrees: ['/projects/archive/tmp'] },
+        directoryScope: { root: '/projects/archive', recursive: true, excludedSubtrees: ['/projects/archive/tmp'] },
       },
       trigger: { type: 'periodic', interval: '2h' },
       objective: { type: 'exhaust' },
@@ -850,6 +856,14 @@ test('non-editable policy overview preserves directory scope and trigger fallbac
   await expect(page.getByText('/projects/archive/tmp', { exact: true })).toBeVisible();
   await expect(page.getByText('启动方式', { exact: true })).toBeVisible();
   await expect(page.getByText('2h', { exact: true })).toBeVisible();
+  nonEditableDefinition.spec.target.directoryScope.recursive = false;
+  await page.reload();
+  await expect(page.getByText('/projects/archive', { exact: true })).toBeVisible();
+  await expect(page.getByText('排除子目录', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('/projects/archive/tmp', { exact: true })).toHaveCount(0);
+  const recursion = page.locator('.ant-descriptions-item').filter({ hasText: '包含子目录' });
+  await expect(recursion).toContainText('否');
+  await expect(page.getByText('启动方式', { exact: true })).toBeVisible();
 });
 
 test('wizard disambiguates whitespace-equivalent filesystem names, hides pool timestamps, restricts time comparisons, shows dry-run label, and defaults to enabled', async ({ page }) => {
@@ -976,7 +990,7 @@ test('wizard disambiguates whitespace-equivalent filesystem names, hides pool ti
   await expect(detail.getByText('策略原文', { exact: true })).toHaveCount(0);
   await expect(detail.getByRole('button', { name: '启用', exact: true })).toHaveCount(0);
   await expect(detail.getByRole('button', { name: '停用', exact: true })).toHaveCount(0);
-  await expect(detail.getByRole('button', { name: '运行一次' })).toHaveCount(0);
+  await expect(detail.getByRole('button', { name: '立即运行' })).toHaveCount(0);
 });
 
 test('wizard refreshes mounted filesystems and pools while preserving unsaved fields', async ({ page }) => {
@@ -1377,7 +1391,7 @@ test('the compiled wizard previews and saves a real enabled revision, with exact
   await expect(savedDrawer.getByText('已启用', { exact: true })).toBeVisible();
   await expect(savedDrawer.getByRole('button', { name: '启用', exact: true })).toHaveCount(0);
   await expect(savedDrawer.getByRole('button', { name: '停用', exact: true })).toHaveCount(0);
-  await expect(savedDrawer.getByRole('button', { name: '运行一次' })).toHaveCount(0);
+  await expect(savedDrawer.getByRole('button', { name: '立即运行' })).toHaveCount(0);
   const pathMatch = /\/policies\/(\d+)$/.exec(page.url());
   expect(pathMatch).not.toBeNull();
   const id = pathMatch![1];
@@ -1450,4 +1464,36 @@ test('the compiled wizard previews and saves a real enabled revision, with exact
   await expect(drawerTitle(page, active.metadata.name)).toBeVisible();
   const edited = await (await request.get(`/api/policies/${activeId}`)).json();
   expect(edited).toMatchObject({ revision: 2, definition: { spec: { enabled: true } } });
+});
+
+test('read-only migration resolves override pools with labels and icons on narrow screens', async ({ page }) => {
+  await mockWizardResources(page);
+  await mockPolicyOverview(page);
+  const definition = {
+    apiVersion: 'hsm.storage.io/v1alpha3', kind: 'Policy', metadata: { name: 'override-migration' },
+    spec: { enabled: true, target: { filesystem: 'lab-a', objectType: 'file' },
+      trigger: { type: 'manual' }, objective: { type: 'exhaust' },
+      rules: {
+        defaults: { action: { type: 'lustre.pool_migrate', params: { sourcePool: 'fast_flash_01', targetPool: 'default_pool' } } },
+        entries: [{ name: 'override', decision: 'execute', action: { type: 'lustre.pool_migrate', params: { targetPool: 'archive_pool_01' } } }],
+      }, execution: { activation: { mode: 'preview' } } },
+  };
+  await page.route(/\/api\/policies\/99(?:\?|$)/, route => route.fulfill({ json: { idExact: '99', revisionExact: '1', definition } }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/console/#/policies/99');
+  await expect(page.getByText(/此策略超出向导的可编辑范围/)).toBeVisible();
+  const direction = page.locator('.rbh-policy-migration-direction');
+  await expect(direction).toContainText('源池');
+  await expect(direction).toContainText('目标池');
+  await expect(direction).toContainText('fast_flash_01');
+  await expect(direction).toContainText('archive_pool_01');
+  await expect(direction).not.toContainText('default_pool');
+  await expect(direction.locator('.rbh-policy-pool-icon')).toHaveCount(2);
+  await settle(direction);
+  for (const name of ['fast_flash_01', 'archive_pool_01']) {
+    const box = await direction.getByText(name, { exact: true }).boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.height).toBeLessThanOrEqual(52);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  }
 });
