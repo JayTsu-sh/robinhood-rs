@@ -1176,7 +1176,7 @@ test('detail routes reuse the list instance and refresh lists exactly once on cl
   await expect(page.getByRole('cell', { name: '7', exact: true })).toBeVisible();
   await settle();
   const runsBase = runListReads;
-  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: '7', exact: true }) }).getByRole('link', { name: '详情', exact: true }).click();
+  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: '7', exact: true }) }).getByRole('link', { name: '运行 7 详情', exact: true }).click();
   const runDrawer = drawerTitle(page, '运行 #7');
   await expect(runDrawer).toBeVisible();
   await expectSettledCount(() => runListReads, runsBase);

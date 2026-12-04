@@ -166,7 +166,7 @@ test('execution history opens a pinned run and refreshes operations after dispat
   const listUrl = page.url();
   await idCell.click();
   await expect(page).toHaveURL(listUrl);
-  await pendingRow.getByRole('link', { name: '详情', exact: true }).click();
+  await pendingRow.getByRole('link', { name: /^运行 .+ 详情$/ }).click();
   // 运行详情不再是整页：列表之上打开 1000 抽屉，URL 落到 /runs/<id> 并保留列表筛选（policyName）。
   const detail = drawerTitle(page, `运行 #${run.idExact}`);
   await expect(detail).toBeVisible();
@@ -364,6 +364,15 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
   const first = row(run.idExact);
   await expect(row(second.idExact)).toContainText('等待其他 Lustre 操作完成');
   await expect(first).toHaveCSS('cursor', 'pointer');
+  await expect(first.getByRole('cell').first()).toHaveCSS('cursor', 'text');
+  await expect(first.getByRole('link', { name: `运行 ${run.idExact} 详情`, exact: true })).toHaveText('详情');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const action = first.getByRole('link', { name: `运行 ${run.idExact} 详情`, exact: true });
+  await expect.poll(async () => {
+    const box = await action.boundingBox();
+    return box ? box.x >= 0 && box.x + box.width <= 390 : false;
+  }).toBe(true);
+  await page.setViewportSize({ width: 1280, height: 720 });
   await first.hover();
   await expect(first.getByRole('cell').first()).toHaveCSS('background-color', 'rgb(250, 250, 250)');
 
@@ -469,7 +478,7 @@ test('runs page and active run controls omit operator approval UI while keeping 
   await expect(page.locator('.ant-table-filter-dropdown:visible').getByText('待人工审批')).toHaveCount(0);
   await page.keyboard.press('Escape');
 
-  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: '501', exact: true }) }).getByRole('link', { name: '详情', exact: true }).click();
+  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: '501', exact: true }) }).getByRole('link', { name: /^运行 .+ 详情$/ }).click();
   // 列表行和运行详情抽屉同屏都会渲染触发来源，断言限定在抽屉里，避免与列表重名命中。
   const runDrawer = drawerTitle(page, '运行 #501');
   await expect(runDrawer.getByText('请求人')).toHaveCount(0);
@@ -528,7 +537,7 @@ test('the built console reads a recorded run and file evidence from the daemon',
   expect(record).toBeDefined();
 
   await page.goto(`/console/#/runs?policyId=${record.policyIdExact}`);
-  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: record.idExact, exact: true }) }).getByRole('link', { name: '详情', exact: true }).click();
+  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: record.idExact, exact: true }) }).getByRole('link', { name: /^运行 .+ 详情$/ }).click();
   const detail = drawerTitle(page, `运行 #${record.idExact}`);
   await expect(detail).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`#/runs/${record.idExact}\\?policyId=${record.policyIdExact}`));
@@ -638,7 +647,7 @@ test('closing a run opened from the second page keeps the page number', async ({
   await expect(page.getByRole('cell', { name: '701', exact: true })).toBeVisible();
   const readsBeforeOpen = listRequests.length;
 
-  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: '701', exact: true }) }).getByRole('link', { name: '详情', exact: true }).click();
+  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: '701', exact: true }) }).getByRole('link', { name: /^运行 .+ 详情$/ }).click();
   const detail = drawerTitle(page, '运行 #701');
   await expect(detail).toBeVisible();
   // 打开详情不重取列表。
@@ -683,7 +692,7 @@ test('closing a paused run refreshes statistics and the list row together', asyn
   await expect(stat('处理中')).toHaveText('1');
   await expect(stat('已暂停')).toHaveText('0');
 
-  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: '501', exact: true }) }).getByRole('link', { name: '详情', exact: true }).click();
+  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: '501', exact: true }) }).getByRole('link', { name: /^运行 .+ 详情$/ }).click();
   const detail = drawerTitle(page, '运行 #501');
   await expect(detail).toBeVisible();
   await page.getByRole('button', { name: '暂停', exact: true }).click();

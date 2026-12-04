@@ -349,6 +349,9 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await sendPolicyEvent('run', '42');
   await expect(row.getByRole('link', { name: '查看记录', exact: true })).toBeVisible();
 
+  await page.mouse.move(0, 0);
+  await expect(row.getByRole('button', { name: '更多操作' })).toHaveAttribute('aria-expanded', 'false');
+  await expect(row.getByRole('button', { name: '更多操作' })).toHaveCSS('color', 'rgb(42, 104, 191)');
   // 操作列更多菜单统一命名为「查看执行记录」，不再出现「运行记录」。
   await row.getByRole('button', { name: '更多操作' }).click();
   const moreMenu = page.locator('.ant-dropdown-menu');
@@ -455,6 +458,7 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   const confirm = dialog.getByRole('button', { name: '删除' });
   const submitWithToken = async () => {
     await row.getByRole('button', { name: '更多操作' }).click();
+    await expect(deleteButton).toHaveCSS('color', 'rgb(42, 104, 191)');
     await deleteButton.click();
     await expect(dialog).toContainText('按访问时间降温');
     await confirm.click();
