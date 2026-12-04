@@ -96,7 +96,7 @@ function resourceColumns(
           }
         }
         if (!actions.length) return null;
-        return <ActionColumn actions={actions} showNum={actions.length} spaceSize={16} />;
+        return <ActionColumn actions={actions} showNum={actions.length} spaceSize={10} />;
       },
     },
     {

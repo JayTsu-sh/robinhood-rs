@@ -323,7 +323,8 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   const runState = page.getByRole('combobox', { name: '当前或最近运行状态' });
   await runState.press('ArrowDown');
   const options = page.locator(`[id="${await runState.getAttribute('aria-controls')}"]`);
-  await options.getByRole('option', { name: '暂无运行记录' }).click();
+  await expect(options.getByRole('option', { name: '暂无运行记录' })).toHaveCount(0);
+  await options.getByRole('option', { name: '排队中', exact: true }).click();
   await expect(row).toBeVisible();
   await page.getByRole('button', { name: '查询' }).click();
   await expect(page.getByText('没有符合筛选条件的策略')).toBeVisible();
@@ -348,10 +349,19 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await sendPolicyEvent('run', '42');
   await expect(row.getByRole('link', { name: '查看记录', exact: true })).toBeVisible();
 
-  // 操作列更多菜单统一命名为「执行记录」，不再出现「运行记录」。
+  await page.mouse.move(0, 0);
+  await expect(row.getByRole('button', { name: '更多操作' })).toHaveAttribute('aria-expanded', 'false');
+  await expect(row.getByRole('button', { name: '更多操作' })).toHaveCSS('color', 'rgb(42, 104, 191)');
+  // 操作列更多菜单统一命名为「查看执行记录」，不再出现「运行记录」。
   await row.getByRole('button', { name: '更多操作' }).click();
   const moreMenu = page.locator('.ant-dropdown-menu');
-  await expect(moreMenu.getByRole('menuitem', { name: '执行记录', exact: true })).toBeVisible();
+  await expect(moreMenu.getByRole('menuitem', { name: '查看执行记录', exact: true })).toBeVisible();
+  for (const name of ['查看执行记录', '删除']) {
+    const item = moreMenu.getByRole('menuitem', { name, exact: true });
+    const disabled = await item.getAttribute('aria-disabled') === 'true';
+    await expect(item).toHaveCSS('color', disabled ? 'rgba(0, 0, 0, 0.25)' : 'rgb(42, 104, 191)');
+  }
+  await expect(row.getByRole('button', { name: '更多操作' })).toHaveCSS('color', 'rgb(42, 104, 191)');
   await expect(moreMenu.getByRole('menuitem', { name: '运行记录' })).toHaveCount(0);
   await page.keyboard.press('Escape');
 
@@ -448,6 +458,7 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   const confirm = dialog.getByRole('button', { name: '删除' });
   const submitWithToken = async () => {
     await row.getByRole('button', { name: '更多操作' }).click();
+    await expect(deleteButton).toHaveCSS('color', 'rgb(42, 104, 191)');
     await deleteButton.click();
     await expect(dialog).toContainText('按访问时间降温');
     await confirm.click();
@@ -1060,24 +1071,26 @@ test('runs page coalesces delayed SSE refreshes without resetting its page numbe
   let summaries = 0;
   await page.route(/\/api\/runs\/summary(?:\?|$)/, async (route) => {
     summaries++;
+    const observedCount = count;
     await new Promise((resolve) => setTimeout(resolve, 250));
-    await route.fulfill({ json: { total: count, queued: 0, running: 0, paused: 0, ended: count,
+    await route.fulfill({ json: { total: observedCount, queued: 0, running: 0, paused: 0, ended: observedCount,
       exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0' } });
   });
   await page.route(/\/api\/runs(?:\?|$)/, async (route) => {
     const cursor = new URL(route.request().url()).searchParams.get('page');
     reads.push(cursor);
+    const observedCount = count;
     await new Promise((resolve) => setTimeout(resolve, 250));
     await route.fulfill({ json: { items: [{ idExact: cursor === '2' ? '201' : '301', policyIdExact: '42',
-      revisionExact: '1', policyName: 'live-history', state: 'previewed', candidateCount: count,
+      revisionExact: '1', policyName: 'live-history', state: 'previewed', candidateCount: observedCount,
       estimatedBytesExact: '0', triggerSource: 'scheduled', activationMode: 'preview',
       createdAt: '2026-12-01T08:00:00Z', startedAt: null, finishedAt: null }],
       total: '11', nextCursor: null } });
   });
   await page.goto('/console/#/runs?policyId=42');
-  await expect(page.getByRole('link', { name: '#301', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: '301', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '下一页' }).click();
-  await expect(page.getByRole('link', { name: '#201', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: '201', exact: true })).toBeVisible();
   // 无关策略事件只刷新全局统计，不重读筛选后的列表。
   const readsBeforeUnrelated = reads.length;
   const summariesBeforeUnrelated = summaries;
@@ -1096,7 +1109,7 @@ test('runs page coalesces delayed SSE refreshes without resetting its page numbe
     if (i === 8) await send('run', '99');
     await new Promise((resolve) => setTimeout(resolve, 80));
   }
-  await expect(page.getByRole('row').filter({ hasText: '#201' })).toContainText('规则 8 个');
+  await expect(page.getByRole('row').filter({ has: page.getByRole('cell', { name: '201', exact: true }) })).toContainText('规则 8 个');
   await expect(page.locator('.ant-statistic-content-value').nth(2)).toHaveText('8');
   await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '2' })).toBeVisible();
   expect(reads.slice(initialReads).every((cursor) => cursor === '2')).toBe(true);
@@ -1106,11 +1119,11 @@ test('runs page coalesces delayed SSE refreshes without resetting its page numbe
   // resync 必须补偿当前页，即使没有匹配策略 ID 的增量事件。
   count = 10;
   await send('resync');
-  await expect(page.getByRole('row').filter({ hasText: '#201' })).toContainText('规则 10 个');
+  await expect(page.getByRole('row').filter({ has: page.getByRole('cell', { name: '201', exact: true }) })).toContainText('规则 10 个');
   await expect(page.locator('.ant-statistic-content-value').nth(2)).toHaveText('10');
   await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '2' })).toBeVisible();
   await page.getByRole('button', { name: '上一页' }).click();
-  await expect(page.getByRole('link', { name: '#301', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: '301', exact: true })).toBeVisible();
   await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '1' })).toBeVisible();
 });
 
@@ -1230,7 +1243,7 @@ test('run history disables pagination during delayed page loads and prevents dup
 
   try {
     await page.goto('/console/#/runs?policyId=42');
-    await expect(page.getByRole('link', { name: '#301' })).toBeVisible();
+    await expect(page.getByRole('cell', { name: '301', exact: true })).toBeVisible();
     await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '1' })).toBeVisible();
 
     const prevButton = page.getByRole('button', { name: '上一页' });
@@ -1246,12 +1259,12 @@ test('run history disables pagination during delayed page loads and prevents dup
     expect(requestedCursors).toEqual(['1', '2']);
 
     releasePage2?.();
-    await expect(page.getByRole('link', { name: '#201' })).toBeVisible();
+    await expect(page.getByRole('cell', { name: '201', exact: true })).toBeVisible();
     await expect(nextButton).toBeEnabled();
     await expect(prevButton).toBeEnabled();
 
     await nextButton.click();
-    await expect(page.getByRole('link', { name: '#101' })).toBeVisible();
+    await expect(page.getByRole('cell', { name: '101', exact: true })).toBeVisible();
     await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '3' })).toBeVisible();
     await expect(nextButton).toBeDisabled();
     expect(requestedCursors).toEqual(['1', '2', '3']);

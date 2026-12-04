@@ -219,7 +219,7 @@ export default function Policies() {
     fixed,
     render: (_, row) => {
       return (
-        <Flex gap={10} align="center" style={{ whiteSpace: 'nowrap' }} onClick={(event) => event.stopPropagation()}>
+        <Flex className="rbh-policy-actions" gap={10} align="center" style={{ whiteSpace: 'nowrap' }} onClick={(event) => event.stopPropagation()}>
           {row.editable && <Link to={`${policyEditPath(row.id)}${wizardQuery}`}>编辑</Link>}
           <PolicyExecutionActions
             key={row.revision}
@@ -236,7 +236,7 @@ export default function Policies() {
             enablingRisks={row.enabled ? undefined : migrationRisks({ ...row, enabled: true }, allRows)}
             moreActions={[{
               key: 'history',
-              title: '执行记录',
+              title: '查看执行记录',
               handle: () => navigate(runHistoryPath(row.id)),
             }]}
           />
@@ -324,7 +324,6 @@ export default function Policies() {
         virtual={false}
         options={[
           { value: 'all', label: '全部运行状态' },
-          { value: 'never', label: '暂无运行记录' },
           ...runStateOptions,
         ]}
       />

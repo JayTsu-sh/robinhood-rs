@@ -2,7 +2,7 @@ import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { RedoOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useNavigate, useSearchParams } from '@umijs/max';
-import { Button, Card, Flex, Input, Typography } from 'antd';
+import { Button, Card, Flex, Grid, Input, Tooltip, Typography } from 'antd';
 import { useCallback, useMemo, useState } from 'react';
 import RunPageResults from '@/components/RunPageResults';
 import NoData from '@/components/Display/NoData';
@@ -19,14 +19,19 @@ type ColumnFilters = {
   onFilter: (key: 'state' | 'activationMode', value?: string) => void;
 };
 
-const columns = (detailQuery: string, active: ColumnFilters): ProColumns<RunHistory>[] => [
-  { title: 'ID', width: 48, render: (_, row) => (
-    <Link to={`${runDetailsPath(row.idExact)}${detailQuery ? `?${detailQuery}` : ''}`}>#{row.idExact}</Link>
+const columns = (detailQuery: string, active: ColumnFilters, compact: boolean): ProColumns<RunHistory>[] => [
+  { title: 'ID', width: compact ? 72 : 48,
+    onCell: () => ({ style: { cursor: 'text' }, onClick: (event) => event.stopPropagation() }),
+    render: (_, row) => <span style={compact ? { display: 'inline-block', maxWidth: 48, overflowWrap: 'anywhere' } : undefined}>{row.idExact}</span> },
+  { title: '修订版策略', width: compact ? 96 : 260, render: (_, row) => (
+    <Tooltip title="点击查看修订版策略详情">
+      <Link style={{ display: 'inline-block', maxWidth: compact ? 72 : 228, overflowWrap: 'anywhere' }} to={policyDetailsPath(row.policyIdExact, row.revisionExact)}>
+        {row.policyName ?? `策略 #${row.policyIdExact}`} · 修订 {row.revisionExact}
+      </Link>
+    </Tooltip>
   ) },
-  { title: '策略·版本', width: 260, render: (_, row) => (
-    <Link to={policyDetailsPath(row.policyIdExact, row.revisionExact)}>
-      {row.policyName ?? `策略 #${row.policyIdExact}`} · 修订 {row.revisionExact}
-    </Link>
+  { title: '操作', key: 'actions', width: compact ? 64 : 90, render: (_, row) => (
+    <Link aria-label={`运行 ${row.idExact} 详情`} to={`${runDetailsPath(row.idExact)}${detailQuery ? `?${detailQuery}` : ''}`}>详情</Link>
   ) },
   {
     title: '触发 / 模式', key: 'activationMode', width: 140,
@@ -142,6 +147,7 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
   refresh?: () => void;
 }) {
   const [params, setParams] = useSearchParams();
+  const screens = Grid.useBreakpoint();
   const navigate = useNavigate();
   const [sequence, setSequence] = useState(0);
   const policy = policyId ?? params.get('policyId');
@@ -172,7 +178,7 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
     state: filter.state,
     activationMode: filter.activationMode,
     onFilter: (key, value) => apply({ ...filter, [key]: value }),
-  });
+  }, screens.xs === true);
 
   function apply(values: RunFilters) {
     setParams(executionFilters(params, {
