@@ -1067,16 +1067,18 @@ test('runs page coalesces delayed SSE refreshes without resetting its page numbe
   let summaries = 0;
   await page.route(/\/api\/runs\/summary(?:\?|$)/, async (route) => {
     summaries++;
+    const observedCount = count;
     await new Promise((resolve) => setTimeout(resolve, 250));
-    await route.fulfill({ json: { total: count, queued: 0, running: 0, paused: 0, ended: count,
+    await route.fulfill({ json: { total: observedCount, queued: 0, running: 0, paused: 0, ended: observedCount,
       exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0' } });
   });
   await page.route(/\/api\/runs(?:\?|$)/, async (route) => {
     const cursor = new URL(route.request().url()).searchParams.get('page');
     reads.push(cursor);
+    const observedCount = count;
     await new Promise((resolve) => setTimeout(resolve, 250));
     await route.fulfill({ json: { items: [{ idExact: cursor === '2' ? '201' : '301', policyIdExact: '42',
-      revisionExact: '1', policyName: 'live-history', state: 'previewed', candidateCount: count,
+      revisionExact: '1', policyName: 'live-history', state: 'previewed', candidateCount: observedCount,
       estimatedBytesExact: '0', triggerSource: 'scheduled', activationMode: 'preview',
       createdAt: '2026-12-01T08:00:00Z', startedAt: null, finishedAt: null }],
       total: '11', nextCursor: null } });
