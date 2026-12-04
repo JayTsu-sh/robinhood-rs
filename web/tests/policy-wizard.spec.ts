@@ -634,6 +634,9 @@ test('step 5, preview, and policy details omit governance and resource revision 
   await configuration.locator('.rbh-policy-config-basics').screenshot({ path: testInfo.outputPath('policy-basic-information.png'), animations: 'disabled' });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await expect(configuration.locator('.rbh-policy-migration-direction')).toHaveCSS('flex-direction', 'column');
+  await expect.poll(() => configuration.locator('.rbh-policy-config-basics .rbh-policy-config-fields > div').first()
+    .evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(1);
   await expect(page.getByText('资源修订')).toHaveCount(0);
   await expect(page.getByText('ActionContract')).toHaveCount(0);
 
@@ -858,6 +861,8 @@ test('non-editable policy overview preserves directory scope and trigger fallbac
   await expect(page.getByText('/projects/archive', { exact: true })).toBeVisible();
   await expect(page.getByText('排除子目录', { exact: true })).toHaveCount(0);
   await expect(page.getByText('/projects/archive/tmp', { exact: true })).toHaveCount(0);
+  const recursion = page.locator('.ant-descriptions-item').filter({ hasText: '包含子目录' });
+  await expect(recursion).toContainText('否');
   await expect(page.getByText('启动方式', { exact: true })).toBeVisible();
 });
 
@@ -1459,4 +1464,36 @@ test('the compiled wizard previews and saves a real enabled revision, with exact
   await expect(drawerTitle(page, active.metadata.name)).toBeVisible();
   const edited = await (await request.get(`/api/policies/${activeId}`)).json();
   expect(edited).toMatchObject({ revision: 2, definition: { spec: { enabled: true } } });
+});
+
+test('read-only migration resolves override pools with labels and icons on narrow screens', async ({ page }) => {
+  await mockWizardResources(page);
+  await mockPolicyOverview(page);
+  const definition = {
+    apiVersion: 'hsm.storage.io/v1alpha3', kind: 'Policy', metadata: { name: 'override-migration' },
+    spec: { enabled: true, target: { filesystem: 'lab-a', objectType: 'file' },
+      trigger: { type: 'manual' }, objective: { type: 'exhaust' },
+      rules: {
+        defaults: { action: { type: 'lustre.pool_migrate', params: { sourcePool: 'fast_flash_01', targetPool: 'default_pool' } } },
+        entries: [{ name: 'override', decision: 'execute', action: { type: 'lustre.pool_migrate', params: { targetPool: 'archive_pool_01' } } }],
+      }, execution: { activation: { mode: 'preview' } } },
+  };
+  await page.route(/\/api\/policies\/99(?:\?|$)/, route => route.fulfill({ json: { idExact: '99', revisionExact: '1', definition } }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/console/#/policies/99');
+  await expect(page.getByText(/此策略超出向导的可编辑范围/)).toBeVisible();
+  const direction = page.locator('.rbh-policy-migration-direction');
+  await expect(direction).toContainText('源池');
+  await expect(direction).toContainText('目标池');
+  await expect(direction).toContainText('fast_flash_01');
+  await expect(direction).toContainText('archive_pool_01');
+  await expect(direction).not.toContainText('default_pool');
+  await expect(direction.locator('.rbh-policy-pool-icon')).toHaveCount(2);
+  await settle(direction);
+  for (const name of ['fast_flash_01', 'archive_pool_01']) {
+    const box = await direction.getByText(name, { exact: true }).boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.height).toBeLessThanOrEqual(52);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  }
 });

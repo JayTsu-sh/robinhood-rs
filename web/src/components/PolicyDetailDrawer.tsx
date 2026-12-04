@@ -4,7 +4,7 @@ import { Link, useNavigate, useSearchParams } from '@umijs/max';
 import { Alert, Button, Card, Descriptions, Flex, Select, Spin, Statistic, Tag, Tooltip, Typography } from 'antd';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { executionTime, ExecutionStatus, FileBytes, logicalBytes } from '@/components/ExecutionStatus';
-import { PolicyConfiguration } from '@/components/PolicyConfiguration';
+import { PolicyConfiguration, PolicyMigrationDirection } from '@/components/PolicyConfiguration';
 import { PolicyMigrationAlerts } from '@/components/PolicyMigrationAlerts';
 import RightDrawerDetail from '@/components/RightDrawerDetail';
 import { policyPoolPair, readEditablePolicy } from '@/domain/tieringPolicy';
@@ -97,10 +97,11 @@ function Configuration({ row, filesystemName, actions }: {
           { key: 'id', label: '策略 ID', children: row.idExact },
           { key: 'description', label: '描述', children: metadata.description || EMPTY_TEXT },
           { key: 'filesystem', label: '文件系统', children: <Link to={filesystemDetailsPath(spec.target.filesystem)}>{filesystemName}</Link> },
-          { key: 'pools', label: '源池 → 目标池', children: pair && `${pair.sourcePool} → ${pair.targetPool}` },
+          { key: 'pools', label: '迁移方向', children: pair && <PolicyMigrationDirection {...pair} /> },
           // 可编辑策略的目录范围与启动方式交给下面的「策略配置」展示，这里不重复。
           ...([
             { key: 'root', label: '起始目录', children: spec.target.directoryScope?.root ?? '未限定目录' },
+            { key: 'recursive', label: '包含子目录', children: spec.target.directoryScope?.recursive === false ? '否' : '是' },
             ...(spec.target.directoryScope?.recursive === false ? [] : [{ key: 'excluded', label: '排除子目录', children: spec.target.directoryScope?.excludedSubtrees?.join('、') || '无' }]),
             { key: 'interval', label: '启动方式', children: spec.trigger.type === 'manual'
               ? '仅手动触发' : spec.trigger.interval ?? EMPTY_TEXT },
@@ -132,13 +133,19 @@ type Props = {
  */
 export default function PolicyDetailDrawer({ id, revision, filesystemNames, policies, migrationAlerts, onClose }: Props) {
   const historical = revision !== undefined;
-  const load = useCallback((signal: AbortSignal) => getPolicy(id, signal, revision, true), [id, revision]);
+  const load = useCallback(async (signal: AbortSignal) => {
+    const policy = await getPolicy(id, signal, revision, true);
+    if (policy.idExact !== id) throw new Error('策略响应 ID 不匹配');
+    return policy;
+  }, [id, revision]);
   const { state, refresh } = useInventory(load, load, { keepPrevious: true, queueRefresh: true });
   // Supplementary discovery has its own lifetime; a slow current endpoint
   // must never delay a historical snapshot or its error response.
   const loadLatest = useCallback(async (signal: AbortSignal) => {
     try {
-      return { id, historical, policy: historical ? await getPolicy(id, signal) : undefined, error: undefined };
+      const policy = historical ? await getPolicy(id, signal) : undefined;
+      if (policy && policy.idExact !== id) throw new Error('策略响应 ID 不匹配');
+      return { id, historical, policy, error: undefined };
     } catch (error) {
       if (signal.aborted) throw error;
       return { id, historical, policy: undefined, error: requestError(error) };
@@ -221,7 +228,7 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
   );
   const notices = <>
     {historical && row && !latest && <Typography.Text type="secondary" role="status">正在读取当前修订</Typography.Text>}
-    {historical && row && latest?.error && <Alert type="warning" showIcon
+    {historical && row && latest && latest.error !== undefined && <Alert type="warning" showIcon
       message="当前修订暂不可用，正在显示历史快照"
       action={<Button onClick={refreshLatest}>重试</Button>} />}
     {!historical && <PolicyMigrationAlerts id={id} alerts={migrationAlerts} policies={policies}

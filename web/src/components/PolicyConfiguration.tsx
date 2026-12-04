@@ -32,6 +32,14 @@ function itemSpan(id: SectionId, label: string, grid: boolean) {
   return 1;
 }
 
+export function PolicyMigrationDirection({ sourcePool, targetPool }: { sourcePool: string; targetPool: string }) {
+  return <div className="rbh-policy-migration-direction">
+    <div><span>源池</span><strong><DatabaseOutlined className="rbh-policy-pool-icon" aria-hidden="true" />{sourcePool || EMPTY_TEXT}</strong></div>
+    <span className="rbh-policy-migration-arrow" aria-hidden="true">→</span>
+    <div><span>目标池</span><strong><DatabaseOutlined className="rbh-policy-pool-icon" aria-hidden="true" />{targetPool || EMPTY_TEXT}</strong></div>
+  </div>;
+}
+
 export function PolicyConfiguration({
   values, settings, confirmed = 5, omitBasics = false, layout = 'vertical', filesystemNames, basicItems,
 }: {
@@ -89,11 +97,7 @@ export function PolicyConfiguration({
       const fieldClass = section === 'basics' && label === '描述' ? 'rbh-policy-config-description' : undefined;
       return <div key={label} className={fieldClass}>
         <dt>{section === 'basics' && label === '源池 → 目标池' ? '迁移方向' : label}</dt>
-        <dd>{section === 'basics' && label === '源池 → 目标池' ? <div className="rbh-policy-migration-direction">
-          <div><span>源池</span><strong><DatabaseOutlined className="rbh-policy-pool-icon" aria-hidden="true" />{sourcePool || EMPTY_TEXT}</strong></div>
-          <span className="rbh-policy-migration-arrow" aria-hidden="true">→</span>
-          <div><span>目标池</span><strong><DatabaseOutlined className="rbh-policy-pool-icon" aria-hidden="true" />{targetPool || EMPTY_TEXT}</strong></div>
-        </div> : value}</dd>
+        <dd>{section === 'basics' && label === '源池 → 目标池' ? <PolicyMigrationDirection sourcePool={sourcePool} targetPool={targetPool} /> : value}</dd>
       </div>;
     })}</dl>;
     const roundLabels = ['每轮最多安排迁移的文件数', '每轮最多迁移尝试次数', '每轮安排迁移的文件总大小上限', '评估完成后最多执行多久'];

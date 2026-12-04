@@ -235,3 +235,9 @@
 
 /* 告警前仅保留页面的 16px gap，避免与统计条段后边距叠加。 */
 .rbh-policy-statistics:has(+ .rbh-policy-alert-unavailable) { margin-bottom: 0; }
+
+@media (max-width: 575px) {
+  .rbh-policy-configuration-design .rbh-policy-config-basics .rbh-policy-config-fields > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .rbh-policy-migration-direction { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .rbh-policy-migration-arrow { transform: rotate(90deg); }
+}
