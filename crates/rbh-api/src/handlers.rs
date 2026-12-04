@@ -1282,6 +1282,7 @@ pub(crate) enum ApiError {
     BadRequest(String),
     NotFound(String),
     ServiceUnavailable(String),
+    Database(sqlx::Error),
     Internal(String),
 }
 
@@ -1357,6 +1358,10 @@ impl IntoResponse for ApiError {
             ApiError::ServiceUnavailable(msg) => (StatusCode::SERVICE_UNAVAILABLE, msg.clone()),
             ApiError::Policy(e) => {
                 tracing::error!(error = %e, "policy error");
+                (StatusCode::INTERNAL_SERVER_ERROR, "internal error".to_string())
+            }
+            ApiError::Database(error) => {
+                tracing::error!(%error, "database error");
                 (StatusCode::INTERNAL_SERVER_ERROR, "internal error".to_string())
             }
             ApiError::Internal(msg) => {
