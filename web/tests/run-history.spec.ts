@@ -342,7 +342,7 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
   const listRequests: URLSearchParams[] = [];
   await page.route(/\/api\/runs(?:\?|$)/, (route) => {
     listRequests.push(new URL(route.request().url()).searchParams);
-    return route.fulfill({ json: { items: [run, second], nextCursor: null } });
+    return route.fulfill({ json: { items: [{ ...run, policyName: 'a'.repeat(253) }, second], nextCursor: null } });
   });
   await page.route(`**/api/runs/${run.idExact}`, (route) => {
     detailReads += 1;
@@ -367,11 +367,16 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
   await expect(first.getByRole('cell').first()).toHaveCSS('cursor', 'text');
   await expect(first.getByRole('link', { name: `运行 ${run.idExact} 详情`, exact: true })).toHaveText('详情');
   await page.setViewportSize({ width: 390, height: 844 });
-  const action = first.getByRole('link', { name: `运行 ${run.idExact} 详情`, exact: true });
-  await expect.poll(async () => {
-    const box = await action.boundingBox();
-    return box ? box.x >= 0 && box.x + box.width <= 390 : false;
-  }).toBe(true);
+  for (const id of [run.idExact, second.idExact]) {
+    const action = row(id).getByRole('link', { name: `运行 ${id} 详情`, exact: true });
+    await expect(action).toHaveText('详情');
+    await expect.poll(() => action.evaluate(el => {
+      const table = el.closest('.ant-table-content')!;
+      const container = table.getBoundingClientRect();
+      const link = el.getBoundingClientRect();
+      return table.scrollLeft === 0 && link.left >= container.left && link.right <= container.left + table.clientWidth;
+    })).toBe(true);
+  }
   await page.setViewportSize({ width: 1280, height: 720 });
   await first.hover();
   await expect(first.getByRole('cell').first()).toHaveCSS('background-color', 'rgb(250, 250, 250)');

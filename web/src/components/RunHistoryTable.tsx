@@ -25,7 +25,7 @@ const columns = (detailQuery: string, active: ColumnFilters, compact: boolean): 
     render: (_, row) => <span style={compact ? { display: 'inline-block', maxWidth: 48, overflowWrap: 'anywhere' } : undefined}>{row.idExact}</span> },
   { title: '修订版策略', width: compact ? 96 : 260, render: (_, row) => (
     <Tooltip title="点击查看修订版策略详情">
-      <Link to={policyDetailsPath(row.policyIdExact, row.revisionExact)}>
+      <Link style={compact ? { display: 'inline-block', maxWidth: 72, overflowWrap: 'anywhere' } : undefined} to={policyDetailsPath(row.policyIdExact, row.revisionExact)}>
         {row.policyName ?? `策略 #${row.policyIdExact}`} · 修订 {row.revisionExact}
       </Link>
     </Tooltip>
