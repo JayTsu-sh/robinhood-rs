@@ -1155,7 +1155,9 @@ test('revision lookup is bounded and navigates historical snapshots while preser
   await expect(detail.getByText('snapshot-1', { exact: true })).toBeVisible();
   expect(requested).toContain('1');
   await detail.getByRole('button', { name: '切换修订', exact: true }).click();
-  await expect(page.locator('.ant-select-dropdown:visible').getByText(`修订 ${current}`, { exact: true })).toBeVisible();
+  const longestOption = page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: `修订 ${current}` });
+  await expect(longestOption).toBeVisible();
+  await expect.poll(() => longestOption.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await expect(page.locator('.ant-select-dropdown:visible .ant-select-item-option-selected')).toHaveAttribute('title', '修订 1');
   await detail.getByRole('button', { name: '切换修订', exact: true }).click();
   await detail.getByRole('link', { name: '查看当前修订' }).click();
@@ -1485,4 +1487,28 @@ for (const mismatch of ['current', 'snapshot']) {
       await expect(page.locator('.ant-select-dropdown:visible').getByText('修订 99', { exact: true })).toHaveCount(0);
     }
   });
+}
+
+for (const id of ['42', '9007199254740993', '18446744073709551615']) {
+  for (const historical of [false, true]) {
+    test(`zero-padded policy ID ${id} preserves ${historical ? 'historical' : 'current'} identity`, async ({ page }) => {
+      const record = (revision: string) => ({ idExact: id, revisionExact: revision,
+        definition: { metadata: { name: 'padded-identity', description: 'valid snapshot' },
+          spec: { enabled: true, target: { filesystem: 'lab-a' }, trigger: { type: 'manual' }, rules: { entries: [] } } } });
+      await page.route('**/api/policies?*', route => route.fulfill({ json: [] }));
+      await page.route('**/api/filesystems', route => route.fulfill({ json: [] }));
+      await page.route('**/api/filesystems/management', route => route.fulfill({ json: { resources: [], availableMounts: [], canCreateMount: false } }));
+      await page.route(/\/api\/policies\/000[0-9]+(?:\/revisions\/3)?(?:\?|$)/, route =>
+        route.fulfill({ json: record(new URL(route.request().url()).pathname.endsWith('/revisions/3') ? '3' : '7') }));
+      await page.goto(`/console/#/policies/000${id}${historical ? '/revisions/3' : ''}`);
+      const detail = drawerTitle(page, 'padded-identity');
+      await expect(detail.getByText('valid snapshot', { exact: true })).toBeVisible();
+      await expect(detail.getByText('策略响应 ID 不匹配')).toHaveCount(0);
+      if (historical) {
+        await expect(detail.getByRole('link', { name: '查看当前修订' })).toBeVisible();
+        await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+        await expect(page.locator('.ant-select-dropdown:visible').getByText('修订 7', { exact: true })).toBeVisible();
+      }
+    });
+  }
 }

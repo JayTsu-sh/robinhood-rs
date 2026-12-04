@@ -133,24 +133,27 @@ type Props = {
  */
 export default function PolicyDetailDrawer({ id, revision, filesystemNames, policies, migrationAlerts, onClose }: Props) {
   const historical = revision !== undefined;
+  // The backend accepts zero-padded u64 paths; strip only leading zeros,
+  // without converting through Number and losing 64-bit precision.
+  const expectedId = /^[0-9]+$/.test(id) ? id.replace(/^0+(?=[0-9])/, '') : id;
   const load = useCallback(async (signal: AbortSignal) => {
     const policy = await getPolicy(id, signal, revision, true);
-    if (policy.idExact !== id) throw new Error('策略响应 ID 不匹配');
+    if (policy.idExact !== expectedId) throw new Error('策略响应 ID 不匹配');
     return policy;
-  }, [id, revision]);
+  }, [id, revision, expectedId]);
   const { state, refresh } = useInventory(load, load, { keepPrevious: true, queueRefresh: true });
   // Supplementary discovery has its own lifetime; a slow current endpoint
   // must never delay a historical snapshot or its error response.
   const loadLatest = useCallback(async (signal: AbortSignal) => {
     try {
       const policy = historical ? await getPolicy(id, signal) : undefined;
-      if (policy && policy.idExact !== id) throw new Error('策略响应 ID 不匹配');
+      if (policy && policy.idExact !== expectedId) throw new Error('策略响应 ID 不匹配');
       return { id, historical, policy, error: undefined };
     } catch (error) {
       if (signal.aborted) throw error;
       return { id, historical, policy: undefined, error: requestError(error) };
     }
-  }, [id, historical]);
+  }, [id, historical, expectedId]);
   const { state: latestState, refresh: refreshLatest } = useInventory(loadLatest);
   const latest = latestState.status === 'ready' && latestState.data.id === id
     && latestState.data.historical === historical ? latestState.data : undefined;
@@ -202,7 +205,7 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
         className="rbh-policy-revision-select"
         style={{ width: `${Math.max(row.revisionExact.length, 1) + 2.5}em`, minWidth: 0 }}
         aria-label="历史修订"
-        popupMatchSelectWidth={Math.max(160, row.revisionExact.length * 8 + 64)}
+        popupMatchSelectWidth={Math.max(160, ...revisionOptions.map(({ label }) => label.length * 14 + 32))}
         open={revisionOpen}
         onOpenChange={(open) => { if (!open) setRevisionOpen(false); }}
         suffixIcon={null}
