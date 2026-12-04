@@ -366,7 +366,8 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
   await expect(first).toHaveCSS('cursor', 'pointer');
   await expect(first.getByRole('cell').first()).toHaveCSS('cursor', 'text');
   await expect(first.getByRole('link', { name: `运行 ${run.idExact} 详情`, exact: true })).toHaveText('详情');
-  await page.setViewportSize({ width: 390, height: 844 });
+  for (const width of [390, 600, 1280]) {
+  await page.setViewportSize({ width, height: 844 });
   for (const id of [run.idExact, second.idExact]) {
     const action = row(id).getByRole('link', { name: `运行 ${id} 详情`, exact: true });
     await expect(action).toHaveText('详情');
@@ -376,6 +377,7 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
       const link = el.getBoundingClientRect();
       return table.scrollLeft === 0 && link.left >= container.left && link.right <= container.left + table.clientWidth;
     })).toBe(true);
+  }
   }
   await page.setViewportSize({ width: 1280, height: 720 });
   await first.hover();
