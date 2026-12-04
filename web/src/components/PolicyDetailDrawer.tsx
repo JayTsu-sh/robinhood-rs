@@ -206,6 +206,8 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
         style={{ width: `${Math.max(row.revisionExact.length, 1) + 2.5}em`, minWidth: 0 }}
         aria-label="历史修订"
         popupMatchSelectWidth={Math.max(160, ...revisionOptions.map(({ label }) => label.length * 14 + 32))}
+        styles={{ popup: { root: { maxWidth: 'calc(100vw - 16px)' } } }}
+        classNames={{ popup: { root: 'rbh-policy-revision-popup' } }}
         open={revisionOpen}
         onOpenChange={(open) => { if (!open) setRevisionOpen(false); }}
         suffixIcon={null}

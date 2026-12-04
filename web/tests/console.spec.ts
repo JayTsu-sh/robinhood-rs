@@ -1158,6 +1158,18 @@ test('revision lookup is bounded and navigates historical snapshots while preser
   const longestOption = page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: `修订 ${current}` });
   await expect(longestOption).toBeVisible();
   await expect.poll(() => longestOption.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const expectPopupFits = async () => {
+    for (const width of [320, 390, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect.poll(() => page.locator('.ant-select-dropdown:visible').evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return Math.max(0, -box.left, box.right - window.innerWidth);
+      }), { message: `修订弹层超出 ${width}px 视口的像素数` }).toBeLessThanOrEqual(0);
+      await expect.poll(() => longestOption.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
+  };
+  await expectPopupFits();
+
   await expect(page.locator('.ant-select-dropdown:visible .ant-select-item-option-selected')).toHaveAttribute('title', '修订 1');
   await detail.getByRole('button', { name: '切换修订', exact: true }).click();
   await detail.getByRole('link', { name: '查看当前修订' }).click();
@@ -1165,6 +1177,9 @@ test('revision lookup is bounded and navigates historical snapshots while preser
   await detail.getByRole('heading', { name: '策略配置', exact: true }).scrollIntoViewIfNeeded();
   await expect(detail.getByText(`snapshot-${current}`, { exact: true })).toBeVisible();
   expect(requested.at(-1)).toBe(current);
+  await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+  await expectPopupFits();
+  await detail.getByRole('button', { name: '切换修订', exact: true }).click();
 });
 
 test('run history disables pagination during delayed page loads and prevents duplicate requests on consecutive Next clicks', async ({ page }) => {

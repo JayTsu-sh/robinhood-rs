@@ -241,3 +241,8 @@
   .rbh-policy-migration-direction { flex-direction: column; align-items: flex-start; gap: 4px; }
   .rbh-policy-migration-arrow { transform: rotate(90deg); }
 }
+
+/* 窄屏弹层靠视口左侧展示，避免标题区重排后沿用旧的横向定位。 */
+@media (max-width: 575px) {
+  .rbh-policy-revision-popup { left: 8px !important; right: auto !important; }
+}
