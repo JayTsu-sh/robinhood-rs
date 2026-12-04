@@ -1173,10 +1173,10 @@ test('detail routes reuse the list instance and refresh lists exactly once on cl
 
   // /runs：打开详情不重取列表，关闭恰好 +1。
   await page.goto('/console/#/runs');
-  await expect(page.getByRole('link', { name: '#7', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: '7', exact: true })).toBeVisible();
   await settle();
   const runsBase = runListReads;
-  await page.getByRole('link', { name: '#7', exact: true }).click();
+  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: '7', exact: true }) }).getByRole('link', { name: '详情', exact: true }).click();
   const runDrawer = drawerTitle(page, '运行 #7');
   await expect(runDrawer).toBeVisible();
   await expectSettledCount(() => runListReads, runsBase);
