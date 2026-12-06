@@ -19,19 +19,31 @@ type ColumnFilters = {
   onFilter: (key: 'state' | 'activationMode', value?: string) => void;
 };
 
+const runDetailUrl = (id: string, detailQuery: string) =>
+  `${runDetailsPath(id)}${detailQuery ? `?${detailQuery}` : ''}`;
+
 const columns = (detailQuery: string, active: ColumnFilters, compact: boolean): ProColumns<RunHistory>[] => [
-  { title: 'ID', width: compact ? 72 : 48,
+  { title: 'ID', width: compact ? 80 : 96,
     onCell: () => ({ style: { cursor: 'text' }, onClick: (event) => event.stopPropagation() }),
-    render: (_, row) => <span style={compact ? { display: 'inline-block', maxWidth: 48, overflowWrap: 'anywhere' } : undefined}>{row.idExact}</span> },
+    render: (_, row) => (
+      <span style={{ display: 'inline-block', maxWidth: '100%', overflowWrap: 'anywhere', fontVariantNumeric: 'tabular-nums' }}>
+        {row.idExact}
+      </span>
+    ) },
   { title: '修订版策略', width: compact ? 96 : 260, render: (_, row) => (
-    <Tooltip title="点击查看修订版策略详情">
-      <Link style={{ display: 'inline-block', maxWidth: compact ? 72 : 228, overflowWrap: 'anywhere' }} to={policyDetailsPath(row.policyIdExact, row.revisionExact)}>
+    <Tooltip title={`${row.policyName ?? `策略 #${row.policyIdExact}`} · 修订 ${row.revisionExact}（点击查看修订版策略详情）`}>
+      <Link
+        style={compact
+          ? { display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden', maxWidth: 72, overflowWrap: 'anywhere' }
+          : { display: 'inline-block', maxWidth: 228, overflowWrap: 'anywhere' }}
+        to={policyDetailsPath(row.policyIdExact, row.revisionExact)}
+      >
         {row.policyName ?? `策略 #${row.policyIdExact}`} · 修订 {row.revisionExact}
       </Link>
     </Tooltip>
   ) },
   { title: '操作', key: 'actions', width: compact ? 64 : 90, render: (_, row) => (
-    <Link aria-label={`运行 ${row.idExact} 详情`} to={`${runDetailsPath(row.idExact)}${detailQuery ? `?${detailQuery}` : ''}`}>详情</Link>
+    <Link aria-label={`运行 ${row.idExact} 详情`} to={runDetailUrl(row.idExact, detailQuery)}>详情</Link>
   ) },
   {
     title: '触发 / 模式', key: 'activationMode', width: 140,
@@ -179,6 +191,7 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
     activationMode: filter.activationMode,
     onFilter: (key, value) => apply({ ...filter, [key]: value }),
   }, screens.xs === true);
+  const tableWidth = tableColumns.reduce((sum, column) => sum + (typeof column.width === 'number' ? column.width : 0), 0);
 
   function apply(values: RunFilters) {
     setParams(executionFilters(params, {
@@ -199,7 +212,7 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
           <div key="search" className="rbh-runs-toolbar">
             <RunFilterForm key={filterKey} filter={filter} policyId={policyId} apply={apply} inline refresh={refresh} />
           </div>,
-        ] : false} pagination={false} scroll={{ x: 1280 }}
+        ] : false} pagination={false} scroll={{ x: tableWidth }}
         onChange={(_, tableFilters) => {
           const nextState = tableFilters.state?.[0] == null ? undefined : String(tableFilters.state[0]);
           const nextMode = tableFilters.activationMode?.[0] == null ? undefined : String(tableFilters.activationMode[0]);
@@ -218,7 +231,7 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
             // 行内链接、按钮、下拉与分页保持各自语义，不触发整行导航。
             const target = event.target as HTMLElement;
             if (target.closest('a, button, input, select, textarea, [role="button"], .ant-dropdown-trigger, .ant-select, .ant-pagination')) return;
-            navigate(`${runDetailsPath(row.idExact)}${detailQuery ? `?${detailQuery}` : ''}`);
+            navigate(runDetailUrl(row.idExact, detailQuery));
           },
         }) : undefined}
         locale={{

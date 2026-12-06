@@ -270,7 +270,7 @@ export default function Policies() {
     (!policyId || String(row.id) === policyId) &&
     matchesStatus(row) &&
     matchesQuery([row.name, row.id, row.filesystem, policyFilesystemLabel(names, row.filesystem), row.sourcePool, row.targetPool]) &&
-    (applied.runState === 'all' || (row.latestRun?.state ?? 'never') === applied.runState),
+    (applied.runState === 'all' || row.latestRun?.state === applied.runState),
   );
   function toggleStatusFilter(target: 'enabled' | 'disabled') {
     const next = new URLSearchParams(params);

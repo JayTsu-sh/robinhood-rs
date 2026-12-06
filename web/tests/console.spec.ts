@@ -356,11 +356,10 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await row.getByRole('button', { name: '更多操作' }).click();
   const moreMenu = page.locator('.ant-dropdown-menu');
   await expect(moreMenu.getByRole('menuitem', { name: '查看执行记录', exact: true })).toBeVisible();
-  for (const name of ['查看执行记录', '删除']) {
-    const item = moreMenu.getByRole('menuitem', { name, exact: true });
-    const disabled = await item.getAttribute('aria-disabled') === 'true';
-    await expect(item).toHaveCSS('color', disabled ? 'rgba(0, 0, 0, 0.25)' : 'rgb(42, 104, 191)');
-  }
+  await expect(moreMenu.getByRole('menuitem', { name: '查看执行记录', exact: true })).toHaveCSS('color', 'rgb(42, 104, 191)');
+  const deleteItem = moreMenu.getByRole('menuitem', { name: '删除', exact: true });
+  const deleteDisabled = await deleteItem.getAttribute('aria-disabled') === 'true';
+  await expect(deleteItem).toHaveCSS('color', deleteDisabled ? 'rgba(0, 0, 0, 0.25)' : 'rgb(206, 17, 38)');
   await expect(row.getByRole('button', { name: '更多操作' })).toHaveCSS('color', 'rgb(42, 104, 191)');
   await expect(moreMenu.getByRole('menuitem', { name: '运行记录' })).toHaveCount(0);
   await page.keyboard.press('Escape');
@@ -458,7 +457,7 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   const confirm = dialog.getByRole('button', { name: '删除' });
   const submitWithToken = async () => {
     await row.getByRole('button', { name: '更多操作' }).click();
-    await expect(deleteButton).toHaveCSS('color', 'rgb(42, 104, 191)');
+    await expect(deleteButton).toHaveCSS('color', 'rgb(206, 17, 38)');
     await deleteButton.click();
     await expect(dialog).toContainText('按访问时间降温');
     await confirm.click();

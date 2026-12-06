@@ -224,6 +224,6 @@
 /* 分层策略操作列的更多入口与文字操作统一使用主色。 */
 .rbh-policy-actions .rbh-action-more { color: var(--rbh-color-primary); }
 
-.rbh-policy-actions-menu.ant-dropdown-menu .ant-dropdown-menu-item:not(.ant-dropdown-menu-item-disabled) {
+.rbh-policy-actions-menu.ant-dropdown-menu .ant-dropdown-menu-item:not(.ant-dropdown-menu-item-disabled):not(.ant-dropdown-menu-item-danger) {
   color: var(--rbh-color-primary);
 }

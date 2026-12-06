@@ -121,7 +121,7 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await page.getByRole('button', { name: '上一页' }).click();
   await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '1' })).toBeVisible();
   await expect(page.getByRole('cell', { name: `${run.idExact}`, exact: true })).toBeVisible();
-  const pendingRow = page.getByRole('row').filter({ hasText: `${run.idExact}` });
+  const pendingRow = page.getByRole('row').filter({ has: page.getByRole('cell', { name: run.idExact, exact: true }) });
   await expect(pendingRow).toContainText('已停止安排新迁移');
   await expect(pendingRow.getByText('失败 1 个', { exact: true })).toBeVisible();
   await expect(pendingRow.getByText('结果待确认 1 个', { exact: true })).toBeVisible();
@@ -278,8 +278,8 @@ test('execution history opens a pinned run and refreshes operations after dispat
   const listReadsBeforeClose = listQueries;
   await detail.getByRole('button', { name: '关闭抽屉' }).click();
   await expect(detail).toHaveCount(0);
-  // 关闭只剔除抽屉自己的 query，列表筛选（policyName=执行时）完整保留。
-  await expect(page).toHaveURL(/#\/runs\?policyName=[^&]+$/);
+  // 关闭只剔除抽屉自己的 query，列表筛选完整回到打开前的地址。
+  await expect.poll(() => page.url()).toBe(listUrl);
   // 关闭详情统一补偿一次列表刷新（页头刷新之外不重复），稳定窗口内不得再有迟到请求。
   await expectSettledCount(() => listQueries, listReadsBeforeClose + 1);
 });
@@ -334,7 +334,7 @@ test('an enforced run deferred before evaluation reports zero operations', async
 test('clicking a run row opens the detail drawer once and keeps inline links intact', async ({ page }) => {
   const second = { ...run, idExact: '401', policyIdExact: '43', revisionExact: '1', policyName: '第二条策略',
     state: 'running', isPoolMigration: false, reason: 'filesystem_hsm_outstanding_limit' };
-  let detailReads = 0;
+  const detailReads: string[] = [];
   await page.route('**/api/runs/summary', (route) => route.fulfill({ json: {
     total: 0, queued: 0, running: 0, paused: 0, ended: 0,
     exceptionRuns: 0, completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
@@ -344,9 +344,11 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
     listRequests.push(new URL(route.request().url()).searchParams);
     return route.fulfill({ json: { items: [{ ...run, policyName: 'a'.repeat(253) }, second], nextCursor: null } });
   });
-  await page.route(`**/api/runs/${run.idExact}`, (route) => {
-    detailReads += 1;
-    return route.fulfill({ json: { ...run, hasPendingOperations: false, operationResults: {
+  await page.route((url) => url.pathname !== '/api/runs/summary' && /^\/api\/runs\/[^/]+$/.test(url.pathname), (route) => {
+    const id = new URL(route.request().url()).pathname.split('/').pop()!;
+    detailReads.push(id);
+    const source = id === second.idExact ? second : run;
+    return route.fulfill({ json: { ...source, hasPendingOperations: false, operationResults: {
       matchedCount: 0, pendingCount: 0, completedLogicalBytes: '0', byState: {},
     } } });
   });
@@ -360,24 +362,44 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
 
   await page.goto('/console/#/runs?policyName=执行时');
   const panel = page.locator('.rbh-runs-table-plain');
-  const row = (id: string) => panel.getByRole('row').filter({ hasText: `${id}` });
+  const row = (id: string) => panel.getByRole('row').filter({ has: page.getByRole('cell', { name: id, exact: true }) });
   const first = row(run.idExact);
   await expect(row(second.idExact)).toContainText('等待其他 Lustre 操作完成');
   await expect(first).toHaveCSS('cursor', 'pointer');
   await expect(first.getByRole('cell').first()).toHaveCSS('cursor', 'text');
   await expect(first.getByRole('link', { name: `运行 ${run.idExact} 详情`, exact: true })).toHaveText('详情');
   for (const width of [390, 600, 1280]) {
-  await page.setViewportSize({ width, height: 844 });
-  for (const id of [run.idExact, second.idExact]) {
-    const action = row(id).getByRole('link', { name: `运行 ${id} 详情`, exact: true });
-    await expect(action).toHaveText('详情');
-    await expect.poll(() => action.evaluate(el => {
-      const table = el.closest('.ant-table-content')!;
-      const container = table.getBoundingClientRect();
-      const link = el.getBoundingClientRect();
-      return table.scrollLeft === 0 && link.left >= container.left && link.right <= container.left + table.clientWidth;
+    await page.setViewportSize({ width, height: 844 });
+    for (const id of [run.idExact, second.idExact]) {
+      const action = row(id).getByRole('link', { name: `运行 ${id} 详情`, exact: true });
+      await expect(action).toHaveText('详情');
+      await expect.poll(() => action.evaluate((el) => {
+        const table = el.closest('.ant-table-content')!;
+        const container = table.getBoundingClientRect();
+        const link = el.getBoundingClientRect();
+        return table.scrollLeft === 0
+          && link.width > 0
+          && link.left >= container.left && link.right <= container.left + table.clientWidth
+          && link.left >= 0 && link.right <= document.documentElement.clientWidth
+          && link.top >= 0 && link.bottom <= document.documentElement.clientHeight;
+      })).toBe(true);
+      await expect.poll(() => action.evaluate((el) => {
+        const link = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(link.left + link.width / 2, link.top + link.height / 2);
+        return hit === el || el.contains(hit);
+      })).toBe(true);
+    }
+    const idCell = first.getByRole('cell').first();
+    await expect.poll(() => idCell.evaluate((cell) => {
+      const value = cell.querySelector('span');
+      if (!value) return false;
+      const valueRect = value.getBoundingClientRect();
+      const cellRect = cell.getBoundingClientRect();
+      const policyRect = cell.nextElementSibling?.getBoundingClientRect();
+      return valueRect.right <= cellRect.right + 1
+        && cell.scrollWidth <= cell.clientWidth + 1
+        && (!policyRect || valueRect.right <= policyRect.left + 1);
     })).toBe(true);
-  }
   }
   await page.setViewportSize({ width: 1280, height: 720 });
   await first.hover();
@@ -433,19 +455,19 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
   await expect(detailHeader.getByRole('heading', { name: `运行 #${run.idExact}`, exact: true })).toHaveCount(1);
   await expect(detailHeader.locator('.rbh-drawer-detail-title')).toHaveText(`运行 #${run.idExact}`);
   await expect(detailHeader.locator('.rbh-drawer-detail-subtitle')).toHaveText('执行时的策略');
-  await expect.poll(() => detailReads).toBe(1);
+  await expect.poll(() => detailReads.length).toBe(1);
   const target = await page.evaluate(() => window.location.hash);
   expect(target.startsWith(`#/runs/${run.idExact}?`)).toBe(true);
   expect(new URLSearchParams(target.split('?')[1]).get('policyName')).toBe('执行时');
-  await expect.poll(() => detailReads).toBe(1);
+  await expect.poll(() => detailReads.length).toBe(1);
 
   await detail.getByRole('button', { name: '关闭抽屉' }).click();
   await expect(detail).toHaveCount(0);
 
   // 点行内策略链接：由链接自己的导航生效，整行 handler 不得再补一次运行详情导航。
-  await row('401').getByRole('link', { name: /第二条策略/ }).click();
+  await row(second.idExact).getByRole('link', { name: /第二条策略/ }).click();
   await expect(page).toHaveURL(/#\/policies\/43\/revisions\/1/);
-  expect(detailReads).toBe(1);
+  expect(detailReads).toEqual([run.idExact]);
 });
 
 test('runs page and active run controls omit operator approval UI while keeping pause, resume, and cancel', async ({ page }) => {
@@ -653,6 +675,7 @@ test('closing a run opened from the second page keeps the page number', async ({
   await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '2' })).toBeVisible();
   await expect(page.getByRole('cell', { name: '701', exact: true })).toBeVisible();
   const readsBeforeOpen = listRequests.length;
+  const pageTwoFilters = new URLSearchParams(listRequests.at(-1)!);
 
   await page.getByRole('row').filter({ has: page.getByRole('cell', { name: '701', exact: true }) }).getByRole('link', { name: /^运行 .+ 详情$/ }).click();
   const detail = drawerTitle(page, '运行 #701');
@@ -666,7 +689,7 @@ test('closing a run opened from the second page keeps the page number', async ({
   await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '2' })).toBeVisible();
   await expect(page.getByRole('cell', { name: '701', exact: true })).toBeVisible();
   await expect.poll(() => listRequests.length).toBe(readsBeforeOpen + 1);
-  expect(listRequests.at(-1)?.get('page')).toBe('2');
+  expect(Object.fromEntries(new URLSearchParams(listRequests.at(-1)!))).toEqual(Object.fromEntries(pageTwoFilters));
 });
 
 test('closing a paused run refreshes statistics and the list row together', async ({ page }) => {
