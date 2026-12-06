@@ -10,11 +10,13 @@ import RightDrawerDetail from '@/components/RightDrawerDetail';
 import { policyPoolPair, readEditablePolicy } from '@/domain/tieringPolicy';
 import { migrationRisks } from '@/domain/migrationAlerts';
 import { getRunStatistics, runDetailsPath } from '@/services/executions';
-import { getPolicy, policyDetailsPath, type MigrationAlert, type PolicyRevision } from '@/services/policies';
+import { canonicalPolicyNumber, getPolicy, policyDetailsPath, type MigrationAlert, type PolicyRevision } from '@/services/policies';
 import { policyFilesystemLabel } from '@/services/resourceManagement';
 import { filesystemDetailsPath, type TieringPolicy } from '@/services/tiering';
-import { requestError, useInventory } from '@/services/useInventory';
+import { useInventory } from '@/services/useInventory';
 import { usePolicyEvents } from '@/services/usePolicyEvents';
+
+const maxRevision = '18446744073709551615';
 
 /** 最近 50 个修订；更早版本通过输入精确修订号查找，始终限制分配量。 */
 function historyRevisionOptions(revisionExact: string, selected: string, search: string) {
@@ -133,31 +135,27 @@ type Props = {
  */
 export default function PolicyDetailDrawer({ id, revision, filesystemNames, policies, migrationAlerts, onClose }: Props) {
   const historical = revision !== undefined;
-  // The backend accepts zero-padded u64 paths; strip only leading zeros,
-  // without converting through Number and losing 64-bit precision.
-  const expectedId = /^[0-9]+$/.test(id) ? id.replace(/^0+(?=[0-9])/, '') : id;
-  const load = useCallback(async (signal: AbortSignal) => {
-    const policy = await getPolicy(id, signal, revision, true);
-    if (policy.idExact !== expectedId) throw new Error('策略响应 ID 不匹配');
+  const loadVerifiedPolicy = useCallback(async (signal: AbortSignal, requestedRevision?: string, includeLatestRun = false) => {
+    const policy = await getPolicy(id, signal, requestedRevision, includeLatestRun);
+    if (policy.idExact !== id) throw new Error('策略响应 ID 不匹配');
+    const exact = policy.revisionExact;
+    if (typeof exact !== 'string' || !/^[1-9][0-9]{0,19}$/.test(exact)
+      || (exact.length === maxRevision.length && exact > maxRevision)) {
+      throw new Error('策略响应修订无效');
+    }
+    if (requestedRevision !== undefined && exact !== canonicalPolicyNumber(requestedRevision)) {
+      throw new Error('策略响应修订不匹配');
+    }
     return policy;
-  }, [id, revision, expectedId]);
+  }, [id]);
+  const load = useCallback((signal: AbortSignal) => loadVerifiedPolicy(signal, revision, true), [loadVerifiedPolicy, revision]);
   const { state, refresh } = useInventory(load, load, { keepPrevious: true, queueRefresh: true });
   // Supplementary discovery has its own lifetime; a slow current endpoint
   // must never delay a historical snapshot or its error response.
-  const loadLatest = useCallback(async (signal: AbortSignal) => {
-    try {
-      const policy = historical ? await getPolicy(id, signal) : undefined;
-      if (policy && policy.idExact !== expectedId) throw new Error('策略响应 ID 不匹配');
-      return { id, historical, policy, error: undefined };
-    } catch (error) {
-      if (signal.aborted) throw error;
-      return { id, historical, policy: undefined, error: requestError(error) };
-    }
-  }, [id, historical, expectedId]);
+  const loadLatest = useCallback(async (signal: AbortSignal) => historical ? loadVerifiedPolicy(signal) : undefined,
+    [historical, loadVerifiedPolicy]);
   const { state: latestState, refresh: refreshLatest } = useInventory(loadLatest);
-  const latest = latestState.status === 'ready' && latestState.data.id === id
-    && latestState.data.historical === historical ? latestState.data : undefined;
-  const latestPolicy = historical ? latest?.policy : undefined;
+  const latestPolicy = latestState.status === 'ready' && latestState.data?.idExact === id ? latestState.data : undefined;
   const [refreshKey, setRefreshKey] = useState(0);
   // SSE 刷新：详情与运行统计一起重读。
   const refreshAll = useCallback(() => {
@@ -232,8 +230,8 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
     </span>
   );
   const notices = <>
-    {historical && row && !latest && <Typography.Text type="secondary" role="status">正在读取当前修订</Typography.Text>}
-    {historical && row && latest && latest.error !== undefined && <Alert type="warning" showIcon
+    {historical && row && latestState.status === 'loading' && <Typography.Text type="secondary" role="status">正在读取当前修订</Typography.Text>}
+    {historical && row && latestState.status === 'error' && <Alert type="warning" showIcon
       message="当前修订暂不可用，正在显示历史快照"
       action={<Button onClick={refreshLatest}>重试</Button>} />}
     {!historical && <PolicyMigrationAlerts id={id} alerts={migrationAlerts} policies={policies}

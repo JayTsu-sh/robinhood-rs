@@ -14,7 +14,7 @@ import PolicyExecutionActions from '@/components/PolicyExecutionActions';
 import { StatisticInline, statisticIcon, type StatisticItem } from '@/components/Statistic';
 import { migrationRisks } from '@/domain/migrationAlerts';
 import { getRunStatistics, runDetailsPath, runHistoryPath, type LatestRun } from '@/services/executions';
-import { listMigrationAlerts, policyDetailsPath, policyEditPath, type MigrationAlert } from '@/services/policies';
+import { canonicalPolicyNumber, listMigrationAlerts, policyDetailsPath, policyEditPath, type MigrationAlert } from '@/services/policies';
 import { filesystemDetailsPath, listTieringPolicies, type TieringPolicy } from '@/services/tiering';
 import { listResourceManagement, policyFilesystemLabel, policyFilesystemNames } from '@/services/resourceManagement';
 import { useInventory } from '@/services/useInventory';
@@ -130,7 +130,7 @@ export default function Policies() {
   const wizardId = editing?.[1];
   const detail = !wizardActive && splat
     ? /^([^/]+?)(?:\/revisions\/([^/]+))?$/.exec(splat) : null;
-  const detailId = detail?.[1];
+  const detailId = detail ? canonicalPolicyNumber(detail[1]) : undefined;
   const detailRevision = detail?.[2];
   const [params, setParams] = useSearchParams();
   const filesystem = params.get('filesystem');

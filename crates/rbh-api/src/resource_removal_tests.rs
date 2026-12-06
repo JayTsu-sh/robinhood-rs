@@ -1,4 +1,5 @@
-//! Isolated HTTP regression for MariaDB snapshot-conflict recovery.
+//! Isolated regressions for MariaDB conflicts during resource removal.
+use super::ApiError;
 use crate::{PolicyWriters, ResourceAdministration, handlers::scoped_api_tests::state_without_database_connection};
 use axum::http::{StatusCode, header::AUTHORIZATION};
 use axum_test::TestServer;
@@ -33,11 +34,30 @@ async fn snapshot_conflicts_retry_boundedly_and_keep_exhausted_intent_recoverabl
     server.add_header(AUTHORIZATION, "Bearer mount-rest-test");
     let counter = format!("snapshot_retry_{}", uuid::Uuid::new_v4().simple());
     let trigger = format!("trg_{counter}");
+    let reversal_trigger = format!("reverse_{counter}");
     // The nontransactional counter survives rollback. Keep the same trigger
     // and counter across cases so prepared DELETE statements remain valid.
     sqlx::query(&format!(
         "CREATE TABLE {counter} (filesystem_id VARCHAR(64) PRIMARY KEY,
          attempts BIGINT UNSIGNED NOT NULL, conflicts BIGINT UNSIGNED NOT NULL) ENGINE=MEMORY"
+    ))
+    .execute(entries.pool())
+    .await
+    .unwrap();
+    sqlx::query(&format!(
+        "CREATE TRIGGER {reversal_trigger} BEFORE UPDATE ON console_lustre_resources FOR EACH ROW
+         BEGIN
+           IF OLD.observer_id = UNHEX('{}')
+              AND JSON_UNQUOTE(JSON_EXTRACT(OLD.metadata, '$.removePending')) = 'true'
+              AND JSON_EXTRACT(NEW.metadata, '$.removePending') IS NULL
+              AND EXISTS (SELECT 1 FROM {counter} WHERE filesystem_id = OLD.filesystem_id) THEN
+             UPDATE {counter} SET attempts = attempts + 1 WHERE filesystem_id = OLD.filesystem_id;
+             IF (SELECT attempts <= conflicts FROM {counter} WHERE filesystem_id = OLD.filesystem_id) THEN
+               SIGNAL SQLSTATE 'HY000' SET MYSQL_ERRNO = 1020, MESSAGE_TEXT = 'injected intent conflict';
+             END IF;
+           END IF;
+         END",
+        hex::encode(observer.as_bytes())
     ))
     .execute(entries.pool())
     .await
@@ -60,7 +80,7 @@ async fn snapshot_conflicts_retry_boundedly_and_keep_exhausted_intent_recoverabl
     .await
     .unwrap();
 
-    for conflicts in [1u64, 3] {
+    for conflicts in [1u64, 2, 3] {
         let view = admin
             .seed_managed_registration(json!({
                 "name": "snapshot retry fixture",
@@ -76,7 +96,7 @@ async fn snapshot_conflicts_retry_boundedly_and_keep_exhausted_intent_recoverabl
             .unwrap();
         let endpoint = format!("/api/filesystems/management/{id}");
         let result = server.post(&endpoint).json(&json!({"action": "unmount"})).await;
-        if conflicts == 1 {
+        if conflicts < 3 {
             result.assert_status(StatusCode::NO_CONTENT);
         } else {
             result.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
@@ -93,6 +113,15 @@ async fn snapshot_conflicts_retry_boundedly_and_keep_exhausted_intent_recoverabl
             assert_eq!(
                 pending.0["removePending"], true,
                 "exhausted retries must retain recoverable intent"
+            );
+            let attempts: u64 = sqlx::query_scalar(&format!("SELECT attempts FROM {counter} WHERE filesystem_id = ?"))
+                .bind(id.as_str())
+                .fetch_one(entries.pool())
+                .await
+                .unwrap();
+            assert_eq!(
+                attempts, 3,
+                "one request must stop after the initial attempt and two retries"
             );
             server
                 .post(&endpoint)
@@ -116,11 +145,61 @@ async fn snapshot_conflicts_retry_boundedly_and_keep_exhausted_intent_recoverabl
                 .unwrap();
         assert_eq!(snapshots, 0);
     }
+    let fixture = admin
+        .seed_managed_registration(json!({
+            "name": "reversal retry fixture",
+            "mount": { "type": "managed", "filesystem": "testfs", "mgsNids": "192.0.2.1@tcp", "autoMount": false }
+        }))
+        .await;
+    let id = FileSystemId::new(fixture["id"].as_str().unwrap()).unwrap();
+    let mut resource = admin.records().await.unwrap().into_iter().find(|r| r.id == id).unwrap();
+    sqlx::query(&format!("INSERT INTO {counter} VALUES (?, 0, 1)"))
+        .bind(id.as_str())
+        .execute(entries.pool())
+        .await
+        .unwrap();
+    let mut unmount_calls = 0;
+    let result = admin
+        .remove_registration_with(&mut resource, &mut |_, registration, was_pending| {
+            assert!(registration.remove_pending);
+            assert!(!was_pending);
+            unmount_calls += 1;
+            Box::pin(async { Ok(Some("mount is busy".to_owned())) })
+        })
+        .await;
+    assert!(matches!(result, Err(ApiError::BadRequest(message)) if message == "mount is busy"));
+    assert_eq!(unmount_calls, 1);
+    let attempts: u64 = sqlx::query_scalar(&format!("SELECT attempts FROM {counter} WHERE filesystem_id = ?"))
+        .bind(id.as_str())
+        .fetch_one(entries.pool())
+        .await
+        .unwrap();
+    assert_eq!(attempts, 2, "the first intent reversal must conflict");
+    assert!(!resource.remove_pending);
+    assert!(
+        admin
+            .records()
+            .await
+            .unwrap()
+            .into_iter()
+            .any(|saved| saved == resource)
+    );
+    assert!(entries.get_filesystem(&id).await.unwrap().is_some());
+    assert!(observations.contains(&id));
+    server
+        .post(&format!("/api/filesystems/management/{id}"))
+        .json(&json!({"action": "unmount"}))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
     drop(server);
     // Close prepared-statement sessions before dropping trigger dependencies.
     entries.pool().close().await;
     let cleanup = sqlx::MySqlPool::connect(&database).await.unwrap();
     sqlx::query(&format!("DROP TRIGGER {trigger}"))
+        .execute(&cleanup)
+        .await
+        .unwrap();
+    sqlx::query(&format!("DROP TRIGGER {reversal_trigger}"))
         .execute(&cleanup)
         .await
         .unwrap();

@@ -978,7 +978,7 @@ test('hosts the add action in the table toolbar and keeps statistics compact at 
   await expect(panel.locator('.ant-pro-table-list-toolbar-container')).toHaveCSS('padding-bottom', '16px');
 });
 
-test('policy overview statistics coalesce repeated SSE notifications without starving delayed requests', async ({ page }, testInfo) => {
+test('zero-padded policy overview coalesces repeated SSE notifications without starving delayed requests', async ({ page }, testInfo) => {
   const sendPolicyEvent = await controlPolicyEvents(page);
   let totalRuns = 1;
   let latestRunId = 101;
@@ -1002,7 +1002,7 @@ test('policy overview statistics coalesce repeated SSE notifications without sta
     },
   };
 
-  await page.route(/\/api\/policies\/42(?:\?|$)/, (route) => route.fulfill({
+  await page.route(/\/api\/policies\/(?:000)?42(?:\?|$)/, (route) => route.fulfill({
     json: {
       id: 42,
       revision: 1,
@@ -1019,20 +1019,22 @@ test('policy overview statistics coalesce repeated SSE notifications without sta
   await page.route(/\/api\/runs\/summary(?:\?|$)/, async (route) => {
     // 运行统计属于详情抽屉；列表页仅展示策略启停数量。
     if (new URL(route.request().url()).searchParams.get('policyId') === '42') summaryRequests += 1;
+    const requestedTotal = totalRuns;
     await delay(250);
     return route.fulfill({
       json: {
-        total: totalRuns, queued: 0, running: 0, paused: 0, ended: totalRuns, exceptionRuns: 0,
+        total: requestedTotal, queued: 0, running: 0, paused: 0, ended: requestedTotal, exceptionRuns: 0,
         completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
       },
     });
   });
 
-  await page.goto('/console/#/policies/42');
+  await page.goto('/console/#/policies/00042');
   await expect(page.getByRole('heading', { name: 'sse-coalesce', exact: true })).toBeVisible();
   await expect(page.getByText('运行汇总', { exact: true })).toBeVisible();
   const overview = page.locator('.rbh-policy-run-overview');
   await expect(overview.getByRole('heading', { name: '运行汇总' })).toBeVisible();
+  await expect(overview.locator('.ant-statistic-content-value').first()).toHaveText('1');
   await expect(overview.locator('.ant-statistic-title')).toHaveText(['运行次数', '已完成文件数', '处理失败', '已完成文件大小']);
   await expect(overview.locator('.ant-statistic-content').first()).toHaveCSS('font-size', '24px');
   await expect(page.getByRole('tab', { name: '运行概览', exact: true })).toHaveCount(0);
@@ -1049,6 +1051,7 @@ test('policy overview statistics coalesce repeated SSE notifications without sta
   // 列表页在抽屉之下同样渲染统计条，断言必须限定到抽屉内，避免命中列表的数值。
   await expect(drawerTitle(page, 'sse-coalesce').locator('.ant-statistic-content-value').first())
     .toHaveText('5', { timeout: 5_000 });
+  expect(summaryRequests).toBeGreaterThan(1);
   expect(summaryRequests).toBeLessThanOrEqual(4);
   await page.screenshot({ path: testInfo.outputPath('policy-overview.png'), animations: 'disabled' });
 });
@@ -1378,7 +1381,7 @@ test('historical snapshot failure remains an error even when current policy is a
   await expect(detail.getByRole('combobox', { name: '历史修订' })).toHaveCount(0);
 });
 
-for (const delayedStatus of [200, 500]) {
+for (const delayedStatus of [200, 500, 'malformed revision']) {
   test(`historical snapshot renders before supplementary discovery completes (${delayedStatus})`, async ({ page }) => {
     const record = (revision: string) => ({ id: 42, idExact: '42', revisionExact: revision,
       definition: { metadata: { name: 'independent-history', description: 'snapshot is immediately readable' },
@@ -1400,6 +1403,7 @@ for (const delayedStatus of [200, 500]) {
       if (discoveries === 1) {
         await gate;
         if (delayedStatus === 500) return route.fulfill({ status: 500, json: { error: 'discovery failed' } });
+        if (delayedStatus === 'malformed revision') return route.fulfill({ json: record('invalid') });
       }
       return route.fulfill({ json: record('5') });
     });
@@ -1418,7 +1422,7 @@ for (const delayedStatus of [200, 500]) {
       await expect(dropdown.getByText('修订 5', { exact: true })).toHaveCount(0);
       await detail.getByRole('button', { name: '切换修订', exact: true }).click();
       release();
-      if (delayedStatus === 500) {
+      if (delayedStatus !== 200) {
         const warning = detail.getByRole('alert').filter({ hasText: '当前修订暂不可用' });
         await expect(warning).toBeVisible();
         await expect(detail.getByText('snapshot is immediately readable', { exact: true })).toBeVisible();
@@ -1430,7 +1434,7 @@ for (const delayedStatus of [200, 500]) {
       dropdown = page.locator('.ant-select-dropdown:visible');
       await expect(dropdown.getByText('修订 5', { exact: true })).toBeVisible();
       expect(snapshots).toBe(1);
-      expect(discoveries).toBe(delayedStatus === 500 ? 2 : 1);
+      expect(discoveries).toBe(delayedStatus === 200 ? 1 : 2);
       await expect(detail.getByText('snapshot is immediately readable', { exact: true })).toBeVisible();
     } finally {
       release();
@@ -1476,8 +1480,8 @@ test('late supplementary metadata cannot replace another policy after navigation
   }
 });
 
-for (const mismatch of ['current', 'snapshot']) {
-  test(`rejects mismatched ${mismatch} policy identity`, async ({ page }) => {
+for (const mismatch of ['current policy ID', 'snapshot policy ID', 'snapshot revision']) {
+  test(`rejects mismatched ${mismatch}`, async ({ page }) => {
     const record = (id: string, revision: string) => ({ idExact: id, revisionExact: revision,
       definition: { metadata: { name: 'identity-history', description: 'correct historical snapshot' },
         spec: { enabled: true, target: { filesystem: 'lab-a' }, trigger: { type: 'manual' }, rules: { entries: [] } } } });
@@ -1487,11 +1491,14 @@ for (const mismatch of ['current', 'snapshot']) {
     await page.route(/\/api\/runs\/summary(?:\?|$)/, route => route.fulfill({ json: { total: 0, completedObjects: 0 } }));
     await page.route(/\/api\/policies\/42(?:\/revisions\/3)?(?:\?|$)/, route => {
       const snapshot = new URL(route.request().url()).pathname.endsWith('/revisions/3');
-      return route.fulfill({ json: record((snapshot === (mismatch === 'snapshot')) ? '43' : '42', snapshot ? '3' : '99') });
+      const id = mismatch === (snapshot ? 'snapshot policy ID' : 'current policy ID') ? '43' : '42';
+      const revision = snapshot ? (mismatch === 'snapshot revision' ? '4' : '3') : '99';
+      return route.fulfill({ json: record(id, revision) });
     });
     await page.goto('/console/#/policies/42/revisions/3');
-    if (mismatch === 'snapshot') {
-      await expect(drawerTitle(page, '策略 #42').getByRole('alert')).toContainText('策略响应 ID 不匹配');
+    if (mismatch !== 'current policy ID') {
+      const error = mismatch === 'snapshot revision' ? '策略响应修订不匹配' : '策略响应 ID 不匹配';
+      await expect(drawerTitle(page, '策略 #42').getByRole('alert')).toContainText(error);
       await expect(page.getByText('correct historical snapshot', { exact: true })).toHaveCount(0);
     } else {
       const detail = drawerTitle(page, 'identity-history');
@@ -1504,18 +1511,20 @@ for (const mismatch of ['current', 'snapshot']) {
   });
 }
 
-for (const id of ['42', '9007199254740993', '18446744073709551615']) {
+for (const [id, prefix] of [['42', '000'], ['9007199254740993', '000'], ['18446744073709551615', '000'], ['18446744073709551615', '%2B000']]) {
+  const routeId = `${prefix}${id}`;
   for (const historical of [false, true]) {
-    test(`zero-padded policy ID ${id} preserves ${historical ? 'historical' : 'current'} identity`, async ({ page }) => {
+    test(`policy route ID ${routeId} preserves ${historical ? 'historical' : 'current'} identity`, async ({ page }) => {
       const record = (revision: string) => ({ idExact: id, revisionExact: revision,
         definition: { metadata: { name: 'padded-identity', description: 'valid snapshot' },
           spec: { enabled: true, target: { filesystem: 'lab-a' }, trigger: { type: 'manual' }, rules: { entries: [] } } } });
       await page.route('**/api/policies?*', route => route.fulfill({ json: [] }));
       await page.route('**/api/filesystems', route => route.fulfill({ json: [] }));
       await page.route('**/api/filesystems/management', route => route.fulfill({ json: { resources: [], availableMounts: [], canCreateMount: false } }));
-      await page.route(/\/api\/policies\/000[0-9]+(?:\/revisions\/3)?(?:\?|$)/, route =>
-        route.fulfill({ json: record(new URL(route.request().url()).pathname.endsWith('/revisions/3') ? '3' : '7') }));
-      await page.goto(`/console/#/policies/000${id}${historical ? '/revisions/3' : ''}`);
+      const policyEndpoint = new RegExp(`/api/policies/(?:%2B)?0*${id}(?:/revisions/0003)?(?:\\?|$)`, 'i');
+      await page.route(policyEndpoint, route =>
+        route.fulfill({ json: record(new URL(route.request().url()).pathname.endsWith('/revisions/0003') ? '3' : '7') }));
+      await page.goto(`/console/#/policies/${routeId}${historical ? '/revisions/0003' : ''}`);
       const detail = drawerTitle(page, 'padded-identity');
       await expect(detail.getByText('valid snapshot', { exact: true })).toBeVisible();
       await expect(detail.getByText('策略响应 ID 不匹配')).toHaveCount(0);

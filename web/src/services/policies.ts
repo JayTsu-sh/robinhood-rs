@@ -38,6 +38,11 @@ export const policyDetailsPath = (id: number | string, revision?: number | strin
 
 export const policyEditPath = (id: number | string) => `${policyDetailsPath(id)}/edit`;
 
+/** Match the API's decimal u64 path parser without losing precision. */
+export function canonicalPolicyNumber(value: string): string {
+  return /^\+?[0-9]+$/.test(value) ? value.replace(/^\+?0*(?=[0-9])/, '') : value;
+}
+
 export function getPolicy(id: number | string, signal: AbortSignal, revision?: number | string, includeLatestRun = false) {
   return request<PolicyRevision>(`/api${policyDetailsPath(id, revision)}`, {
     ...readOptions, signal, params: includeLatestRun && revision === undefined ? { includeLatestRun: true } : undefined,

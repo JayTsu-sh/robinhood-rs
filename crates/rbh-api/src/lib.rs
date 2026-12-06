@@ -35,8 +35,6 @@ mod policy_resource_handlers;
 #[cfg(test)]
 mod read_heat_tests;
 mod resource_management;
-#[cfg(test)]
-mod resource_removal_tests;
 mod run_history;
 #[cfg(test)]
 mod run_history_tests;
