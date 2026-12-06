@@ -445,9 +445,11 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   active = false;
   await page.getByRole('button', { name: '重试' }).click();
   let pendingOperation = true;
+  let deleteRequests = 0;
   await page.route('**/api/policies/42', (route) => {
     const request = route.request();
     expect(request.method()).toBe('DELETE');
+    deleteRequests++;
     expect(request.headers()['if-match']).toBe('"11"');
     if (!request.headers().authorization) return route.fulfill({ status: 401, json: { error: '需要令牌' } });
     expect(request.headers().authorization).toBe('Bearer test-writer');
@@ -457,11 +459,20 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   });
   const dialog = page.getByRole('dialog', { name: '删除' });
   const confirm = dialog.getByRole('button', { name: '删除' });
-  const submitWithToken = async () => {
+  const openDeleteConfirmation = async () => {
     await row.getByRole('button', { name: '更多操作' }).click();
-    await expect(deleteButton).toHaveCSS('color', 'rgb(206, 17, 38)');
+    await expect(deleteButton).toBeEnabled();
+    await expect(deleteButton).toHaveCSS('color', 'rgb(42, 104, 191)');
     await deleteButton.click();
     await expect(dialog).toContainText('按访问时间降温');
+    await expect(confirm).toHaveClass(/\bant-btn-dangerous\b/);
+  };
+  await openDeleteConfirmation();
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await expect(dialog).toBeHidden();
+  expect(deleteRequests).toBe(0);
+  const submitWithToken = async () => {
+    await openDeleteConfirmation();
     await confirm.click();
     await dialog.getByLabel('策略写入令牌').fill('test-writer');
     await confirm.click();

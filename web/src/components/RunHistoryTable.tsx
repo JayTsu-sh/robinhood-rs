@@ -3,7 +3,7 @@ import { RedoOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useNavigate, useSearchParams } from '@umijs/max';
 import { Button, Card, Flex, Grid, Input, Tooltip, Typography } from 'antd';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import RunPageResults from '@/components/RunPageResults';
 import NoData from '@/components/Display/NoData';
 import StatisticFilterTag, { ToolbarFilterTags } from '@/components/StatisticFilterTag';
@@ -22,6 +22,35 @@ type ColumnFilters = {
 const runDetailUrl = (id: string, detailQuery: string) =>
   `${runDetailsPath(id)}${detailQuery ? `?${detailQuery}` : ''}`;
 
+function PolicyRevisionLink({ row, compact }: { row: RunHistory; compact: boolean }) {
+  const [tooltipOpen, setTooltipOpen] = useState(false);
+  useEffect(() => {
+    if (!tooltipOpen) return;
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setTooltipOpen(false);
+    };
+    window.addEventListener('keydown', dismiss);
+    return () => window.removeEventListener('keydown', dismiss);
+  }, [tooltipOpen]);
+
+  const policyName = row.policyName ?? `策略 #${row.policyIdExact}`;
+  const revision = `修订 ${row.revisionExact}`;
+  const label = `${policyName} · ${revision}`;
+  return (
+    <Tooltip title={`${label}（点击查看修订版策略详情）`} trigger={['hover', 'focus']} open={tooltipOpen} onOpenChange={setTooltipOpen}>
+      <Link aria-label={label}
+        style={{ display: 'inline-block', maxWidth: compact ? 72 : 228, overflowWrap: 'anywhere' }}
+        to={policyDetailsPath(row.policyIdExact, row.revisionExact)}
+      >
+        {compact ? <>
+          <span style={{ display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden' }}>{policyName}</span>
+          <span style={{ display: 'block' }}>{revision}</span>
+        </> : label}
+      </Link>
+    </Tooltip>
+  );
+}
+
 const columns = (detailQuery: string, active: ColumnFilters, compact: boolean): ProColumns<RunHistory>[] => [
   { title: 'ID', width: compact ? 80 : 96,
     onCell: () => ({ style: { cursor: 'text' }, onClick: (event) => event.stopPropagation() }),
@@ -30,18 +59,7 @@ const columns = (detailQuery: string, active: ColumnFilters, compact: boolean): 
         {row.idExact}
       </span>
     ) },
-  { title: '修订版策略', width: compact ? 96 : 260, render: (_, row) => (
-    <Tooltip title={`${row.policyName ?? `策略 #${row.policyIdExact}`} · 修订 ${row.revisionExact}（点击查看修订版策略详情）`}>
-      <Link
-        style={compact
-          ? { display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden', maxWidth: 72, overflowWrap: 'anywhere' }
-          : { display: 'inline-block', maxWidth: 228, overflowWrap: 'anywhere' }}
-        to={policyDetailsPath(row.policyIdExact, row.revisionExact)}
-      >
-        {row.policyName ?? `策略 #${row.policyIdExact}`} · 修订 {row.revisionExact}
-      </Link>
-    </Tooltip>
-  ) },
+  { title: '修订版策略', width: compact ? 96 : 260, render: (_, row) => <PolicyRevisionLink row={row} compact={compact} /> },
   { title: '操作', key: 'actions', width: compact ? 64 : 90, render: (_, row) => (
     <Link aria-label={`运行 ${row.idExact} 详情`} to={runDetailUrl(row.idExact, detailQuery)}>详情</Link>
   ) },
@@ -228,8 +246,9 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
         }}
         onRow={variant === 'plain' ? (row) => ({
           onClick: (event) => {
-            // 行内链接、按钮、下拉与分页保持各自语义，不触发整行导航。
-            const target = event.target as HTMLElement;
+            // 浮层经 React portal 冒泡的点击，以及行内交互，都不触发整行导航。
+            const target = event.target;
+            if (!(target instanceof Element) || !event.currentTarget.contains(target)) return;
             if (target.closest('a, button, input, select, textarea, [role="button"], .ant-dropdown-trigger, .ant-select, .ant-pagination')) return;
             navigate(runDetailUrl(row.idExact, detailQuery));
           },

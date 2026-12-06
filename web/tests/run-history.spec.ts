@@ -332,6 +332,7 @@ test('an enforced run deferred before evaluation reports zero operations', async
 });
 
 test('clicking a run row opens the detail drawer once and keeps inline links intact', async ({ page }) => {
+  const wideId = '18446744073709551615';
   const second = { ...run, idExact: '401', policyIdExact: '43', revisionExact: '1', policyName: '第二条策略',
     state: 'running', isPoolMigration: false, reason: 'filesystem_hsm_outstanding_limit' };
   const detailReads: string[] = [];
@@ -342,20 +343,20 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
   const listRequests: URLSearchParams[] = [];
   await page.route(/\/api\/runs(?:\?|$)/, (route) => {
     listRequests.push(new URL(route.request().url()).searchParams);
-    return route.fulfill({ json: { items: [{ ...run, policyName: 'a'.repeat(253) }, second], nextCursor: null } });
+    return route.fulfill({ json: { items: [{ ...run, idExact: wideId, revisionExact: wideId, policyName: 'a'.repeat(253) }, second], nextCursor: null } });
   });
   await page.route((url) => url.pathname !== '/api/runs/summary' && /^\/api\/runs\/[^/]+$/.test(url.pathname), (route) => {
     const id = new URL(route.request().url()).pathname.split('/').pop()!;
     detailReads.push(id);
     const source = id === second.idExact ? second : run;
-    return route.fulfill({ json: { ...source, hasPendingOperations: false, operationResults: {
+    return route.fulfill({ json: { ...source, idExact: id, hasPendingOperations: false, operationResults: {
       matchedCount: 0, pendingCount: 0, completedLogicalBytes: '0', byState: {},
     } } });
   });
-  await page.route(`**/api/runs/${run.idExact}/operations/summary`, (route) => route.fulfill({ json: {
+  await page.route(`**/api/runs/${wideId}/operations/summary`, (route) => route.fulfill({ json: {
     matchedCount: 0, pendingCount: 0, completedLogicalBytes: '0', byState: {}, byReason: [],
   } }));
-  await page.route(`**/api/runs/${run.idExact}/operations`, (route) => route.fulfill({ json: { items: [], nextCursor: null } }));
+  await page.route(`**/api/runs/${wideId}/operations`, (route) => route.fulfill({ json: { items: [], nextCursor: null } }));
   // 行内策略链接会离开执行记录页；这里只 mock 404，避免打到真实后端。
   await page.route('**/api/policies/43/revisions/1', (route) => route.fulfill({ status: 404, json: { error: '未模拟' } }));
   await page.route('**/api/policies/43', (route) => route.fulfill({ status: 404, json: { error: '未模拟' } }));
@@ -363,14 +364,25 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
   await page.goto('/console/#/runs?policyName=执行时');
   const panel = page.locator('.rbh-runs-table-plain');
   const row = (id: string) => panel.getByRole('row').filter({ has: page.getByRole('cell', { name: id, exact: true }) });
-  const first = row(run.idExact);
+  const first = row(wideId);
   await expect(row(second.idExact)).toContainText('等待其他 Lustre 操作完成');
   await expect(first).toHaveCSS('cursor', 'pointer');
   await expect(first.getByRole('cell').first()).toHaveCSS('cursor', 'text');
-  await expect(first.getByRole('link', { name: `运行 ${run.idExact} 详情`, exact: true })).toHaveText('详情');
-  for (const width of [390, 600, 1280]) {
+  await expect(first.getByRole('link', { name: `运行 ${wideId} 详情`, exact: true })).toHaveText('详情');
+  const firstRevision = first.getByRole('link', { name: /a{253}/ });
+  const secondRevision = row(second.idExact).getByRole('link', { name: '第二条策略 · 修订 1', exact: true });
+  const revisionTooltip = page.getByRole('tooltip').filter({ hasText: '点击查看修订版策略详情' });
+  const filteredUrl = page.url();
+  await secondRevision.hover();
+  await expect(revisionTooltip).toBeVisible();
+  await revisionTooltip.click();
+  await expect(page).toHaveURL(filteredUrl);
+  expect(detailReads).toEqual([]);
+  await page.mouse.move(0, 0);
+  await expect(revisionTooltip).toBeHidden();
+  for (const width of [320, 390, 576, 600, 1280]) {
     await page.setViewportSize({ width, height: 844 });
-    for (const id of [run.idExact, second.idExact]) {
+    for (const id of [wideId, second.idExact]) {
       const action = row(id).getByRole('link', { name: `运行 ${id} 详情`, exact: true });
       await expect(action).toHaveText('详情');
       await expect.poll(() => action.evaluate((el) => {
@@ -400,8 +412,32 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
         && cell.scrollWidth <= cell.clientWidth + 1
         && (!policyRect || valueRect.right <= policyRect.left + 1);
     })).toBe(true);
+    await expect.poll(() => firstRevision.evaluate((link) => {
+      const nodes = document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
+      while (nodes.nextNode()) {
+        const { currentNode } = nodes;
+        const revision = currentNode.textContent!.indexOf('修订');
+        if (revision < 0) continue;
+        const range = document.createRange();
+        range.setStart(currentNode, revision);
+        range.setEnd(currentNode, currentNode.textContent!.length);
+        const visible = link.getBoundingClientRect();
+        const scrollport = link.closest('.ant-table-content')!.getBoundingClientRect();
+        const lines = Array.from(range.getClientRects());
+        return lines.length > 0 && lines.every(({ left, right, top, bottom }) =>
+          left >= Math.max(visible.left, scrollport.left) - 1
+          && right <= Math.min(visible.right, scrollport.right) + 1
+          && top >= visible.top - 1 && bottom <= visible.bottom + 1);
+      }
+      return false;
+    })).toBe(true);
   }
   await page.setViewportSize({ width: 1280, height: 720 });
+  await secondRevision.focus();
+  await expect(revisionTooltip).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(revisionTooltip).toBeHidden();
+  await expect(secondRevision).toBeFocused();
   await first.hover();
   await expect(first.getByRole('cell').first()).toHaveCSS('background-color', 'rgb(250, 250, 250)');
 
@@ -447,17 +483,17 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
 
   // 点非链接单元格（运行状态列）→ 整行打开 850 抽屉，URL 带 id 并保留列表筛选。
   await first.getByRole('cell').nth(3).click();
-  const detail = drawerTitle(page, `运行 #${run.idExact}`);
+  const detail = drawerTitle(page, `运行 #${wideId}`);
   await expect(detail).toBeVisible();
   // LISA 头部：运行图标 + 唯一标题 + 策略名副标题（fixture 无 startedAt，不拼假时间）。
   const detailHeader = detail.locator('.rbh-drawer-detail-header');
   await expect(detailHeader.locator('.rbh-drawer-detail-icon')).toHaveCount(1);
-  await expect(detailHeader.getByRole('heading', { name: `运行 #${run.idExact}`, exact: true })).toHaveCount(1);
-  await expect(detailHeader.locator('.rbh-drawer-detail-title')).toHaveText(`运行 #${run.idExact}`);
+  await expect(detailHeader.getByRole('heading', { name: `运行 #${wideId}`, exact: true })).toHaveCount(1);
+  await expect(detailHeader.locator('.rbh-drawer-detail-title')).toHaveText(`运行 #${wideId}`);
   await expect(detailHeader.locator('.rbh-drawer-detail-subtitle')).toHaveText('执行时的策略');
   await expect.poll(() => detailReads.length).toBe(1);
   const target = await page.evaluate(() => window.location.hash);
-  expect(target.startsWith(`#/runs/${run.idExact}?`)).toBe(true);
+  expect(target.startsWith(`#/runs/${wideId}?`)).toBe(true);
   expect(new URLSearchParams(target.split('?')[1]).get('policyName')).toBe('执行时');
   await expect.poll(() => detailReads.length).toBe(1);
 
@@ -465,9 +501,9 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
   await expect(detail).toHaveCount(0);
 
   // 点行内策略链接：由链接自己的导航生效，整行 handler 不得再补一次运行详情导航。
-  await row(second.idExact).getByRole('link', { name: /第二条策略/ }).click();
+  await secondRevision.click();
   await expect(page).toHaveURL(/#\/policies\/43\/revisions\/1/);
-  expect(detailReads).toEqual([run.idExact]);
+  expect(detailReads).toEqual([wideId]);
 });
 
 test('runs page and active run controls omit operator approval UI while keeping pause, resume, and cancel', async ({ page }) => {
