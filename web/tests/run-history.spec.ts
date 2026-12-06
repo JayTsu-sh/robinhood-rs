@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test } from '@playwright/test';
+import { devices, expect, test } from '@playwright/test';
 import { drawerTitle } from './page-title';
 import { installMockEventSource } from './resource-events';
 
@@ -482,7 +482,7 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
   await expect.poll(() => listRequests.at(-1)?.get('state')).toBe('finished');
 
   // 点非链接单元格（运行状态列）→ 整行打开 850 抽屉，URL 带 id 并保留列表筛选。
-  await first.getByRole('cell').nth(3).click();
+  await first.getByRole('cell', { name: '已结束', exact: true }).click();
   const detail = drawerTitle(page, `运行 #${wideId}`);
   await expect(detail).toBeVisible();
   // LISA 头部：运行图标 + 唯一标题 + 策略名副标题（fixture 无 startedAt，不拼假时间）。
@@ -504,6 +504,36 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
   await secondRevision.click();
   await expect(page).toHaveURL(/#\/policies\/43\/revisions\/1/);
   expect(detailReads).toEqual([wideId]);
+});
+
+test.describe('run history on a touch device', () => {
+  const { deviceScaleFactor, isMobile, hasTouch, userAgent } = devices['Pixel 7'];
+  test.use({ viewport: { width: 320, height: 844 }, deviceScaleFactor, isMobile, hasTouch, userAgent });
+
+  test('shows a truncated policy name without navigating to its revision', async ({ page }) => {
+    const policyName = 'a'.repeat(253);
+    await page.route('**/api/runs/summary', route => route.fulfill({ json: {
+      total: 2, queued: 0, running: 0, paused: 0, ended: 2, exceptionRuns: 0,
+      completedObjects: 0, failedObjects: 0, completedLogicalBytes: '0',
+    } }));
+    await page.route(/\/api\/runs(?:\?|$)/, route => route.fulfill({ json: {
+      items: [{ ...run, policyName }, { ...run, idExact: '401', policyName: 'short' }], total: '2', nextCursor: null,
+    } }));
+    await page.route('**/api/policies/42/revisions/3', route => route.fulfill({ status: 404, json: { error: '未模拟' } }));
+    await page.goto('/console/#/runs');
+
+    const preview = page.getByRole('button', { name: '查看策略全名', exact: true });
+    await expect(preview).toHaveCount(1);
+    await preview.tap();
+    const popover = page.getByRole('tooltip').filter({ hasText: policyName });
+    await expect(popover).toBeVisible();
+    await expect(popover).toBeInViewport({ ratio: 1 });
+    await expect(page).toHaveURL(/#\/runs$/);
+    await preview.tap();
+    await expect(popover).toBeHidden();
+    await page.getByRole('link', { name: `${policyName} · 修订 3`, exact: true }).tap();
+    await expect(page).toHaveURL(/#\/policies\/42\/revisions\/3$/);
+  });
 });
 
 test('runs page and active run controls omit operator approval UI while keeping pause, resume, and cancel', async ({ page }) => {

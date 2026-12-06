@@ -164,9 +164,13 @@ test('shows a restored mount and shares managed removal between the list and det
   // 操作列去掉「详情」后全部平铺展示，不再折叠到「⋮」下拉菜单；移除按钮简写为「移除」。
   await expect(row.getByRole('link', { name: '详情' })).toHaveCount(0);
   await expect(row.getByRole('button', { name: '更多操作' })).toHaveCount(0);
-  await expect(row.getByRole('button', { name: '编辑名称', exact: true })).toBeVisible();
+  const renameButton = row.getByRole('button', { name: '编辑名称', exact: true });
+  await expect(renameButton).toBeVisible();
   const removeButton = row.getByRole('button', { name: '移除', exact: true });
   await expect(removeButton).toBeVisible();
+  await expect(renameButton).toHaveCSS('font-weight', '400');
+  await expect(removeButton).toHaveCSS('font-weight', '400');
+  await expect(row.locator('.rbh-action-column .ant-space')).toHaveCSS('column-gap', '10px');
   await expect(removeButton).toHaveCSS('color', 'rgb(206, 17, 38)');
   await removeButton.click();
   const dialog = page.getByRole('dialog', { name: label });

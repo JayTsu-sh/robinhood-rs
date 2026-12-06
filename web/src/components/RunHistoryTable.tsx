@@ -2,7 +2,7 @@ import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { RedoOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useNavigate, useSearchParams } from '@umijs/max';
-import { Button, Card, Flex, Grid, Input, Tooltip, Typography } from 'antd';
+import { Button, Card, Flex, Grid, Input, Popover, Tooltip, Typography } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import RunPageResults from '@/components/RunPageResults';
 import NoData from '@/components/Display/NoData';
@@ -24,30 +24,53 @@ const runDetailUrl = (id: string, detailQuery: string) =>
 
 function PolicyRevisionLink({ row, compact }: { row: RunHistory; compact: boolean }) {
   const [tooltipOpen, setTooltipOpen] = useState(false);
+  const [nameClipped, setNameClipped] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   useEffect(() => {
-    if (!tooltipOpen) return;
+    if (!tooltipOpen && !previewOpen) return;
     const dismiss = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setTooltipOpen(false);
+      if (event.key === 'Escape') {
+        setTooltipOpen(false);
+        setPreviewOpen(false);
+      }
     };
     window.addEventListener('keydown', dismiss);
     return () => window.removeEventListener('keydown', dismiss);
-  }, [tooltipOpen]);
+  }, [tooltipOpen, previewOpen]);
+  useEffect(() => {
+    if (!compact || !nameClipped) setPreviewOpen(false);
+  }, [compact, nameClipped]);
 
   const policyName = row.policyName ?? `策略 #${row.policyIdExact}`;
   const revision = `修订 ${row.revisionExact}`;
   const label = `${policyName} · ${revision}`;
   return (
-    <Tooltip title={`${label}（点击查看修订版策略详情）`} trigger={['hover', 'focus']} open={tooltipOpen} onOpenChange={setTooltipOpen}>
-      <Link aria-label={label}
-        style={{ display: 'inline-block', maxWidth: compact ? 72 : 228, overflowWrap: 'anywhere' }}
-        to={policyDetailsPath(row.policyIdExact, row.revisionExact)}
-      >
-        {compact ? <>
-          <span style={{ display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden' }}>{policyName}</span>
-          <span style={{ display: 'block' }}>{revision}</span>
-        </> : label}
-      </Link>
-    </Tooltip>
+    <>
+      <Tooltip title={`${label}（点击查看修订版策略详情）`} trigger={['hover', 'focus']} open={tooltipOpen} onOpenChange={setTooltipOpen}>
+        <Link aria-label={label}
+          style={{ display: 'inline-block', maxWidth: compact ? 72 : 228, overflowWrap: 'anywhere' }}
+          to={policyDetailsPath(row.policyIdExact, row.revisionExact)}
+        >
+          {compact ? <>
+            <Typography.Paragraph ellipsis={{ rows: 2, onEllipsis: setNameClipped }}
+              style={{ marginBottom: 0, color: 'inherit', overflowWrap: 'anywhere' }}
+            >{policyName}</Typography.Paragraph>
+            <span style={{ display: 'block' }}>{revision}</span>
+          </> : label}
+        </Link>
+      </Tooltip>
+      {compact && nameClipped && (
+        <div>
+          <Popover trigger="click" placement="bottomLeft" open={previewOpen} onOpenChange={setPreviewOpen}
+            content={<div style={{ maxWidth: 'min(260px, calc(100vw - 48px))', overflowWrap: 'anywhere' }}>{policyName}</div>}
+          >
+            <Button type="link" size="small" style={{ paddingInline: 0 }}
+              aria-label="查看策略全名" aria-expanded={previewOpen}
+            >全名</Button>
+          </Popover>
+        </div>
+      )}
+    </>
   );
 }
 
