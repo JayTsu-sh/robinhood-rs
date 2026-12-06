@@ -355,11 +355,13 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   // 操作列更多菜单统一命名为「查看执行记录」，不再出现「运行记录」。
   await row.getByRole('button', { name: '更多操作' }).click();
   const moreMenu = page.locator('.ant-dropdown-menu');
-  await expect(moreMenu.getByRole('menuitem', { name: '查看执行记录', exact: true })).toBeVisible();
-  await expect(moreMenu.getByRole('menuitem', { name: '查看执行记录', exact: true })).toHaveCSS('color', 'rgb(42, 104, 191)');
+  const historyItem = moreMenu.getByRole('menuitem', { name: '查看执行记录', exact: true });
+  await expect(historyItem).toBeVisible();
+  await expect(historyItem).toBeEnabled();
+  await expect(historyItem).toHaveCSS('color', 'rgb(42, 104, 191)');
   const deleteItem = moreMenu.getByRole('menuitem', { name: '删除', exact: true });
-  const deleteDisabled = await deleteItem.getAttribute('aria-disabled') === 'true';
-  await expect(deleteItem).toHaveCSS('color', deleteDisabled ? 'rgba(0, 0, 0, 0.25)' : 'rgb(206, 17, 38)');
+  await expect(deleteItem).toBeDisabled();
+  await expect(deleteItem).toHaveCSS('color', 'rgba(0, 0, 0, 0.25)');
   await expect(row.getByRole('button', { name: '更多操作' })).toHaveCSS('color', 'rgb(42, 104, 191)');
   await expect(moreMenu.getByRole('menuitem', { name: '运行记录' })).toHaveCount(0);
   await page.keyboard.press('Escape');
