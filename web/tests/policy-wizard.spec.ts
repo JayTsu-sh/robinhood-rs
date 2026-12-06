@@ -859,11 +859,16 @@ test('non-editable policy overview preserves directory scope and trigger fallbac
   nonEditableDefinition.spec.target.directoryScope.recursive = false;
   await page.reload();
   await expect(page.getByText('/projects/archive', { exact: true })).toBeVisible();
-  await expect(page.getByText('排除子目录', { exact: true })).toHaveCount(0);
-  await expect(page.getByText('/projects/archive/tmp', { exact: true })).toHaveCount(0);
+  // Excluded subtrees are matched before the recursive flag, so they still explain rejections.
+  await expect(page.getByText('排除子目录', { exact: true })).toBeVisible();
+  await expect(page.getByText('/projects/archive/tmp', { exact: true })).toBeVisible();
   const recursion = page.locator('.ant-descriptions-item').filter({ hasText: '包含子目录' });
   await expect(recursion).toContainText('否');
   await expect(page.getByText('启动方式', { exact: true })).toBeVisible();
+  nonEditableDefinition.spec.target.directoryScope.excludedSubtrees = [];
+  await page.reload();
+  await expect(page.getByText('排除子目录', { exact: true })).toHaveCount(0);
+  await expect(recursion).toContainText('否');
 });
 
 test('wizard disambiguates whitespace-equivalent filesystem names, hides pool timestamps, restricts time comparisons, shows dry-run label, and defaults to enabled', async ({ page }) => {

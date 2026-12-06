@@ -196,7 +196,7 @@ daemon can restore active registrations after a restart.
    mode by default. Supply the writer token when prompted.
 4. To move data, edit the policy, select **实际迁移**, and save. Enforced periodic or
    pool-usage policies begin dispatching on their configured schedule as soon as
-   saved. Choose **运行一次** on the policy row for a manual trigger.
+   saved. Choose **立即运行** on the policy row for a manual trigger.
 5. Open the run details to check progress, per-file dispositions and live
    target-pool evidence, or to download a report. Use the run controls to
    pause, resume, or cancel further dispatch.
@@ -240,7 +240,7 @@ preserve the file path and FID.
 - **On-demand warming (主动升温)** prepares a known dataset before a job.
   Save a manual policy with the dataset's directory scope and file rules.
   Preview the candidate count and bytes, then trigger the saved policy in
-  **实际迁移** mode with **运行一次**, `rbh policy-run`, or
+  **实际迁移** mode with **立即运行**, `rbh policy-run`, or
   `POST /api/policies/{id}/run`. The run uses the saved scope. If the job needs
   hot-pool performance from its first read, check the actual pool for all
   required files before starting. Use the run's observed layouts for migrated

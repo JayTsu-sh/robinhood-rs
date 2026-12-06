@@ -1536,3 +1536,88 @@ for (const [id, prefix] of [['42', '000'], ['9007199254740993', '000'], ['184467
     });
   }
 }
+
+test('revision dropdown keeps the documented 50-entry allocation bound', async ({ page }) => {
+  const record = (revision: string) => ({ idExact: '42', revisionExact: revision,
+    definition: { metadata: { name: 'bounded-options', description: 'valid snapshot' },
+      spec: { enabled: true, target: { filesystem: 'lab-a' }, trigger: { type: 'manual' }, rules: { entries: [] } } } });
+  await page.route('**/api/policies?*', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems/management', route => route.fulfill({ json: { resources: [], availableMounts: [], canCreateMount: false } }));
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, route => route.fulfill({ json: { total: 0, completedObjects: 0 } }));
+  await page.route(/\/api\/policies\/42(?:\/revisions\/3)?(?:\?|$)/, route =>
+    route.fulfill({ json: record(new URL(route.request().url()).pathname.endsWith('/revisions/3') ? '3' : '60') }));
+  await page.goto('/console/#/policies/42/revisions/3');
+  const detail = drawerTitle(page, 'bounded-options');
+  await expect(detail.getByText('valid snapshot', { exact: true })).toBeVisible();
+  // Wait for the supplementary revision 60; the degraded 3-entry list would
+  // otherwise satisfy the bound even without the cap.
+  await expect(detail.getByRole('link', { name: '查看当前修订' })).toBeVisible();
+  await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+  // The list is virtualised, so count the scrollable height instead of DOM nodes.
+  const total = await page.locator('.ant-select-dropdown:visible .rc-virtual-list-holder').evaluate(holder => {
+    const option = holder.querySelector<HTMLElement>('.ant-select-item-option');
+    return option?.offsetHeight ? Math.round(holder.scrollHeight / option.offsetHeight) : 0;
+  });
+  expect(total).toBe(50);
+});
+
+test('editable detail hides the migration direction when every rule skips it', async ({ page }) => {
+  // Defaults still carry pools, but no rule executes them, so policyPoolPair()
+  // is null and the detail must not advertise a migration that cannot happen.
+  const definition = {
+    apiVersion: 'hsm.storage.io/v1alpha3', kind: 'Policy', metadata: { name: '全部保留策略' },
+    spec: {
+      enabled: true,
+      target: { filesystem: 'lab-a', objectType: 'file', where: true, directoryScope: { root: '/team', excludedSubtrees: [] } },
+      trigger: { type: 'periodic', interval: '1h' },
+      objective: { type: 'exhaust' },
+      rules: {
+        defaults: { action: { type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold', maxFileBytes: '1MiB' } } },
+        exclude: [],
+        entries: [{ name: '保留', priority: 1, match: true, decision: 'skip' }],
+      },
+      execution: {
+        activation: { mode: 'enforced' },
+        budget: { run: { maxOperations: 10, maxSubmitAttempts: 10, maxObjectLogicalBytes: '1MiB', maxDuration: '1m' } },
+      },
+    },
+  };
+  await page.route('**/api/policies?*', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems/management', route => route.fulfill({ json: { resources: [], availableMounts: [], canCreateMount: false } }));
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, route => route.fulfill({ json: { total: 0, completedObjects: 0 } }));
+  await page.route(/\/api\/policies\/77(?:\?|$)/, route => route.fulfill({ json: { idExact: '77', revisionExact: '7', definition } }));
+  await page.goto('/console/#/policies/77');
+  const detail = drawerTitle(page, '全部保留策略');
+  await expect(detail.locator('.rbh-policy-configuration-design')).toBeVisible();
+  await expect(detail.getByText(/此策略超出向导的可编辑范围/)).toHaveCount(0);
+  const basics = detail.locator('.rbh-policy-config-basics');
+  await expect(basics.getByText('迁移方向', { exact: true })).toBeVisible();
+  await expect(detail.locator('.rbh-policy-migration-direction')).toHaveCount(0);
+  await expect(basics).not.toContainText('hot');
+  await expect(basics).not.toContainText('cold');
+});
+
+test('revision search keeps an exact hit that the recent-50 window would otherwise drop', async ({ page }) => {
+  const record = (revision: string) => ({ idExact: '42', revisionExact: revision,
+    definition: { metadata: { name: 'search-hit', description: 'valid snapshot' },
+      spec: { enabled: true, target: { filesystem: 'lab-a' }, trigger: { type: 'manual' }, rules: { entries: [] } } } });
+  await page.route('**/api/policies?*', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems/management', route => route.fulfill({ json: { resources: [], availableMounts: [], canCreateMount: false } }));
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, route => route.fulfill({ json: { total: 0, completedObjects: 0 } }));
+  await page.route(/\/api\/policies\/42(?:\/revisions\/3)?(?:\?|$)/, route =>
+    route.fulfill({ json: record(new URL(route.request().url()).pathname.endsWith('/revisions/3') ? '3' : '60') }));
+  await page.goto('/console/#/policies/42/revisions/3');
+  const detail = drawerTitle(page, 'search-hit');
+  await expect(detail.getByRole('link', { name: '查看当前修订' })).toBeVisible();
+  await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+  const dropdown = page.locator('.ant-select-dropdown:visible');
+  await expect(dropdown.getByText('修订 60', { exact: true })).toBeVisible();
+  // 修订 11 sits at the tail of the recent-50 window; pinning 修订 3 must not evict it.
+  await detail.locator('.rbh-policy-revision-select input').fill('11');
+  await expect(dropdown.getByText('修订 11', { exact: true })).toBeVisible();
+  await detail.locator('.rbh-policy-revision-select input').fill('');
+  await expect(dropdown.getByText('修订 3', { exact: true })).toBeVisible();
+});

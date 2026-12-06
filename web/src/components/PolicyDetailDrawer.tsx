@@ -18,22 +18,17 @@ import { usePolicyEvents } from '@/services/usePolicyEvents';
 
 const maxRevision = '18446744073709551615';
 
-/** 最近 50 个修订；更早版本通过输入精确修订号查找，始终限制分配量。 */
+/** 最近 50 个修订；已选修订与精确搜索命中项优先占位，其余名额给最近修订。 */
 function historyRevisionOptions(revisionExact: string, selected: string, search: string) {
   const current = BigInt(revisionExact);
   const options: { value: string; label: string }[] = [];
-  for (let revision = current; revision >= 1n && options.length < 50; revision -= 1n) {
-    options.push({ value: revision.toString(), label: `修订 ${revision}` });
-  }
-  if (/^[1-9][0-9]*$/.test(search) && search.length <= revisionExact.length) {
-    const requested = BigInt(search);
-    if (requested <= current && !options.some(({ value }) => value === search)) {
-      options.unshift({ value: search, label: `修订 ${search}` });
-    }
-  }
-  if (!options.some(({ value }) => value === selected)) {
-    options.unshift({ value: selected, label: `修订 ${selected}` });
-  }
+  const add = (value: string) => {
+    if (!options.some((option) => option.value === value)) options.push({ value, label: `修订 ${value}` });
+  };
+  add(selected);
+  // The length pre-check keeps a huge search string from allocating a BigInt.
+  if (/^[1-9][0-9]*$/.test(search) && search.length <= revisionExact.length && BigInt(search) <= current) add(search);
+  for (let revision = current; revision >= 1n && options.length < 50; revision -= 1n) add(revision.toString());
   return options;
 }
 
@@ -85,7 +80,7 @@ function Configuration({ row, filesystemName, actions }: {
     <PolicyConfiguration values={decoded.values} settings={decoded.settings} layout="detail" basicItems={[
       { label: '策略名称', value: metadata.name },
       { label: '文件系统', value: <Link to={filesystemDetailsPath(spec.target.filesystem)}>{filesystemName}</Link> },
-      { label: '源池 → 目标池', value: pair && `${pair.sourcePool} → ${pair.targetPool}` },
+      { label: '源池 → 目标池', value: pair && <PolicyMigrationDirection {...pair} /> },
       { label: '描述', value: metadata.description || EMPTY_TEXT },
       { label: '策略 ID', value: row.idExact },
     ]} />
@@ -104,7 +99,7 @@ function Configuration({ row, filesystemName, actions }: {
           ...([
             { key: 'root', label: '起始目录', children: spec.target.directoryScope?.root ?? '未限定目录' },
             { key: 'recursive', label: '包含子目录', children: spec.target.directoryScope?.recursive === false ? '否' : '是' },
-            ...(spec.target.directoryScope?.recursive === false ? [] : [{ key: 'excluded', label: '排除子目录', children: spec.target.directoryScope?.excludedSubtrees?.join('、') || '无' }]),
+            ...(spec.target.directoryScope?.recursive === false && !spec.target.directoryScope?.excludedSubtrees?.length ? [] : [{ key: 'excluded', label: '排除子目录', children: spec.target.directoryScope?.excludedSubtrees?.join('、') || '无' }]),
             { key: 'interval', label: '启动方式', children: spec.trigger.type === 'manual'
               ? '仅手动触发' : spec.trigger.interval ?? EMPTY_TEXT },
           ]),

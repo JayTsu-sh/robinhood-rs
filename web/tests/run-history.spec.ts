@@ -777,7 +777,7 @@ for (const scenario of [
       const group = params.get('group');
       const rows = [{ ...run, idExact: '3', state: 'finished' }, { ...run, idExact: '2', state: 'running' }, { ...run, idExact: '1', state: 'paused' }]
         .filter(row => (!params.get('state') || row.state === params.get('state'))
-          && (!group || (group === 'ended' ? row.state === 'finished' : row.state === group)));
+          && (!group || (group === 'ended' ? !['queued', 'running', 'paused'].includes(row.state) : row.state === group)));
       return route.fulfill({ json: { items: rows, nextCursor: null } });
     });
     await page.goto(`/console/#/runs?runGroup=${scenario.group}`);

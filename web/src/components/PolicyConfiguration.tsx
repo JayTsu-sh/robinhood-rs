@@ -51,7 +51,9 @@ export function PolicyConfiguration({
   const rootDirectory = values.scoped ? values.root : '未限定目录';
   const directoryOptions = [
     ['包含子目录', values.recursive === false ? '否' : '是'],
-    ...(values.recursive === false ? [] : [['排除子目录', values.scoped ? values.excludedSubtrees.join('、') || '无' : EMPTY_TEXT]]),
+    // The backend matches excluded subtrees before the recursive flag, so a
+    // non-empty list still explains preview results and must stay visible.
+    ...(values.recursive === false && !values.excludedSubtrees.length ? [] : [['排除子目录', values.scoped ? values.excludedSubtrees.join('、') || '无' : EMPTY_TEXT]]),
   ];
   const fileConditions = [
     ['纳入条件', conditions(values.include, 'filter', '全部普通文件')],
@@ -100,7 +102,7 @@ export function PolicyConfiguration({
       const fieldClass = section === 'basics' && label === '描述' ? 'rbh-policy-config-description' : undefined;
       return <div key={label} className={fieldClass}>
         <dt>{section === 'basics' && label === '源池 → 目标池' ? '迁移方向' : label}</dt>
-        <dd>{section === 'basics' && label === '源池 → 目标池' ? <PolicyMigrationDirection sourcePool={sourcePool} targetPool={targetPool} /> : value}</dd>
+        <dd>{value}</dd>
       </div>;
     })}</dl>;
     const roundLabels = ['每轮最多安排迁移的文件数', '每轮最多迁移尝试次数', '每轮安排迁移的文件总大小上限', '评估完成后最多执行多久'];
