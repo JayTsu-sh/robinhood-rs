@@ -54,10 +54,14 @@ impl RegisteredResource {
     }
 
     fn view(&self, saved: Option<Observation>) -> ResourceView {
-        let snapshot = saved
-            .filter(|saved| saved.config == *self.config)
-            .map_or_else(|| ResourceSnapshot::pending(&self.config), |saved| saved.resource);
-        ResourceView::new(snapshot, &self.config)
+        let (snapshot, data_updated_at) = saved.filter(|saved| saved.config == *self.config).map_or_else(
+            || (ResourceSnapshot::pending(&self.config), None),
+            |saved| {
+                let updated_at = saved.history.data_updated_at();
+                (saved.resource, updated_at)
+            },
+        );
+        ResourceView::new(snapshot, &self.config).with_data_updated_at(data_updated_at)
     }
 }
 
@@ -289,7 +293,19 @@ impl ResourceObservations {
                             && self.boot_id.is_some()
                             && saved.boot_id.as_deref() == self.boot_id.as_deref()
                     })
-                    .map_or_else(CapacityHistory::default, |saved| saved.history);
+                    .map_or_else(CapacityHistory::default, |mut saved| {
+                        // Upgrade older persisted snapshots before a failed attempt
+                        // replaces their complete collection status.
+                        if saved.history.data_updated_at().is_none()
+                            && matches!(
+                                saved.resource.inventory.collection_status,
+                                crate::observation::CollectionStatus::Collected
+                            )
+                        {
+                            saved.history.record_success(saved.resource.observed_at);
+                        }
+                        saved.history
+                    });
                 let resource = collection.snapshot(&mut history);
                 let observed_at = resource.observed_at.ok_or_else(|| "缺少资源观测时间".to_owned())?;
                 let observation = Observation {

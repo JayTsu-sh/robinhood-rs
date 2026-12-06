@@ -1,3 +1,4 @@
+import { DatabaseOutlined } from '@ant-design/icons';
 import { Button, Empty, Table, Typography, type TableColumnsType } from 'antd';
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import CapacityBar, { formatCapacityBytes, formatCapacityRatio } from '@/components/CapacityBar';
@@ -16,7 +17,7 @@ interface OstRow {
  * 列宽唯一来源：表格最小宽度由这里求和后经 CSS 变量传入，
  * resource-storage.css 不再重复手写 916 / 900。
  */
-const poolWidths = { name: 80, ostCount: 100, capacity: 336, total: 100, state: 110, collectedAt: 190 } as const;
+const poolWidths = { name: 128, ostCount: 76, capacity: 336, total: 92, state: 110, collectedAt: 174 } as const;
 const ostWidths = { index: 96, pools: 96, capacity: 356, total: 100, state: 90, collectedAt: 190 } as const;
 const mdtWidths = { name: 200, capacity: 400, state: 110, collectedAt: 190 } as const;
 
@@ -112,7 +113,7 @@ export default function ResourceStorage({ resource, now }: {
     .sort((a, b) => a.index - b.index);
 
   const poolColumns: TableColumnsType<PoolResource> = [
-    { title: '池名称', dataIndex: 'name', width: poolWidths.name, render: (name) => <span className="console-mono">{name}</span> },
+    { title: '存储池', dataIndex: 'name', width: poolWidths.name, render: (name) => <span className="storage-pool-name console-mono"><DatabaseOutlined aria-hidden="true" />{name}</span> },
     {
       title: 'OST数', width: poolWidths.ostCount, align: 'center',
       render: (_, { name, ostIndices, reason, capacity }) => ostIndices === null

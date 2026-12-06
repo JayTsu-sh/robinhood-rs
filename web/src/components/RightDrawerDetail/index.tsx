@@ -1,5 +1,5 @@
 import { CloseOutlined } from '@ant-design/icons';
-import { Button, Drawer, Flex, Tabs, Typography } from 'antd';
+import { Button, Drawer, Flex, Grid, Tabs, Typography } from 'antd';
 import type { DrawerProps } from 'antd';
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import '../../styles/components.css';
@@ -24,6 +24,7 @@ export type RightDrawerDetailProps = {
   /** 标题与页签之间的通栏区域（读取失败提示、详情摘要等）。 */
   banner?: ReactNode;
   tabs?: RightDrawerDetailTab[];
+  tabBarExtraContent?: ReactNode;
   activeKey?: string;
   onTabChange?: (key: string) => void;
   /** 无页签时直接展示分组内容。 */
@@ -83,10 +84,12 @@ export function targetsCurrentHash(nodes: EventTarget[]): boolean {
  * - 头部只承载标题/状态/副标题与关闭按钮，操作入口由调用方放进页签内容。
  */
 export default function RightDrawerDetail({
-  open, onClose, title, icon, subTitle, status, banner, tabs, activeKey, onTabChange, children,
+  open, onClose, title, icon, subTitle, status, banner, tabs, tabBarExtraContent, activeKey, onTabChange, children,
   width = 1000, destroyInactiveTabs = false, drawerProps,
 }: RightDrawerDetailProps) {
   const titleId = useId();
+  const screens = Grid.useBreakpoint();
+  const stackedExtra = Boolean(tabBarExtraContent) && screens.md === false;
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
@@ -165,8 +168,9 @@ export default function RightDrawerDetail({
         </div>
         <div className="rbh-drawer-detail-content">
           {banner}
+          {stackedExtra && <div className="rbh-drawer-detail-stacked-extra">{tabBarExtraContent}</div>}
           {children ?? <Tabs className="rbh-tabs rbh-drawer-detail-tabs" activeKey={activeKey} onChange={onTabChange}
-            items={tabs} destroyOnHidden={destroyInactiveTabs} />}
+            items={tabs} tabBarExtraContent={stackedExtra ? undefined : tabBarExtraContent} destroyOnHidden={destroyInactiveTabs} />}
         </div>
       </div>
     </Drawer>

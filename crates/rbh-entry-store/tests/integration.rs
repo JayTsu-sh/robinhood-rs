@@ -90,7 +90,7 @@ async fn connection_requires_a_completed_current_schema() {
         EntryStore::connect(&url).await,
         Err(StoreError::SchemaVersion {
             actual: 999,
-            expected: 1
+            expected: 2
         })
     ));
 
@@ -152,6 +152,8 @@ async fn connection_requires_a_completed_current_schema() {
 async fn clear_schema(pool: &Pool<MySql>) {
     for table in [
         "rbh_schema_baseline",
+        "run_history_generation",
+        "run_exception_counts",
         "retired_console_filesystem_ids",
         "rbh_schema",
         "console_lustre_cluster_members",

@@ -9,7 +9,7 @@ pub enum StoreError {
     SchemaMissing,
 
     #[error(
-        "database schema version {actual} is unsupported (expected {expected}). Initialize an empty database with rbh-entry-store/schema.sql"
+        "database schema version {actual} is unsupported (expected {expected}). Apply the matching rbh-entry-store/migrations upgrade or initialize an empty database with rbh-entry-store/schema.sql"
     )]
     SchemaVersion { actual: u32, expected: u32 },
 
@@ -27,6 +27,9 @@ pub enum StoreError {
         "database schema is incomplete: missing policy lock row in {0}. Initialize an empty database with rbh-entry-store/schema.sql"
     )]
     SchemaLockMissing(&'static str),
+
+    #[error("database schema is incomplete: missing required row in {0}")]
+    SchemaRowMissing(&'static str),
 
     #[error("entry not found: fid={0}")]
     NotFound(lustre_api::LuFid),

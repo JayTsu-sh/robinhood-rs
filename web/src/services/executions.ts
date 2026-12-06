@@ -72,7 +72,7 @@ export interface CursorPage<T> {
 }
 
 export const runGroupLabels = {
-  running: '处理中的运行', paused: '已暂停', ended: '已结束的运行', exceptions: '有失败、跳过或待确认',
+  running: '处理中', paused: '已暂停', ended: '已结束', exceptions: '有失败、跳过或待确认',
 };
 export type RunGroup = keyof typeof runGroupLabels;
 export function parseRunGroup(value: string | null): RunGroup | undefined {
@@ -107,6 +107,25 @@ export function listRuns(filters: RunFilters, beforeId: string | undefined, sign
 
 export function getRun(id: string, signal: AbortSignal) {
   return request<RunDetail>(`/api/runs/${encodeURIComponent(id)}`, { ...readOptions, signal });
+}
+
+export interface RunPage<T> { items: T[]; total: number; paginationToken?: string; page?: number }
+
+export async function listRunPage(filters: RunFilters, page: number, signal: AbortSignal, paginationToken?: string): Promise<RunPage<RunHistory>> {
+  const result = await request<CursorPage<RunHistory> & { total?: string; paginationToken?: string; page?: number }>('/api/runs', {
+    ...readOptions, params: { ...filters, page, limit: 10, paginationToken }, signal,
+  });
+  if (result.total === undefined) {
+    // An older cursor response can prove an exact total only when the entire
+    // result fits on its first page. Never walk history to manufacture a count.
+    if (page === 1 && result.nextCursor === null && result.items.length <= 10) {
+      return { items: result.items, total: result.items.length };
+    }
+    throw new Error('执行记录接口未返回准确总数，请更新后端后重试');
+  }
+  const total = Number(result.total);
+  if (!Number.isSafeInteger(total) || total < 0) throw new Error('执行记录总数无效');
+  return { items: result.items, total, paginationToken: result.paginationToken, page: result.page };
 }
 
 export interface RunStatistics {
