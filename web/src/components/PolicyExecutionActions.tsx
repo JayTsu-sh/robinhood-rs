@@ -12,7 +12,7 @@ import ActionColumn, { type ActionColumnItem } from './Display/ActionColumn';
 
 const linkStyle = { padding: 0, height: 'auto', lineHeight: 'inherit', border: 0 };
 
-const labels = { enable: '启用', disable: '停用', run: '运行一次', delete: '删除' };
+const labels = { enable: '启用', disable: '停用', run: '立即运行', delete: '删除' };
 type Action = keyof typeof labels;
 const explanations: Record<Exclude<Action, 'run'>, string> = {
   enable: '启用后可以手动运行，策略也会按配置自动触发。',

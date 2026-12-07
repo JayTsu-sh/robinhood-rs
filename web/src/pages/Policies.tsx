@@ -14,7 +14,7 @@ import PolicyExecutionActions from '@/components/PolicyExecutionActions';
 import { StatisticInline, statisticIcon, type StatisticItem } from '@/components/Statistic';
 import { migrationRisks } from '@/domain/migrationAlerts';
 import { getRunStatistics, runDetailsPath, runHistoryPath, type LatestRun } from '@/services/executions';
-import { listMigrationAlerts, policyDetailsPath, policyEditPath, type MigrationAlert } from '@/services/policies';
+import { canonicalPolicyNumber, listMigrationAlerts, policyDetailsPath, policyEditPath, type MigrationAlert } from '@/services/policies';
 import { filesystemDetailsPath, listTieringPolicies, type TieringPolicy } from '@/services/tiering';
 import { listResourceManagement, policyFilesystemLabel, policyFilesystemNames } from '@/services/resourceManagement';
 import { useInventory } from '@/services/useInventory';
@@ -130,7 +130,7 @@ export default function Policies() {
   const wizardId = editing?.[1];
   const detail = !wizardActive && splat
     ? /^([^/]+?)(?:\/revisions\/([^/]+))?$/.exec(splat) : null;
-  const detailId = detail?.[1];
+  const detailId = detail ? canonicalPolicyNumber(detail[1]) : undefined;
   const detailRevision = detail?.[2];
   const [params, setParams] = useSearchParams();
   const filesystem = params.get('filesystem');
@@ -381,7 +381,7 @@ export default function Policies() {
         retry={reloadAll}
       >
         <StatisticInline items={statItems} className="rbh-policy-statistics" />
-        {state.status === 'ready' && alertError && <Alert type="warning" showIcon message="迁移告警暂不可用" description={alertError}
+        {state.status === 'ready' && alertError && <Alert className="rbh-policy-alert-unavailable" type="warning" showIcon message="迁移告警暂不可用" style={{ paddingBlock: 8 }}
           action={<Button onClick={refreshAlerts}>重新读取告警</Button>} />}
 
         {/* 页面专属 class：窄屏工具栏规则收窄到本页表卡，不外溢到共享表卡。 */}

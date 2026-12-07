@@ -1001,7 +1001,7 @@ test('hosts the add action in the table toolbar and keeps statistics compact at 
   await expect(panel.locator('.ant-pro-table-list-toolbar-container')).toHaveCSS('padding-bottom', '16px');
 });
 
-test('policy overview statistics coalesce repeated SSE notifications without starving delayed requests', async ({ page }, testInfo) => {
+test('zero-padded policy overview coalesces repeated SSE notifications without starving delayed requests', async ({ page }, testInfo) => {
   const sendPolicyEvent = await controlPolicyEvents(page);
   let totalRuns = 1;
   let latestRunId = 101;
@@ -1025,7 +1025,7 @@ test('policy overview statistics coalesce repeated SSE notifications without sta
     },
   };
 
-  await page.route(/\/api\/policies\/42(?:\?|$)/, (route) => route.fulfill({
+  await page.route(/\/api\/policies\/(?:000)?42(?:\?|$)/, (route) => route.fulfill({
     json: {
       id: 42,
       revision: 1,
@@ -1042,20 +1042,22 @@ test('policy overview statistics coalesce repeated SSE notifications without sta
   await page.route(/\/api\/runs\/summary(?:\?|$)/, async (route) => {
     // 运行统计属于详情抽屉；列表页仅展示策略启停数量。
     if (new URL(route.request().url()).searchParams.get('policyId') === '42') summaryRequests += 1;
+    const requestedTotal = totalRuns;
     await delay(250);
     return route.fulfill({
       json: {
-        total: totalRuns, queued: 0, running: 0, paused: 0, ended: totalRuns, exceptionRuns: 0,
+        total: requestedTotal, queued: 0, running: 0, paused: 0, ended: requestedTotal, exceptionRuns: 0,
         completedObjects: 0, failedObjects: 0, completedLastDay: 0, completedLogicalBytes: '0',
       },
     });
   });
 
-  await page.goto('/console/#/policies/42');
+  await page.goto('/console/#/policies/00042');
   await expect(page.getByRole('heading', { name: 'sse-coalesce', exact: true })).toBeVisible();
   await expect(page.getByText('运行汇总', { exact: true })).toBeVisible();
   const overview = page.locator('.rbh-policy-run-overview');
   await expect(overview.getByRole('heading', { name: '运行汇总' })).toBeVisible();
+  await expect(overview.locator('.ant-statistic-content-value').first()).toHaveText('1');
   await expect(overview.locator('.ant-statistic-title')).toHaveText(['运行次数', '已完成文件数', '处理失败', '已完成文件大小']);
   await expect(overview.locator('.ant-statistic-content').first()).toHaveCSS('font-size', '24px');
   await expect(page.getByRole('tab', { name: '运行概览', exact: true })).toHaveCount(0);
@@ -1072,6 +1074,7 @@ test('policy overview statistics coalesce repeated SSE notifications without sta
   // 列表页在抽屉之下同样渲染统计条，断言必须限定到抽屉内，避免命中列表的数值。
   await expect(drawerTitle(page, 'sse-coalesce').locator('.ant-statistic-content-value').first())
     .toHaveText('5', { timeout: 5_000 });
+  expect(summaryRequests).toBeGreaterThan(1);
   expect(summaryRequests).toBeLessThanOrEqual(4);
   await page.screenshot({ path: testInfo.outputPath('policy-overview.png'), animations: 'disabled' });
 });
@@ -1179,11 +1182,32 @@ test('revision lookup is bounded and navigates historical snapshots while preser
   await expect(page).toHaveURL(/#\/policies\/42\/revisions\/1\?filesystem=lab-a&keyword=keep$/);
   await expect(detail.getByText('snapshot-1', { exact: true })).toBeVisible();
   expect(requested).toContain('1');
+  await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+  const longestOption = page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: `修订 ${current}` });
+  await expect(longestOption).toBeVisible();
+  await expect.poll(() => longestOption.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const expectPopupFits = async () => {
+    for (const width of [320, 390, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect.poll(() => page.locator('.ant-select-dropdown:visible').evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return Math.max(0, -box.left, box.right - window.innerWidth);
+      }), { message: `修订弹层超出 ${width}px 视口的像素数` }).toBeLessThanOrEqual(0);
+      await expect.poll(() => longestOption.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
+  };
+  await expectPopupFits();
+
+  await expect(page.locator('.ant-select-dropdown:visible .ant-select-item-option-selected')).toHaveAttribute('title', '修订 1');
+  await detail.getByRole('button', { name: '切换修订', exact: true }).click();
   await detail.getByRole('link', { name: '查看当前修订' }).click();
   await expect(page).toHaveURL(/#\/policies\/42\?filesystem=lab-a&keyword=keep$/);
   await detail.getByRole('heading', { name: '策略配置', exact: true }).scrollIntoViewIfNeeded();
   await expect(detail.getByText(`snapshot-${current}`, { exact: true })).toBeVisible();
   expect(requested.at(-1)).toBe(current);
+  await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+  await expectPopupFits();
+  await detail.getByRole('button', { name: '切换修订', exact: true }).click();
 });
 
 test('run history disables pagination during delayed page loads and prevents duplicate requests on consecutive Next clicks', async ({ page }) => {
@@ -1338,4 +1362,287 @@ test('policy statistic counts toggle list filters and removable toolbar tags', a
   await expect(page).not.toHaveURL(/enabled=/);
   await expect(page.getByRole('link', { name: '启用样例', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: '停用样例', exact: true })).toBeVisible();
+});
+
+for (const currentStatus of [404, 500, 502]) {
+  test(`historical snapshot remains readable when current policy returns ${currentStatus}`, async ({ page }) => {
+    const record = { id: 42, idExact: '42', revisionExact: '3',
+      definition: { metadata: { name: 'retained-history', description: 'historical snapshot stays available' },
+        spec: { enabled: true, target: { filesystem: 'lab-a' }, trigger: { type: 'manual' }, rules: { entries: [] } } } };
+    await page.route('**/api/policies?*', route => route.fulfill({ json: [] }));
+    await page.route('**/api/filesystems', route => route.fulfill({ json: [] }));
+    await page.route('**/api/filesystems/management', route => route.fulfill({ json: { resources: [], availableMounts: [], canCreateMount: false } }));
+    await page.route(/\/api\/runs\/summary(?:\?|$)/, route => route.fulfill({ json: { total: 0, completedObjects: 0 } }));
+    await page.route(/\/api\/policies\/42(?:\/revisions\/3)?(?:\?|$)/, route =>
+      new URL(route.request().url()).pathname.endsWith('/revisions/3')
+        ? route.fulfill({ json: record })
+        : route.fulfill({ status: currentStatus, json: { error: currentStatus === 502 ? '' : 'current unavailable' } }));
+    await page.goto('/console/#/policies/42/revisions/3');
+    const detail = drawerTitle(page, 'retained-history');
+    await expect(detail.getByText('historical snapshot stays available', { exact: true })).toBeVisible();
+    await expect(detail.getByRole('alert').filter({ hasText: '当前修订暂不可用' })).toContainText('当前修订暂不可用，正在显示历史快照');
+    await expect(detail.getByRole('link', { name: '查看当前修订' })).toHaveCount(0);
+    await expect(detail.getByRole('button', { name: '重试', exact: true })).toBeVisible();
+    await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+    const dropdown = page.locator('.ant-select-dropdown:visible');
+    await expect(dropdown.getByText('修订 3', { exact: true })).toBeVisible();
+    await expect(dropdown.getByText('修订 2', { exact: true })).toBeVisible();
+    expect(await dropdown.locator('.ant-select-item-option').count()).toBeLessThanOrEqual(30);
+  });
+}
+
+test('historical snapshot failure remains an error even when current policy is available', async ({ page }) => {
+  await page.route('**/api/policies?*', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems/management', route => route.fulfill({ json: { resources: [], availableMounts: [], canCreateMount: false } }));
+  await page.route(/\/api\/policies\/42(?:\/revisions\/3)?(?:\?|$)/, route =>
+    new URL(route.request().url()).pathname.endsWith('/revisions/3')
+      ? route.fulfill({ status: 500, json: { error: 'historical unavailable' } })
+      : route.fulfill({ json: { idExact: '42', revisionExact: '5' } }));
+  await page.goto('/console/#/policies/42/revisions/3');
+  const detail = drawerTitle(page, '策略 #42');
+  await expect(detail.getByRole('alert')).toContainText('读取策略失败');
+  await expect(detail.getByRole('alert')).toContainText('historical unavailable');
+  await expect(detail.getByRole('combobox', { name: '历史修订' })).toHaveCount(0);
+});
+
+for (const delayedStatus of [200, 500, 'malformed revision']) {
+  test(`historical snapshot renders before supplementary discovery completes (${delayedStatus})`, async ({ page }) => {
+    const record = (revision: string) => ({ id: 42, idExact: '42', revisionExact: revision,
+      definition: { metadata: { name: 'independent-history', description: 'snapshot is immediately readable' },
+        spec: { enabled: true, target: { filesystem: 'lab-a' }, trigger: { type: 'manual' }, rules: { entries: [] } } } });
+    await page.route('**/api/policies?*', route => route.fulfill({ json: [] }));
+    await page.route('**/api/filesystems', route => route.fulfill({ json: [] }));
+    await page.route('**/api/filesystems/management', route => route.fulfill({ json: { resources: [], availableMounts: [], canCreateMount: false } }));
+    await page.route(/\/api\/runs\/summary(?:\?|$)/, route => route.fulfill({ json: { total: 0, completedObjects: 0 } }));
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let snapshots = 0;
+    let discoveries = 0;
+    await page.route(/\/api\/policies\/42(?:\/revisions\/3)?(?:\?|$)/, async route => {
+      if (new URL(route.request().url()).pathname.endsWith('/revisions/3')) {
+        snapshots++;
+        return route.fulfill({ json: record('3') });
+      }
+      discoveries++;
+      if (discoveries === 1) {
+        await gate;
+        if (delayedStatus === 500) return route.fulfill({ status: 500, json: { error: 'discovery failed' } });
+        if (delayedStatus === 'malformed revision') return route.fulfill({ json: record('invalid') });
+      }
+      return route.fulfill({ json: record('5') });
+    });
+    try {
+      await page.goto('/console/#/policies/42/revisions/3');
+      const detail = drawerTitle(page, 'independent-history');
+      // The gate remains closed: this assertion cannot pass if snapshot
+      // rendering still waits for the supplementary request or its timeout.
+      await expect(detail.getByText('snapshot is immediately readable', { exact: true })).toBeVisible();
+      await expect(detail.getByText('正在读取当前修订', { exact: true })).toBeVisible();
+      await expect(detail.getByRole('link', { name: '查看当前修订' })).toHaveCount(0);
+      expect(discoveries).toBe(1);
+      await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+      let dropdown = page.locator('.ant-select-dropdown:visible');
+      await expect(dropdown.getByText('修订 3', { exact: true })).toBeVisible();
+      await expect(dropdown.getByText('修订 5', { exact: true })).toHaveCount(0);
+      await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+      release();
+      if (delayedStatus !== 200) {
+        const warning = detail.getByRole('alert').filter({ hasText: '当前修订暂不可用' });
+        await expect(warning).toBeVisible();
+        await expect(detail.getByText('snapshot is immediately readable', { exact: true })).toBeVisible();
+        await warning.getByRole('button', { name: /^重\s*试$/ }).click();
+      }
+      await expect(detail.getByRole('link', { name: '查看当前修订' })).toBeVisible();
+      await expect(detail.getByText('正在读取当前修订', { exact: true })).toHaveCount(0);
+      await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+      dropdown = page.locator('.ant-select-dropdown:visible');
+      await expect(dropdown.getByText('修订 5', { exact: true })).toBeVisible();
+      expect(snapshots).toBe(1);
+      expect(discoveries).toBe(delayedStatus === 200 ? 1 : 2);
+      await expect(detail.getByText('snapshot is immediately readable', { exact: true })).toBeVisible();
+    } finally {
+      release();
+    }
+  });
+}
+
+test('late supplementary metadata cannot replace another policy after navigation', async ({ page }) => {
+  const record = (id: string, revision: string) => ({ id: Number(id), idExact: id, revisionExact: revision,
+    definition: { metadata: { name: `history-${id}`, description: `snapshot-${id}` },
+      spec: { enabled: true, target: { filesystem: 'lab-a' }, trigger: { type: 'manual' }, rules: { entries: [] } } } });
+  await page.route('**/api/policies?*', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems/management', route => route.fulfill({ json: { resources: [], availableMounts: [], canCreateMount: false } }));
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, route => route.fulfill({ json: { total: 0, completedObjects: 0 } }));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let lateResponseSent = false;
+  await page.route(/\/api\/policies\/(42|43)(?:\/revisions\/(2|3))?(?:\?|$)/, async route => {
+    const parts = new URL(route.request().url()).pathname.split('/');
+    const id = parts[3];
+    if (parts[4] === 'revisions') return route.fulfill({ json: record(id, parts[5]) });
+    if (id === '42') await gate;
+    await route.fulfill({ json: record(id, id === '42' ? '99' : '7') });
+    if (id === '42') lateResponseSent = true;
+  });
+  try {
+    await page.goto('/console/#/policies/42/revisions/3');
+    await expect(drawerTitle(page, 'history-42').getByText('snapshot-42', { exact: true })).toBeVisible();
+    await page.goto('/console/#/policies/43/revisions/2');
+    const detail = drawerTitle(page, 'history-43');
+    await expect(detail.getByText('snapshot-43', { exact: true })).toBeVisible();
+    await expect(detail.getByRole('link', { name: '查看当前修订' })).toBeVisible();
+    release();
+    await expect.poll(() => lateResponseSent).toBe(true);
+    await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+    const dropdown = page.locator('.ant-select-dropdown:visible');
+    await expect(dropdown.getByText('修订 7', { exact: true })).toBeVisible();
+    await expect(dropdown.getByText('修订 99', { exact: true })).toHaveCount(0);
+    await expect(detail.getByText('snapshot-43', { exact: true })).toBeVisible();
+  } finally {
+    release();
+  }
+});
+
+for (const mismatch of ['current policy ID', 'snapshot policy ID', 'snapshot revision']) {
+  test(`rejects mismatched ${mismatch}`, async ({ page }) => {
+    const record = (id: string, revision: string) => ({ idExact: id, revisionExact: revision,
+      definition: { metadata: { name: 'identity-history', description: 'correct historical snapshot' },
+        spec: { enabled: true, target: { filesystem: 'lab-a' }, trigger: { type: 'manual' }, rules: { entries: [] } } } });
+    await page.route('**/api/policies?*', route => route.fulfill({ json: [] }));
+    await page.route('**/api/filesystems', route => route.fulfill({ json: [] }));
+    await page.route('**/api/filesystems/management', route => route.fulfill({ json: { resources: [], availableMounts: [], canCreateMount: false } }));
+    await page.route(/\/api\/runs\/summary(?:\?|$)/, route => route.fulfill({ json: { total: 0, completedObjects: 0 } }));
+    await page.route(/\/api\/policies\/42(?:\/revisions\/3)?(?:\?|$)/, route => {
+      const snapshot = new URL(route.request().url()).pathname.endsWith('/revisions/3');
+      const id = mismatch === (snapshot ? 'snapshot policy ID' : 'current policy ID') ? '43' : '42';
+      const revision = snapshot ? (mismatch === 'snapshot revision' ? '4' : '3') : '99';
+      return route.fulfill({ json: record(id, revision) });
+    });
+    await page.goto('/console/#/policies/42/revisions/3');
+    if (mismatch !== 'current policy ID') {
+      const error = mismatch === 'snapshot revision' ? '策略响应修订不匹配' : '策略响应 ID 不匹配';
+      await expect(drawerTitle(page, '策略 #42').getByRole('alert')).toContainText(error);
+      await expect(page.getByText('correct historical snapshot', { exact: true })).toHaveCount(0);
+    } else {
+      const detail = drawerTitle(page, 'identity-history');
+      await expect(detail.getByText('correct historical snapshot', { exact: true })).toBeVisible();
+      await expect(detail.getByRole('button', { name: '重试', exact: true })).toBeVisible();
+      await expect(detail.getByRole('link', { name: '查看当前修订' })).toHaveCount(0);
+      await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+      await expect(page.locator('.ant-select-dropdown:visible').getByText('修订 99', { exact: true })).toHaveCount(0);
+    }
+  });
+}
+
+for (const [id, prefix] of [['42', '000'], ['9007199254740993', '000'], ['18446744073709551615', '000'], ['18446744073709551615', '%2B000']]) {
+  const routeId = `${prefix}${id}`;
+  for (const historical of [false, true]) {
+    test(`policy route ID ${routeId} preserves ${historical ? 'historical' : 'current'} identity`, async ({ page }) => {
+      const record = (revision: string) => ({ idExact: id, revisionExact: revision,
+        definition: { metadata: { name: 'padded-identity', description: 'valid snapshot' },
+          spec: { enabled: true, target: { filesystem: 'lab-a' }, trigger: { type: 'manual' }, rules: { entries: [] } } } });
+      await page.route('**/api/policies?*', route => route.fulfill({ json: [] }));
+      await page.route('**/api/filesystems', route => route.fulfill({ json: [] }));
+      await page.route('**/api/filesystems/management', route => route.fulfill({ json: { resources: [], availableMounts: [], canCreateMount: false } }));
+      const policyEndpoint = new RegExp(`/api/policies/(?:%2B)?0*${id}(?:/revisions/0003)?(?:\\?|$)`, 'i');
+      await page.route(policyEndpoint, route =>
+        route.fulfill({ json: record(new URL(route.request().url()).pathname.endsWith('/revisions/0003') ? '3' : '7') }));
+      await page.goto(`/console/#/policies/${routeId}${historical ? '/revisions/0003' : ''}`);
+      const detail = drawerTitle(page, 'padded-identity');
+      await expect(detail.getByText('valid snapshot', { exact: true })).toBeVisible();
+      await expect(detail.getByText('策略响应 ID 不匹配')).toHaveCount(0);
+      if (historical) {
+        await expect(detail.getByRole('link', { name: '查看当前修订' })).toBeVisible();
+        await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+        await expect(page.locator('.ant-select-dropdown:visible').getByText('修订 7', { exact: true })).toBeVisible();
+      }
+    });
+  }
+}
+
+test('revision dropdown keeps the documented 50-entry allocation bound', async ({ page }) => {
+  const record = (revision: string) => ({ idExact: '42', revisionExact: revision,
+    definition: { metadata: { name: 'bounded-options', description: 'valid snapshot' },
+      spec: { enabled: true, target: { filesystem: 'lab-a' }, trigger: { type: 'manual' }, rules: { entries: [] } } } });
+  await page.route('**/api/policies?*', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems/management', route => route.fulfill({ json: { resources: [], availableMounts: [], canCreateMount: false } }));
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, route => route.fulfill({ json: { total: 0, completedObjects: 0 } }));
+  await page.route(/\/api\/policies\/42(?:\/revisions\/3)?(?:\?|$)/, route =>
+    route.fulfill({ json: record(new URL(route.request().url()).pathname.endsWith('/revisions/3') ? '3' : '60') }));
+  await page.goto('/console/#/policies/42/revisions/3');
+  const detail = drawerTitle(page, 'bounded-options');
+  await expect(detail.getByText('valid snapshot', { exact: true })).toBeVisible();
+  // Wait for the supplementary revision 60; the degraded 3-entry list would
+  // otherwise satisfy the bound even without the cap.
+  await expect(detail.getByRole('link', { name: '查看当前修订' })).toBeVisible();
+  await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+  // The list is virtualised, so count the scrollable height instead of DOM nodes.
+  const total = await page.locator('.ant-select-dropdown:visible .rc-virtual-list-holder').evaluate(holder => {
+    const option = holder.querySelector<HTMLElement>('.ant-select-item-option');
+    return option?.offsetHeight ? Math.round(holder.scrollHeight / option.offsetHeight) : 0;
+  });
+  expect(total).toBe(50);
+});
+
+test('editable detail hides the migration direction when every rule skips it', async ({ page }) => {
+  // Defaults still carry pools, but no rule executes them, so policyPoolPair()
+  // is null and the detail must not advertise a migration that cannot happen.
+  const definition = {
+    apiVersion: 'hsm.storage.io/v1alpha3', kind: 'Policy', metadata: { name: '全部保留策略' },
+    spec: {
+      enabled: true,
+      target: { filesystem: 'lab-a', objectType: 'file', where: true, directoryScope: { root: '/team', excludedSubtrees: [] } },
+      trigger: { type: 'periodic', interval: '1h' },
+      objective: { type: 'exhaust' },
+      rules: {
+        defaults: { action: { type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold', maxFileBytes: '1MiB' } } },
+        exclude: [],
+        entries: [{ name: '保留', priority: 1, match: true, decision: 'skip' }],
+      },
+      execution: {
+        activation: { mode: 'enforced' },
+        budget: { run: { maxOperations: 10, maxSubmitAttempts: 10, maxObjectLogicalBytes: '1MiB', maxDuration: '1m' } },
+      },
+    },
+  };
+  await page.route('**/api/policies?*', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems/management', route => route.fulfill({ json: { resources: [], availableMounts: [], canCreateMount: false } }));
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, route => route.fulfill({ json: { total: 0, completedObjects: 0 } }));
+  await page.route(/\/api\/policies\/77(?:\?|$)/, route => route.fulfill({ json: { idExact: '77', revisionExact: '7', definition } }));
+  await page.goto('/console/#/policies/77');
+  const detail = drawerTitle(page, '全部保留策略');
+  await expect(detail.locator('.rbh-policy-configuration-design')).toBeVisible();
+  await expect(detail.getByText(/此策略超出向导的可编辑范围/)).toHaveCount(0);
+  const basics = detail.locator('.rbh-policy-config-basics');
+  await expect(basics.getByText('迁移方向', { exact: true })).toBeVisible();
+  await expect(detail.locator('.rbh-policy-migration-direction')).toHaveCount(0);
+  await expect(basics).not.toContainText('hot');
+  await expect(basics).not.toContainText('cold');
+});
+
+test('revision search keeps an exact hit that the recent-50 window would otherwise drop', async ({ page }) => {
+  const record = (revision: string) => ({ idExact: '42', revisionExact: revision,
+    definition: { metadata: { name: 'search-hit', description: 'valid snapshot' },
+      spec: { enabled: true, target: { filesystem: 'lab-a' }, trigger: { type: 'manual' }, rules: { entries: [] } } } });
+  await page.route('**/api/policies?*', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems', route => route.fulfill({ json: [] }));
+  await page.route('**/api/filesystems/management', route => route.fulfill({ json: { resources: [], availableMounts: [], canCreateMount: false } }));
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, route => route.fulfill({ json: { total: 0, completedObjects: 0 } }));
+  await page.route(/\/api\/policies\/42(?:\/revisions\/3)?(?:\?|$)/, route =>
+    route.fulfill({ json: record(new URL(route.request().url()).pathname.endsWith('/revisions/3') ? '3' : '60') }));
+  await page.goto('/console/#/policies/42/revisions/3');
+  const detail = drawerTitle(page, 'search-hit');
+  await expect(detail.getByRole('link', { name: '查看当前修订' })).toBeVisible();
+  await detail.getByRole('button', { name: '切换修订', exact: true }).click();
+  const dropdown = page.locator('.ant-select-dropdown:visible');
+  await expect(dropdown.getByText('修订 60', { exact: true })).toBeVisible();
+  // 修订 11 sits at the tail of the recent-50 window; pinning 修订 3 must not evict it.
+  await detail.locator('.rbh-policy-revision-select input').fill('11');
+  await expect(dropdown.getByText('修订 11', { exact: true })).toBeVisible();
+  await detail.locator('.rbh-policy-revision-select input').fill('');
+  await expect(dropdown.getByText('修订 3', { exact: true })).toBeVisible();
 });

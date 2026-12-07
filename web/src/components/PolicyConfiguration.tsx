@@ -1,3 +1,4 @@
+import { DatabaseOutlined } from '@ant-design/icons';
 import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { policyFilesystemLabel } from '@/services/resourceManagement';
 import { Card, Descriptions, Empty, Flex, Typography } from 'antd';
@@ -31,6 +32,14 @@ function itemSpan(id: SectionId, label: string, grid: boolean) {
   return 1;
 }
 
+export function PolicyMigrationDirection({ sourcePool, targetPool }: { sourcePool: string; targetPool: string }) {
+  return <div className="rbh-policy-migration-direction">
+    <div><span>源池</span><strong><DatabaseOutlined className="rbh-policy-pool-icon" aria-hidden="true" />{sourcePool || EMPTY_TEXT}</strong></div>
+    <span className="rbh-policy-migration-arrow" aria-hidden="true">→</span>
+    <div><span>目标池</span><strong><DatabaseOutlined className="rbh-policy-pool-icon" aria-hidden="true" />{targetPool || EMPTY_TEXT}</strong></div>
+  </div>;
+}
+
 export function PolicyConfiguration({
   values, settings, confirmed = 5, omitBasics = false, layout = 'vertical', filesystemNames, basicItems,
 }: {
@@ -39,18 +48,23 @@ export function PolicyConfiguration({
   basicItems?: { label: string; value: ReactNode }[];
 }) {
   const { name, description, filesystem, sourcePool, targetPool } = values;
+  const rootDirectory = values.scoped ? values.root : '未限定目录';
+  const directoryOptions = [
+    ['包含子目录', values.recursive === false ? '否' : '是'],
+    // The backend matches excluded subtrees before the recursive flag, so a
+    // non-empty list still explains preview results and must stay visible.
+    ...(values.recursive === false && !values.excludedSubtrees.length ? [] : [['排除子目录', values.scoped ? values.excludedSubtrees.join('、') || '无' : EMPTY_TEXT]]),
+  ];
+  const fileConditions = [
+    ['纳入条件', conditions(values.include, 'filter', '全部普通文件')],
+    ['排除条件', conditions(values.exclude, 'filter', '无额外条件')],
+  ];
   const sections = [
     [
       ['策略名称', name], ['描述', description || EMPTY_TEXT], ['文件系统', policyFilesystemLabel(filesystemNames, filesystem)],
       ['源池 → 目标池', `${sourcePool} → ${targetPool}`],
     ],
-    [
-      ['起始目录', values.scoped ? values.root : '未限定目录'],
-      ['包含子目录', values.recursive === false ? '否' : '是'],
-      ['排除子目录', values.scoped ? values.excludedSubtrees.join('、') || '无' : EMPTY_TEXT],
-      ['纳入条件', conditions(values.include, 'filter', '全部普通文件')],
-      ['排除条件', conditions(values.exclude, 'filter', '无额外条件')],
-    ],
+    [['起始目录', rootDirectory], ...directoryOptions, ...fileConditions],
     values.rules.map(({ name, decision, matchMode, condition }, i) => [
       `${i + 1}. ${name}`, `${decision === 'execute' ? '池迁移' : '保留'} · ${matchMode === 'remaining'
         ? ruleMatchModes.remaining : conditions(condition, 'rules', '待填写规则条件')}`,
@@ -87,7 +101,7 @@ export function PolicyConfiguration({
     const renderFields = (fields: Field[], section: string) => <dl className="rbh-policy-config-fields">{fields.map(({ label, value }) => {
       const fieldClass = section === 'basics' && label === '描述' ? 'rbh-policy-config-description' : undefined;
       return <div key={label} className={fieldClass}>
-        <dt>{label}</dt>
+        <dt>{section === 'basics' && label === '源池 → 目标池' ? '迁移方向' : label}</dt>
         <dd>{value}</dd>
       </div>;
     })}</dl>;
@@ -103,14 +117,14 @@ export function PolicyConfiguration({
             <div className="rbh-policy-filter-group-content">
               <div className="rbh-policy-filter-path" aria-label="起始目录">
                 <span className="rbh-policy-filter-path-label">起始目录：</span>
-                <Typography.Text className="console-mono" copyable={values.scoped ? { text: values.root } : false}>{fields[0].value}</Typography.Text>
+                <Typography.Text className="console-mono" copyable={values.scoped ? { text: values.root } : false}>{rootDirectory}</Typography.Text>
               </div>
-              <dl className="rbh-policy-filter-directories">{fields.slice(1, 3).map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+              <dl className="rbh-policy-filter-directories">{directoryOptions.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
             </div>
           </div>
           <div className="rbh-policy-filter-group">
             <h3>文件筛选条件</h3>
-            <dl className="rbh-policy-filter-conditions">{fields.slice(3).map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+            <dl className="rbh-policy-filter-conditions">{fileConditions.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
           </div>
         </div>;
         else if (step.id === 'rules') content = <table className="rbh-policy-config-rules-table">
