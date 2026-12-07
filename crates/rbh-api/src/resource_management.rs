@@ -18,7 +18,7 @@ use axum::{
     response::IntoResponse,
     routing::{get, post},
 };
-use futures_util::{StreamExt, stream};
+use futures_util::{StreamExt, future::BoxFuture, stream};
 use rbh_entry_store::{
     BackendCapabilities, BackendKind, FileSystemConfig, FileSystemId, error::StoreError, store::EntryStore,
 };
@@ -40,6 +40,9 @@ use crate::{
 
 mod pending_registration;
 mod remount;
+#[cfg(test)]
+#[path = "resource_removal_tests.rs"]
+mod resource_removal_tests;
 use remount::RemountPlan;
 
 const MOUNT_WAIT: Duration = Duration::from_secs(30);
@@ -50,6 +53,10 @@ const INVENTORY_MOUNT_LOOKUP_CONCURRENCY: usize = 8;
 const INVENTORY_MOUNT_LOOKUP_WAIT: Duration = Duration::from_millis(500);
 const REGISTRATION_MOUNT_LOOKUP_WAIT: Duration = Duration::from_secs(5);
 const MAX_COMMAND_DIAGNOSTIC_BYTES: usize = 4096;
+
+type RemovalUnmount<'f> = dyn for<'a> FnMut(&'a ResourceAdministration, &'a Registration, bool) -> BoxFuture<'a, Result<Option<String>, ApiError>>
+    + Send
+    + 'f;
 
 /// Marks requests received through the dedicated console gateway socket.
 #[derive(Clone, Copy)]
@@ -838,6 +845,34 @@ impl ResourceAdministration {
     }
 
     async fn remove_registration(&self, resource: &mut Registration) -> Result<(), ApiError> {
+        self.remove_registration_with(resource, &mut |admin, resource, was_pending| {
+            Box::pin(admin.unmount_for_removal(resource, was_pending))
+        })
+        .await
+    }
+
+    async fn unmount_for_removal(
+        &self, resource: &Registration, was_pending: bool,
+    ) -> Result<Option<String>, ApiError> {
+        if resource.owner != Owner::Daemon || self.removal_mount(resource)?.is_none() {
+            return Ok(None);
+        }
+        let result = unmount(&resource.path).await;
+        if self.removal_mount(resource)?.is_none() {
+            return Ok(None);
+        }
+        match result {
+            // A definitive failure with the original mount still present
+            // is the only outcome that can reverse a newly committed intent.
+            Err(ApiError::BadRequest(message)) if !was_pending => Ok(Some(message)),
+            Err(error) => Err(error),
+            Ok(()) => Err(ApiError::ServiceUnavailable("无法确认卸载结果，请重试".into())),
+        }
+    }
+
+    async fn remove_registration_with(
+        &self, resource: &mut Registration, unmount: &mut RemovalUnmount<'_>,
+    ) -> Result<(), ApiError> {
         let was_pending = resource.remove_pending;
         if !was_pending {
             let mut tx = self.app.entry_store.pool().begin().await.map_err(database_error)?;
@@ -859,37 +894,67 @@ impl ResourceAdministration {
             self.observations.management_changed(Some(resource.id.clone()));
         }
 
+        let mut retries = 0;
+        let mut unmount_failure = None;
+        loop {
+            let result = self
+                .finish_remove_registration(resource, was_pending, &mut unmount_failure, unmount)
+                .await;
+            let snapshot_conflict = matches!(
+                &result,
+                Err(ApiError::Database(sqlx::Error::Database(error)))
+                    if error.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>()
+                        .is_some_and(|error| error.number() == 1020)
+            );
+            if !snapshot_conflict || retries == 2 {
+                return result;
+            }
+            retries += 1;
+            tracing::warn!(filesystem = %resource.id, retries, "retrying resource removal after snapshot conflict");
+            tokio::time::sleep(Duration::from_millis(10 * retries)).await;
+        }
+    }
+
+    async fn finish_remove_registration(
+        &self, resource: &mut Registration, was_pending: bool, unmount_failure: &mut Option<String>,
+        unmount: &mut RemovalUnmount<'_>,
+    ) -> Result<(), ApiError> {
         let mut tx = self.app.entry_store.pool().begin().await.map_err(database_error)?;
         let _scans = self.require_idle(&resource.id, true, &mut tx).await?;
 
-        if resource.owner == Owner::Daemon && self.removal_mount(resource)?.is_some() {
-            let result = unmount(&resource.path).await;
-            if self.removal_mount(resource)?.is_some() {
-                if !was_pending && matches!(result, Err(ApiError::BadRequest(_))) {
-                    // The command exited with a failure and the original mount is still present.
-                    resource.remove_pending = false;
-                    resource.removal_mount = None;
-                    self.write_registration(resource, &mut *tx).await?;
-                    tx.commit().await.map_err(database_error)?;
-                    self.app.policy_store.set_filesystem_configured(&resource.id, true);
-                    self.observations.management_changed(Some(resource.id.clone()));
-                }
-                result?;
-                return Err(ApiError::ServiceUnavailable("无法确认卸载结果，请重试".into()));
-            }
+        // Keep a definitive unmount failure across transaction retries.
+        if unmount_failure.is_none() {
+            *unmount_failure = unmount(self, resource, was_pending).await?;
+        } else {
+            // An external mount change can occur while the transaction backs off.
+            self.removal_mount(resource)?;
+        }
+
+        if let Some(message) = unmount_failure {
+            let mut restored = resource.clone();
+            restored.remove_pending = false;
+            restored.removal_mount = None;
+            self.write_registration(&restored, &mut *tx).await?;
+            tx.commit().await.map_err(database_error)?;
+            self.app.policy_store.set_filesystem_configured(&resource.id, true);
+            self.observations.management_changed(Some(resource.id.clone()));
+            *resource = restored;
+            return Err(bad(message));
         }
 
         self.remove_cluster_membership(&resource.id, &mut tx).await?;
         if resource.owner == Owner::External {
-            resource.removed = true;
-            resource.remove_pending = false;
-            resource.removal_mount = None;
-            resource.unmount_pending = false;
-            resource.desired_mounted = false;
-            self.write_registration(resource, &mut *tx).await?;
+            let mut retired = resource.clone();
+            retired.removed = true;
+            retired.remove_pending = false;
+            retired.removal_mount = None;
+            retired.unmount_pending = false;
+            retired.desired_mounted = false;
+            self.write_registration(&retired, &mut *tx).await?;
             tx.commit().await.map_err(database_error)?;
             self.observations.unregister(&resource.id);
             self.observations.management_changed(Some(resource.id.clone()));
+            *resource = retired;
             return Ok(());
         }
 
@@ -2272,7 +2337,7 @@ fn bad(message: &str) -> ApiError {
 }
 
 fn database_error(error: sqlx::Error) -> ApiError {
-    ApiError::Internal(error.to_string())
+    ApiError::Database(error)
 }
 
 fn system_error(error: std::io::Error) -> ApiError {

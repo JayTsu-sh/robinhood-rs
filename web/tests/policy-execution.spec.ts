@@ -151,14 +151,14 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   const detail = page.getByRole('dialog', { name: label, exact: true });
   await expect(detail.getByRole('button', { name: '启用', exact: true })).toHaveCount(0);
   await expect(detail.getByRole('button', { name: '停用', exact: true })).toHaveCount(0);
-  await expect(detail.getByRole('button', { name: '运行一次' })).toHaveCount(0);
+  await expect(detail.getByRole('button', { name: '立即运行' })).toHaveCount(0);
   await expect(page.locator('.rbh-drawer-detail-subtitle')).toHaveText(/· 修订 1$/);
 
   await page.getByRole('button', { name: '关闭抽屉' }).click();
   await expect(page).toHaveURL(/#\/policies$/);
   const policyRow = page.getByRole('row').filter({ hasText: label });
-  await policyRow.getByRole('button', { name: '运行一次' }).click();
-  await confirm('运行一次');
+  await policyRow.getByRole('button', { name: '立即运行' }).click();
+  await confirm('立即运行');
   await expect(page).toHaveURL(/#\/runs\/\d+$/);
   const manualRun = page.url().split('/').at(-1)!;
   await expect.poll(async () => (await readRun(request, manualRun)).state).toBe('finished');
@@ -238,7 +238,7 @@ test('an operator creates a scoped policy in the console and downloads real Lust
   await stopRow.getByRole('button', { name: '停用', exact: true }).click();
   await confirm('停用');
   await expect(stopRow.getByRole('button', { name: '启用', exact: true })).toBeVisible();
-  await expect(stopRow.getByRole('button', { name: '运行一次' })).toBeDisabled();
+  await expect(stopRow.getByRole('button', { name: '立即运行' })).toBeDisabled();
   expect((await (await request.get(`/api/policies/${policy}`)).json()).revisionExact).toBe('2');
   expect((await readRun(request, manualRun)).revisionExact).toBe('1');
 
