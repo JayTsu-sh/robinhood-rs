@@ -133,8 +133,8 @@ export default function PolicyExecutionActions(
       ) : (
         <Button type="link" danger style={linkStyle} onClick={() => setAction('delete')}>{labels.delete}</Button>
       ))}
-      {moreActions && <ActionColumn showNum={0} actions={[...moreActions, ...(showDelete ? [{
-        key: 'delete', title: labels.delete, danger: true, disabled: hasActiveRun,
+      {moreActions && <ActionColumn showNum={0} menuClassName={compact ? 'rbh-policy-actions-menu' : undefined} actions={[...moreActions, ...(showDelete ? [{
+        key: 'delete', title: labels.delete, danger: !compact, disabled: hasActiveRun,
         tooltipTitle: hasActiveRun ? '等运行结束、文件结果确认后，就可以删除策略' : undefined,
         handle: () => setAction('delete'),
       }] : [])]} />}

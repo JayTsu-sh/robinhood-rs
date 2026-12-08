@@ -221,6 +221,13 @@
 .rbh-policy-latest-execution-status .ant-tag { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: rgba(0, 0, 0, 0.88); font-size: 14px; line-height: 22px; }
 .rbh-policy-latest-execution-meta.ant-typography { margin-left: 14px; font-size: 12px; line-height: 20px; }
 
+/* 分层策略操作列的更多入口与文字操作统一使用主色。 */
+.rbh-policy-actions .rbh-action-more { color: var(--rbh-color-primary); }
+
+.rbh-policy-actions-menu.ant-dropdown-menu .ant-dropdown-menu-item:not(.ant-dropdown-menu-item-disabled):not(.ant-dropdown-menu-item-danger) {
+  color: var(--rbh-color-primary);
+}
+
 .rbh-policy-configuration-design .rbh-policy-config-basics .rbh-policy-config-fields { grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .rbh-policy-configuration-design .rbh-policy-config-basics .rbh-policy-config-fields > div { display: grid; grid-template-columns: 112px minmax(0, 1fr); align-items: center; }
 .rbh-policy-configuration-design .rbh-policy-config-basics .rbh-policy-config-description { border-top: 1px solid #f0f0f0; padding-top: 12px; }

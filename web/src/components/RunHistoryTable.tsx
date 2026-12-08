@@ -2,8 +2,8 @@ import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { RedoOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useNavigate, useSearchParams } from '@umijs/max';
-import { Button, Card, Flex, Input, Typography } from 'antd';
-import { useCallback, useMemo, useState } from 'react';
+import { Button, Card, Flex, Grid, Input, Popover, Tooltip, Typography } from 'antd';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import RunPageResults from '@/components/RunPageResults';
 import NoData from '@/components/Display/NoData';
 import StatisticFilterTag, { ToolbarFilterTags } from '@/components/StatisticFilterTag';
@@ -19,14 +19,72 @@ type ColumnFilters = {
   onFilter: (key: 'state' | 'activationMode', value?: string) => void;
 };
 
-const columns = (detailQuery: string, active: ColumnFilters): ProColumns<RunHistory>[] => [
-  { title: 'ID', width: 48, render: (_, row) => (
-    <Link to={`${runDetailsPath(row.idExact)}${detailQuery ? `?${detailQuery}` : ''}`}>#{row.idExact}</Link>
-  ) },
-  { title: '策略·版本', width: 260, render: (_, row) => (
-    <Link to={policyDetailsPath(row.policyIdExact, row.revisionExact)}>
-      {row.policyName ?? `策略 #${row.policyIdExact}`} · 修订 {row.revisionExact}
-    </Link>
+const runDetailUrl = (id: string, detailQuery: string) =>
+  `${runDetailsPath(id)}${detailQuery ? `?${detailQuery}` : ''}`;
+
+function PolicyRevisionLink({ row, compact }: { row: RunHistory; compact: boolean }) {
+  const [tooltipOpen, setTooltipOpen] = useState(false);
+  const [nameClipped, setNameClipped] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  useEffect(() => {
+    if (!tooltipOpen && !previewOpen) return;
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setTooltipOpen(false);
+        setPreviewOpen(false);
+      }
+    };
+    window.addEventListener('keydown', dismiss);
+    return () => window.removeEventListener('keydown', dismiss);
+  }, [tooltipOpen, previewOpen]);
+  useEffect(() => {
+    if (!compact || !nameClipped) setPreviewOpen(false);
+  }, [compact, nameClipped]);
+
+  const policyName = row.policyName ?? `策略 #${row.policyIdExact}`;
+  const revision = `修订 ${row.revisionExact}`;
+  const label = `${policyName} · ${revision}`;
+  return (
+    <>
+      <Tooltip title={`${label}（点击查看修订版策略详情）`} trigger={['hover', 'focus']} open={tooltipOpen} onOpenChange={setTooltipOpen}>
+        <Link aria-label={label}
+          style={{ display: 'inline-block', maxWidth: compact ? 72 : 228, overflowWrap: 'anywhere' }}
+          to={policyDetailsPath(row.policyIdExact, row.revisionExact)}
+        >
+          {compact ? <>
+            <Typography.Paragraph ellipsis={{ rows: 2, onEllipsis: setNameClipped }}
+              style={{ marginBottom: 0, color: 'inherit', overflowWrap: 'anywhere' }}
+            >{policyName}</Typography.Paragraph>
+            <span style={{ display: 'block' }}>{revision}</span>
+          </> : label}
+        </Link>
+      </Tooltip>
+      {compact && nameClipped && (
+        <div>
+          <Popover trigger="click" placement="bottomLeft" open={previewOpen} onOpenChange={setPreviewOpen}
+            content={<div style={{ maxWidth: 'min(260px, calc(100vw - 48px))', overflowWrap: 'anywhere' }}>{policyName}</div>}
+          >
+            <Button type="link" size="small" style={{ paddingInline: 0 }}
+              aria-label="查看策略全名" aria-expanded={previewOpen}
+            >全名</Button>
+          </Popover>
+        </div>
+      )}
+    </>
+  );
+}
+
+const columns = (detailQuery: string, active: ColumnFilters, compact: boolean): ProColumns<RunHistory>[] => [
+  { title: 'ID', width: compact ? 80 : 96,
+    onCell: () => ({ style: { cursor: 'text' }, onClick: (event) => event.stopPropagation() }),
+    render: (_, row) => (
+      <span style={{ display: 'inline-block', maxWidth: '100%', overflowWrap: 'anywhere', fontVariantNumeric: 'tabular-nums' }}>
+        {row.idExact}
+      </span>
+    ) },
+  { title: '修订版策略', width: compact ? 96 : 260, render: (_, row) => <PolicyRevisionLink row={row} compact={compact} /> },
+  { title: '操作', key: 'actions', width: compact ? 64 : 90, render: (_, row) => (
+    <Link aria-label={`运行 ${row.idExact} 详情`} to={runDetailUrl(row.idExact, detailQuery)}>详情</Link>
   ) },
   {
     title: '触发 / 模式', key: 'activationMode', width: 140,
@@ -142,6 +200,7 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
   refresh?: () => void;
 }) {
   const [params, setParams] = useSearchParams();
+  const screens = Grid.useBreakpoint();
   const navigate = useNavigate();
   const [sequence, setSequence] = useState(0);
   const policy = policyId ?? params.get('policyId');
@@ -172,7 +231,8 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
     state: filter.state,
     activationMode: filter.activationMode,
     onFilter: (key, value) => apply({ ...filter, [key]: value }),
-  });
+  }, screens.xs === true);
+  const tableWidth = tableColumns.reduce((sum, column) => sum + (typeof column.width === 'number' ? column.width : 0), 0);
 
   function apply(values: RunFilters) {
     setParams(executionFilters(params, {
@@ -193,7 +253,7 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
           <div key="search" className="rbh-runs-toolbar">
             <RunFilterForm key={filterKey} filter={filter} policyId={policyId} apply={apply} inline refresh={refresh} />
           </div>,
-        ] : false} pagination={false} scroll={{ x: 1280 }}
+        ] : false} pagination={false} scroll={{ x: tableWidth }}
         onChange={(_, tableFilters) => {
           const nextState = tableFilters.state?.[0] == null ? undefined : String(tableFilters.state[0]);
           const nextMode = tableFilters.activationMode?.[0] == null ? undefined : String(tableFilters.activationMode[0]);
@@ -209,10 +269,11 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
         }}
         onRow={variant === 'plain' ? (row) => ({
           onClick: (event) => {
-            // 行内链接、按钮、下拉与分页保持各自语义，不触发整行导航。
-            const target = event.target as HTMLElement;
+            // 浮层经 React portal 冒泡的点击，以及行内交互，都不触发整行导航。
+            const target = event.target;
+            if (!(target instanceof Element) || !event.currentTarget.contains(target)) return;
             if (target.closest('a, button, input, select, textarea, [role="button"], .ant-dropdown-trigger, .ant-select, .ant-pagination')) return;
-            navigate(`${runDetailsPath(row.idExact)}${detailQuery ? `?${detailQuery}` : ''}`);
+            navigate(runDetailUrl(row.idExact, detailQuery));
           },
         }) : undefined}
         locale={{

@@ -197,6 +197,10 @@ div.lustre-cell-note {
   font-size: inherit;
 }
 
+.lustre-resources .rbh-action-column .lustre-table-button {
+  font-weight: 400;
+}
+
 .lustre-resources .lustre-table-link:hover,
 .lustre-resources .lustre-table-button:hover {
   text-decoration: underline;
